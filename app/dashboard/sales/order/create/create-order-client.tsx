@@ -3,6 +3,7 @@
 import { AccountingInput } from "@/components/ui/accounting-input";
 import { AddedRowCodeInput } from "@/app/dashboard/sales/order/_shared/added-row-code";
 import { keyboardMoveTarget } from "@/app/dashboard/sales/order/_shared/keyboard-move";
+import { SoItemImage } from "@/app/dashboard/sales/order/_shared/item-image";
 import { DesignBrandField } from "@/app/dashboard/sales/order/_shared/design-brand-field";
 import { SubstituteProductAction } from "@/app/dashboard/sales/order/_shared/substitute-product";
 import { substitutePatch } from "@/lib/sales-order/substitute";
@@ -2663,6 +2664,7 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
               <thead className="sticky top-0 z-10 bg-background">
                 <tr className="border-b border-border text-muted-foreground tracking-wider">
                   <th className="text-left align-bottom pb-2 pr-2 w-8 uppercase">#</th>
+                  <th className="text-left align-bottom pb-2 pr-2 w-11 uppercase">Image</th>
                   <th className="text-left align-bottom pb-2 pr-2 w-24 uppercase">Code</th>
                   {showSourcing && (
                     <>
@@ -2681,7 +2683,7 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
               </thead>
               <tbody>
                 {(() => {
-                  const colCount = 5 + (soType !== "proforma" ? 2 : 0) + (showSourcing ? 3 : 0) + 1;
+                  const colCount = 6 + (soType !== "proforma" ? 2 : 0) + (showSourcing ? 3 : 0) + 1;
                   // Build color index map: each unique groupId or cpoId gets a rotating palette entry
                   // Avoid: green/emerald (from-CPO tag), amber/yellow (edited tag), blue/sky (CPO badge)
                   const COLOR_PALETTE = [
@@ -2866,6 +2868,9 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
                     className={`border-b border-border/50 last:border-0 ${isDragging ? "" : "transition-colors"} ${dragOverKey === item._key ? "border-t-2 border-t-primary" : ""} ${flagged ? "bg-destructive/15 dark:bg-destructive/25" : color ? color.row : "bg-background"} ${isDragging && dragKey.current === item._key ? "outline outline-2 outline-primary/40 outline-offset-[-1px]" : ""} ${item._isAdditional ? "text-red-500 dark:text-red-400" : ""}`}
                   >
                     <td className={`py-1.5 pr-2 align-top ${item._isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"} ${color?.border ?? ""}`}><div className="h-7 flex items-center">{item.rowNo}</div></td>
+                    <td className="py-1.5 pr-2 align-top">
+                      <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
+                    </td>
                     <td className="py-1.5 pr-2 align-top">
                       {item._isAdditional ? (
                         // a row added on the SO: its code is typed in and looked up in the product list

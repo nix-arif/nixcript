@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { needsSourcing, missingOemDetails, sourcingProblems } from "@/app/dashboard/sales/order/_shared/sourcing";
+import { SoItemImage } from "@/app/dashboard/sales/order/_shared/item-image";
 import { isExternalPerson } from "@/app/dashboard/sales/order/_shared/sales-persons";
 import { refOf, useDbDescriptionLookup, type DbDescItem } from "@/lib/sales-order/use-db-descriptions";
 import { sameText } from "@/lib/sales-order/db-description";
@@ -504,6 +505,7 @@ export function SalesOrderDetailClient({
                   <thead>
                     <tr className="bg-muted/50 border-y border-border/60 text-muted-foreground">
                       <th className="text-left align-middle py-1.5 pl-4 pr-3 w-6 text-[10px] tracking-wider font-medium uppercase">#</th>
+                      <th className="text-left align-middle py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">Image</th>
                       <th className="text-left align-middle py-1.5 pr-3 w-20 text-[10px] tracking-wider font-medium uppercase">Code</th>
                       {showSourcing && (
                         <>
@@ -564,7 +566,7 @@ export function SalesOrderDetailClient({
                       const distinctCpos = new Set(
                         order.items.map((i) => (i as any).sourceCustomerPoId).filter(Boolean),
                       );
-                      const colCount = 8
+                      const colCount = 9
                         + ((status === "confirmed" || status === "fulfilled") && Object.keys(itemDeliveredQtys).length > 0 ? 1 : 0)
                         + (can("sales-order:approve") && status === "submitted" ? 1 : 0)
                         + (showSourcing ? 3 : 0);
@@ -716,6 +718,9 @@ export function SalesOrderDetailClient({
                         rows.push(
                           <tr key={item.id} data-flagged={flagged || undefined} className={cn("border-b border-border/40 last:border-0 transition-colors hover:brightness-[0.97] dark:hover:brightness-110", isApprovalRejected && "opacity-50", color ? color.row : "bg-background", isAdditional ? "text-red-500 dark:text-red-400" : "", flagged && "bg-destructive/15 dark:bg-destructive/25")}>
                             <td className={`py-2 pl-4 pr-3 align-top ${arCls} ${isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"}`}>{item.rowNo}</td>
+                            <td className="py-2 pr-3 align-top">
+                              <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
+                            </td>
                             <td className={`py-2 pr-3 align-top ${arCls}`}>
                               <div className={`font-mono ${isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"}`}>{item.productCode || "—"}</div>
                               {item.substitutedFromCode && (

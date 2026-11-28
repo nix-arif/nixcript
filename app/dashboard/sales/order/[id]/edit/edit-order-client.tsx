@@ -4,6 +4,7 @@ import { soLineSets } from "@/lib/sales-order/set-qty";
 import { AccountingInput } from "@/components/ui/accounting-input";
 import { AddedRowCodeInput } from "@/app/dashboard/sales/order/_shared/added-row-code";
 import { keyboardMoveTarget } from "@/app/dashboard/sales/order/_shared/keyboard-move";
+import { SoItemImage } from "@/app/dashboard/sales/order/_shared/item-image";
 import { DesignBrandField } from "@/app/dashboard/sales/order/_shared/design-brand-field";
 import { SubstituteProductAction } from "@/app/dashboard/sales/order/_shared/substitute-product";
 import { substitutePatch } from "@/lib/sales-order/substitute";
@@ -1642,6 +1643,7 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
               <thead className="sticky top-0 z-10 bg-background">
                 <tr className="border-b border-border text-muted-foreground tracking-wider">
                   <th className="text-left align-bottom pb-2 pr-2 w-8 uppercase">#</th>
+                  <th className="text-left align-bottom pb-2 pr-2 w-11 uppercase">Image</th>
                   <th className="text-left align-bottom pb-2 pr-2 w-24 uppercase">Code</th>
                   {showSourcing && (
                     <>
@@ -1660,7 +1662,7 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
               </thead>
               <tbody>
                 {(() => {
-                  const colCount = 8 + (showSourcing ? 3 : 0);
+                  const colCount = 9 + (showSourcing ? 3 : 0);
                   const SrcTag = ({ src: rawSrc, item: it }: { src: Array<"cpo" | "quotation" | "user" | "so"> | string | null | undefined; item: LineItem }) => {
                     const src: Array<"cpo" | "quotation" | "user" | "so"> | null = !rawSrc ? null : Array.isArray(rawSrc) ? rawSrc : [rawSrc as "cpo" | "quotation" | "user" | "so"];
                     if (!src?.length) return null;
@@ -1859,6 +1861,9 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                     className={`border-b border-border/50 last:border-0 ${isDragging ? "" : "transition-colors"} ${dragOverKey === item._key ? "border-t-2 border-t-primary" : ""} ${color ? color.row : "bg-background"} ${isDragging && dragKey.current === item._key ? "outline-2 outline-primary/40 -outline-offset-1" : ""} ${item._isAdditional ? "text-red-500 dark:text-red-400" : ""}`}
                   >
                     <td className={`py-1.5 pr-2 align-top ${item._isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"} ${color?.border ?? ""}`}><div className="h-7 flex items-center">{item.rowNo}</div></td>
+                    <td className="py-1.5 pr-2 align-top">
+                      <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
+                    </td>
                     <td className="py-1.5 pr-2 align-top">
                       {item._isAdditional ? (
                         // a row added on the SO: its code is typed in and looked up in the product list
