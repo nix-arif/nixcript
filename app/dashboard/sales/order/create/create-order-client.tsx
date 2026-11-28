@@ -3,6 +3,7 @@
 import { AccountingInput } from "@/components/ui/accounting-input";
 import { AddedRowCodeInput } from "@/app/dashboard/sales/order/_shared/added-row-code";
 import { keyboardMoveTarget } from "@/app/dashboard/sales/order/_shared/keyboard-move";
+import { DesignBrandField } from "@/app/dashboard/sales/order/_shared/design-brand-field";
 import { SubstituteProductAction } from "@/app/dashboard/sales/order/_shared/substitute-product";
 import { substitutePatch } from "@/lib/sales-order/substitute";
 import { orderAssociates } from "@/app/dashboard/sales/order/_shared/sales-persons";
@@ -2983,17 +2984,15 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
                     {showSourcing && (
                       <>
                         <td className="py-1.5 pr-2 align-top">
-                          <input
-                            data-row={rowIdx} data-col={1}
+                          <DesignBrandField
+                            rowNo={item.rowNo}
+                            dataRow={rowIdx}
+                            dataCol={1}
                             value={item.designBrandName ?? ""}
-                            onChange={(e) => updateItem(item._key, { designBrandName: e.target.value, _designBrandSource: "user", _soEditedBy: currentUserName || "user" })}
-                            onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 1)}
+                            source={item._designBrandSource}
                             disabled={item.sourcingType !== "oem"}
-                            placeholder={item.sourcingType === "oem" ? "e.g. geister (required)" : "—"}
-                            className={cn(
-                              "h-7 w-full text-[11px] border rounded px-1.5 bg-background disabled:opacity-40 disabled:cursor-not-allowed",
-                              item.sourcingType === "oem" && !item.designBrandName?.trim() ? "border-destructive" : "border-input",
-                            )}
+                            onChange={(brand) => updateItem(item._key, { designBrandName: brand, _designBrandSource: "user", _soEditedBy: currentUserName || "user" })}
+                            onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 1)}
                           />
                           {item.sourcingType === "oem" && item._designBrandSource && (
                             <span
