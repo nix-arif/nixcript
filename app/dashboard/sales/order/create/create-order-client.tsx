@@ -1659,11 +1659,6 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
 
   // Show CPO column when >1 CPO is linked (items need to know which customer they're for)
   const showCpoColumn = linkedCpos.length > 1;
-  // the items table's Customer column: its header and its cells follow this one rule
-  const hasQuotationCustomers = soType === "standard" && (
-    linkedQuotations.some((q) => q.customerId || q.customerSnapshot) ||
-    linkedCpos.some((c) => c.customerId || c.customerSnapshot)
-  );
   // Unique customer IDs across all linked CPOs
   const cpoCustomerIds = [...new Set(linkedCpos.map((c) => c.customerId).filter(Boolean))];
   const multiCustomerSo = cpoCustomerIds.length > 1;
@@ -2681,15 +2676,12 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
                   <th className="text-left align-bottom pb-2 pr-2 w-14 uppercase">UOM</th>
                   {soType !== "proforma" && <th className="text-right align-bottom pb-2 pr-2 w-24 uppercase">Unit price</th>}
                   {soType !== "proforma" && <th className="text-right align-bottom pb-2 pr-2 w-24 uppercase">Total unit price</th>}
-                  {hasQuotationCustomers && (
-                    <th className="text-left align-bottom pb-2 pr-2 w-28 uppercase">Customer</th>
-                  )}
                   <th className="w-14" />
                 </tr>
               </thead>
               <tbody>
                 {(() => {
-                  const colCount = 5 + (soType !== "proforma" ? 2 : 0) + (hasQuotationCustomers ? 1 : 0) + (showSourcing ? 3 : 0) + 1;
+                  const colCount = 5 + (soType !== "proforma" ? 2 : 0) + (showSourcing ? 3 : 0) + 1;
                   // Build color index map: each unique groupId or cpoId gets a rotating palette entry
                   // Avoid: green/emerald (from-CPO tag), amber/yellow (edited tag), blue/sky (CPO badge)
                   const COLOR_PALETTE = [
@@ -2835,22 +2827,6 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
                       </tr>,
                     );
                   }
-                  const sourceQt = item.sourceQuotationId
-                    ? linkedQuotations.find((q) => q.id === item.sourceQuotationId)
-                    : undefined;
-                  const unassignedLinked = linkedQuotations.filter((q) => q.customerId || q.customerSnapshot);
-                  // CPO column: find which CPO this item belongs to
-                  const sourceCpo = item.sourceCustomerPoId
-                    ? linkedCpos.find((c) => c.id === item.sourceCustomerPoId)
-                    : undefined;
-                  const cpoCustomerName = sourceCpo?.customerSnapshot
-                    ? [sourceCpo.customerSnapshot.title, sourceCpo.customerSnapshot.name].filter(Boolean).join(" ")
-                    : null;
-                  // Prefer the linked quotation's customer; fall back to the linked CPO's
-                  // (covers items imported straight from a CPO, e.g. /create?cpoId=...)
-                  const custName = sourceQt?.customerSnapshot
-                    ? [sourceQt.customerSnapshot.title, sourceQt.customerSnapshot.name].filter(Boolean).join(" ")
-                    : cpoCustomerName;
                   const Tag = ({ src: rawSrc }: { src: LineItem["_codeSource"] | string | null | undefined }) => {
                     const src: Array<"cpo" | "quotation" | "user" | "so"> | null = !rawSrc ? null : Array.isArray(rawSrc) ? rawSrc : [rawSrc as "cpo" | "quotation" | "user" | "so"];
                     if (!src?.length) return null;
@@ -3189,25 +3165,6 @@ export function CreateSalesOrderClient({ members, cpo, cpos, openCpos = [], curr
                         <div className={`h-7 flex items-center justify-end font-mono tabular-nums text-[11px] ${item._isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"}`}>
                           {fmt(parseFloat(item.qty || "0") * parseFloat(item.unitPrice || "0"))}
                         </div>
-                      </td>
-                    )}
-                    {hasQuotationCustomers && (
-                      <td className="py-1.5 pr-2">
-                        {!custName && unassignedLinked.length > 0 ? (
-                          <select
-                            value={item.sourceQuotationId ?? ""}
-                            onChange={(e) => updateItem(item._key, { sourceQuotationId: e.target.value })}
-                            className="h-6 rounded border border-border bg-background px-1 text-[10px] max-w-25"
-                          >
-                            <option value="">—</option>
-                            {unassignedLinked.map((q) => {
-                              const n = q.customerSnapshot
-                                ? [q.customerSnapshot.title, q.customerSnapshot.name].filter(Boolean).join(" ")
-                                : q.quotationNo;
-                              return <option key={q.id} value={q.id}>{n}</option>;
-                            })}
-                          </select>
-                        ) : null}
                       </td>
                     )}
                     <td className="py-1.5 align-top">
