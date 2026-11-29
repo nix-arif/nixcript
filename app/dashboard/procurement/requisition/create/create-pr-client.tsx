@@ -504,11 +504,11 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
     setLines((prev) => [...prev, newLine(prev.length + 1)]);
   }
 
-  // lines bought from a sister company are priced by the intercompany rule
+  // estimates follow the code and supplier; a sister company's lines use the intercompany rule
   const pricing = usePrPricing(
     prType === "customer_order" ? linkedSoId : null,
-    lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency })),
-    (key, price, currency) => setLine(key, { estimatedUnitCost: price, currency, _priceSource: null }),
+    lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency, auto: !!l._priceSource })),
+    (key, price, currency, source) => setLine(key, { estimatedUnitCost: price, ...(currency ? { currency } : {}), _priceSource: source }),
   );
 
   function removeLine(key: string) {
@@ -949,11 +949,11 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                     </td>
                     <td className="px-2 py-1.5">
                       <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw, _priceSource: null }); }} className="h-7 text-xs" />
-                      {pricing.prices[line._key] && (
-                        <PrPriceNote price={pricing.prices[line._key]} cost={line.estimatedUnitCost} currency={line.currency}
-                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.prices[line._key].price!, currency: pricing.prices[line._key].currency, _priceSource: null })} />
+                      {pricing.intercompany(line._key) && (
+                        <PrPriceNote price={pricing.intercompany(line._key)!} cost={line.estimatedUnitCost} currency={line.currency}
+                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.intercompany(line._key)!.price!, currency: pricing.intercompany(line._key)!.currency, _priceSource: null })} />
                       )}
-                      {!pricing.prices[line._key] && line._priceSource && (
+                      {!pricing.intercompany(line._key) && line._priceSource && (
                         <p className="mt-0.5 truncate text-[10px] text-muted-foreground" title={line._priceSource === "catalog cost" ? "From the product's catalog cost price" : `What we last paid: ${line._priceSource}`}>{line._priceSource === "catalog cost" ? "catalog cost" : `last paid · ${line._priceSource}`}</p>
                       )}
                     </td>

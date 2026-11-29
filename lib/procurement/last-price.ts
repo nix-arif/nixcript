@@ -25,13 +25,13 @@ const positive = (v: string | null | undefined) => Number(v ?? 0) > 0;
 
 /**
  * { productCode (as given): its last price } for the codes that have one.
- * supplierId: that supplier's price wins over another's. currency: another supplier's price (or the
+ * supplierId (or supplierIds: one supplier's records in several companies): its price wins over another's. currency: another supplier's price (or the
  * catalog's) is only taken in this currency (a PO has one currency); left out, any currency.
  */
 export async function lastPurchasePrices(
   orgIds: string[],
   codes: (string | null | undefined)[],
-  opts: { supplierId?: string | null; currency?: string | null; excludePoId?: string | null } = {},
+  opts: { supplierId?: string | null; supplierIds?: string[]; currency?: string | null; excludePoId?: string | null } = {},
 ): Promise<Map<string, LastPrice>> {
   const wanted = [...new Set(codes.filter((c): c is string => !!c && !!c.trim()))];
   const out = new Map<string, LastPrice>();
@@ -66,7 +66,7 @@ export async function lastPurchasePrices(
       const code = r.code ? byNorm.get(norm(r.code)) : undefined;
       if (!code || out.has(code) || !positive(r.unitPrice)) continue;
       const currency = r.poCurrency || r.itemCurrency || "MYR";
-      if (pass === "supplier") { if (!opts.supplierId || r.supplierId !== opts.supplierId) continue; }
+      if (pass === "supplier") { if (!r.supplierId || (r.supplierId !== opts.supplierId && !opts.supplierIds?.includes(r.supplierId))) continue; }
       else if (opts.currency && currency !== opts.currency) continue;
       out.set(code, { unitPrice: Number(r.unitPrice).toFixed(2), currency, source: pass, poNo: r.poNo, supplierName: r.supplierName, date: r.date });
     }

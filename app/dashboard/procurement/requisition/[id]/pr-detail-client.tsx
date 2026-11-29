@@ -471,13 +471,13 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
     setLines((prev) => prev.filter((l) => l._key !== key).map((l, i) => ({ ...l, rowNo: i + 1 })));
   }
 
-  // lines bought from a sister company are priced by the intercompany rule (shown on the saved lines too)
+  // estimates follow the code and supplier while editing; a sister company's lines use the intercompany rule
   const pricing = usePrPricing(
     pr.salesOrderId,
     editing
       ? lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency }))
       : pr.items.map((i) => ({ key: i.id, productCode: i.productCode, supplierId: i.preferredSupplierId, cpoNo: i.cpoNo, cost: i.estimatedUnitCost, currency: i.currency })),
-    editing ? (key, price, currency) => setLine(key, { estimatedUnitCost: price, currency }) : undefined,
+    editing ? (key, price, currency) => setLine(key, { estimatedUnitCost: price, ...(currency ? { currency } : {}) }) : undefined,
   );
 
   const totalsByCurrency = lines
@@ -702,9 +702,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                     </td>
                     <td className="px-2 py-1.5">
                       <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw }); }} className="h-7 text-xs" />
-                      {pricing.prices[line._key] ? (
-                        <PrPriceNote price={pricing.prices[line._key]} cost={line.estimatedUnitCost} currency={line.currency}
-                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.prices[line._key].price!, currency: pricing.prices[line._key].currency })} />
+                      {pricing.intercompany(line._key) ? (
+                        <PrPriceNote price={pricing.intercompany(line._key)!} cost={line.estimatedUnitCost} currency={line.currency}
+                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.intercompany(line._key)!.price!, currency: pricing.intercompany(line._key)!.currency })} />
+                      ) : pricing.lastPaid(line._key, line.estimatedUnitCost) ? (
+                        <p className="mt-0.5 truncate text-[10px] text-muted-foreground" title={pricing.lastPaid(line._key, line.estimatedUnitCost)!}>{pricing.lastPaid(line._key, line.estimatedUnitCost) === "catalog cost" ? "catalog cost" : `last paid · ${pricing.lastPaid(line._key, line.estimatedUnitCost)}`}</p>
                       ) : (
                         <CostSource code={line.productCode} cost={line.estimatedUnitCost} currency={line.currency} sources={priceSources} />
                       )}
@@ -756,8 +758,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       <td className="px-3 py-2.5 text-xs font-medium">{item.currency ?? "MYR"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">
                         {parseFloat(item.estimatedUnitCost ?? "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
-                        {pricing.prices[item.id] ? (
-                          <PrPriceNote price={pricing.prices[item.id]} cost={item.estimatedUnitCost} currency={item.currency} align="right" />
+                        {pricing.intercompany(item.id) ? (
+                          <PrPriceNote price={pricing.intercompany(item.id)!} cost={item.estimatedUnitCost} currency={item.currency} align="right" />
                         ) : (
                           <CostSource code={item.productCode} cost={item.estimatedUnitCost} currency={item.currency} sources={priceSources} align="right" />
                         )}
