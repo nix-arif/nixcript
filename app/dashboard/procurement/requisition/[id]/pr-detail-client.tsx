@@ -31,6 +31,7 @@ import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
+import { usePrPricing, PrPriceNote } from "@/app/dashboard/procurement/requisition/_pricing";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -470,6 +471,15 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
     setLines((prev) => prev.filter((l) => l._key !== key).map((l, i) => ({ ...l, rowNo: i + 1 })));
   }
 
+  // lines bought from a sister company are priced by the intercompany rule (shown on the saved lines too)
+  const pricing = usePrPricing(
+    pr.salesOrderId,
+    editing
+      ? lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency }))
+      : pr.items.map((i) => ({ key: i.id, productCode: i.productCode, supplierId: i.preferredSupplierId, cpoNo: i.cpoNo, cost: i.estimatedUnitCost, currency: i.currency })),
+    editing ? (key, price, currency) => setLine(key, { estimatedUnitCost: price, currency }) : undefined,
+  );
+
   const totalsByCurrency = lines
     .filter((l) => l.description || l.productCode)
     .reduce<Record<string, number>>((acc, l) => {
@@ -691,8 +701,13 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       </select>
                     </td>
                     <td className="px-2 py-1.5">
-                      <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => setLine(line._key, { estimatedUnitCost: raw })} className="h-7 text-xs" />
-                      <CostSource code={line.productCode} cost={line.estimatedUnitCost} currency={line.currency} sources={priceSources} />
+                      <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw }); }} className="h-7 text-xs" />
+                      {pricing.prices[line._key] ? (
+                        <PrPriceNote price={pricing.prices[line._key]} cost={line.estimatedUnitCost} currency={line.currency}
+                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.prices[line._key].price!, currency: pricing.prices[line._key].currency })} />
+                      ) : (
+                        <CostSource code={line.productCode} cost={line.estimatedUnitCost} currency={line.currency} sources={priceSources} />
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums font-medium">
                       <span className="text-[10px] text-muted-foreground mr-0.5">{line.currency ?? "MYR"}</span>
@@ -741,7 +756,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       <td className="px-3 py-2.5 text-xs font-medium">{item.currency ?? "MYR"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">
                         {parseFloat(item.estimatedUnitCost ?? "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
-                        <CostSource code={item.productCode} cost={item.estimatedUnitCost} currency={item.currency} sources={priceSources} align="right" />
+                        {pricing.prices[item.id] ? (
+                          <PrPriceNote price={pricing.prices[item.id]} cost={item.estimatedUnitCost} currency={item.currency} align="right" />
+                        ) : (
+                          <CostSource code={item.productCode} cost={item.estimatedUnitCost} currency={item.currency} sources={priceSources} align="right" />
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums font-medium">
                         <span className="text-[10px] text-muted-foreground mr-0.5">{item.currency ?? "MYR"}</span>
@@ -810,6 +829,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
             <Button variant="ghost" size="sm" className="gap-1.5 text-xs" onClick={addLine}>
               <PlusIcon className="w-3 h-3" /> Add Item
             </Button>
+            {pricing.toApply > 0 && (
+              <button type="button" onClick={pricing.applyAll} className="mr-auto ml-3 text-xs font-semibold text-amber-700 underline underline-offset-2 dark:text-amber-400">
+                Apply intercompany prices to {pricing.toApply} line{pricing.toApply > 1 ? "s" : ""}
+              </button>
+            )}
             <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
               {Object.entries(totalsByCurrency).map(([ccy, amt]) => (
                 <span key={ccy}>

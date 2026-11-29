@@ -1,6 +1,7 @@
 import { db } from "@/db";
 import { product, intercompanyPrice, intercompanyPricingRule, customerPurchaseOrder } from "@/db/schema";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { customerUnitPrice } from "@/lib/intercompany/customer-price";
 import { isPricingMethod, pricingMethodLabel, usesPercent, type PricingMethod } from "@/lib/intercompany/methods";
 
 // Prices the lines of a PO that one of the owner's organizations (the buyer) sends to a sibling (the seller).
@@ -54,10 +55,11 @@ export async function priceIntercompanyLines<T extends PricedLine>(
   supplierName?: string | null, // the supplier the PO is really for, when it was routed here (for supplier exceptions)
   // a customer PO's lines as they will be (an amendment not saved yet): priced from these instead of the saved ones
   cpoOverride?: { id: string; items: NonNullable<(typeof customerPurchaseOrder.$inferSelect)["items"]> },
-): Promise<{ lines: T[]; method: PricingMethod; marginPct: string | null; source: PricingSource; kept: string[] }> {
+  // basis: for each line, how its price was worked out, or why it kept the entered one
+): Promise<{ lines: T[]; method: PricingMethod; marginPct: string | null; source: PricingSource; kept: string[]; basis: { priced: boolean; text: string }[] }> {
   const resolved = await resolvePricingMethod(sellerOrgId, buyerOrgId, chosen, supplierName);
   const { method } = resolved;
-  if (method === "manual") return { lines, ...resolved, kept: [] };
+  if (method === "manual") return { lines, ...resolved, kept: [], basis: lines.map(() => ({ priced: false, text: pricingMethodLabel(method) })) };
 
   let margin = 0;
   if (method === "cost_plus") {
@@ -98,10 +100,13 @@ export async function priceIntercompanyLines<T extends PricedLine>(
     : [];
 
   const kept: string[] = [];
+  const basis: { priced: boolean; text: string }[] = [];
   const out = lines.map((l, idx) => {
     const code = norm(l.productCode);
     const label = l.productCode?.trim() || `line ${idx + 1}`;
-    if (!code) { kept.push(`${label}: no product code`); return l; }
+    const keep = (why: string) => { kept.push(`${label}: ${why}`); basis[idx] = { priced: false, text: why }; return l; };
+    if (!code) return keep("no product code");
+    let how = pricingMethodLabel(method, resolved.marginPct);
     const lineCurrency = l.currency || "MYR";
     let price: number | null = null;
     let currency = "MYR";
@@ -116,35 +121,33 @@ export async function priceIntercompanyLines<T extends PricedLine>(
     } else if (method === "cpo_less") {
       // prefer the customer PO named on the line, then any linked one
       const ordered = [...cpos].sort((a, b) => Number(b.customerPoNo === l.customerPoNo) - Number(a.customerPoNo === l.customerPoNo));
-      let found: { net: number; currency: string } | null = null;
+      let found: { net: number; currency: string; poNo: string } | null = null;
       for (const c of ordered) {
         const it = (c.items ?? []).find((x) => norm(x.productCode) === code && x.lineType !== "rent");
         if (!it) continue;
-        const q = num(it.qty) ?? 0;
-        const total = num(it.totalPrice);
         // the price the customer pays per unit, after the customer PO's own line discount
-        const net = total !== null && q > 0 ? total / q : (num(it.unitPrice) ?? 0) * (1 - (num(it.discountPct) ?? 0) / 100);
-        if (net > 0) { found = { net, currency: c.currency || "MYR" }; break; }
+        const net = customerUnitPrice(it);
+        if (net > 0) { found = { net, currency: c.currency || "MYR", poNo: c.customerPoNo }; break; }
       }
       if (!found) {
-        kept.push(`${label}: ${cpos.length === 0 ? "the PO is not linked to a customer PO" : "no priced line with this code on the customer PO"}`);
-        return l;
+        return keep(cpos.length === 0 ? "the PO is not linked to a customer PO" : "no priced line with this code on the customer PO");
       }
       price = found.net * (1 - discount / 100); currency = found.currency;
+      how = `Customer PO ${found.poNo}: ${currency} ${found.net.toFixed(2)} − ${discount}%`;
     } else {
       const p = listed.find((x) => x.code === code);
       price = num(p?.price); currency = p?.currency ?? "MYR";
     }
     if (price === null || !(price > 0)) {
-      kept.push(`${label}: no ${method === "price_list" ? "intercompany price" : method === "cost_plus" ? "cost price" : "selling price"} on the seller's side`);
-      return l;
+      return keep(`no ${method === "price_list" ? "intercompany price" : method === "cost_plus" ? "cost price" : "selling price"} on the seller's side`);
     }
-    if (currency !== lineCurrency) { kept.push(`${label}: the price is in ${currency}, the PO line is in ${lineCurrency}`); return l; }
+    if (currency !== lineCurrency) return keep(`the price is in ${currency}, the PO line is in ${lineCurrency}`);
     const unit = price.toFixed(2);
     const qty = num(l.qty) ?? 0;
+    basis[idx] = { priced: true, text: how };
     return { ...l, unitPrice: unit, totalPrice: (qty * parseFloat(unit)).toFixed(2) };
   });
-  return { lines: out, ...resolved, kept };
+  return { lines: out, ...resolved, kept, basis };
 }
 
 export function intercompanyPricingNote(method: PricingMethod, marginPct: string | null, source: PricingSource, kept: string[], supplierName?: string | null): string | null {

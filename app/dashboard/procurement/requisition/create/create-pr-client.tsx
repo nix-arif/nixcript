@@ -27,6 +27,7 @@ import { getProductImageUrl } from "@/helper/product-image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
+import { usePrPricing, PrPriceNote } from "@/app/dashboard/procurement/requisition/_pricing";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -503,6 +504,13 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
     setLines((prev) => [...prev, newLine(prev.length + 1)]);
   }
 
+  // lines bought from a sister company are priced by the intercompany rule
+  const pricing = usePrPricing(
+    prType === "customer_order" ? linkedSoId : null,
+    lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency })),
+    (key, price, currency) => setLine(key, { estimatedUnitCost: price, currency, _priceSource: null }),
+  );
+
   function removeLine(key: string) {
     const removedKey = linesRef.current.find((l) => l._key === key)?._imageKey;
     if (removedKey) deleteProcurementImages([removedKey]).catch(() => {});
@@ -940,8 +948,12 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                       </select>
                     </td>
                     <td className="px-2 py-1.5">
-                      <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => setLine(line._key, { estimatedUnitCost: raw, _priceSource: null })} className="h-7 text-xs" />
-                      {line._priceSource && (
+                      <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw, _priceSource: null }); }} className="h-7 text-xs" />
+                      {pricing.prices[line._key] && (
+                        <PrPriceNote price={pricing.prices[line._key]} cost={line.estimatedUnitCost} currency={line.currency}
+                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.prices[line._key].price!, currency: pricing.prices[line._key].currency, _priceSource: null })} />
+                      )}
+                      {!pricing.prices[line._key] && line._priceSource && (
                         <p className="mt-0.5 truncate text-[10px] text-muted-foreground" title={line._priceSource === "catalog cost" ? "From the product's catalog cost price" : `What we last paid: ${line._priceSource}`}>{line._priceSource === "catalog cost" ? "catalog cost" : `last paid · ${line._priceSource}`}</p>
                       )}
                     </td>
@@ -1019,6 +1031,11 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
           <Button variant="ghost" size="sm" className="gap-1.5 text-xs" onClick={addLine}>
             <PlusIcon className="w-3 h-3" /> Add Item
           </Button>
+          {pricing.toApply > 0 && (
+            <button type="button" onClick={pricing.applyAll} className="mr-auto ml-3 text-xs font-semibold text-amber-700 underline underline-offset-2 dark:text-amber-400">
+              Apply intercompany prices to {pricing.toApply} line{pricing.toApply > 1 ? "s" : ""}
+            </button>
+          )}
           {Object.entries(totalsByCurrency).length > 0 && (
             <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
               {Object.entries(totalsByCurrency).map(([ccy, amt]) => (
