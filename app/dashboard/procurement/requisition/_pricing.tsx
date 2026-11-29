@@ -9,6 +9,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getPrLinePrices, getPrSellingPrices, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
+import { AccountingInput } from "@/components/ui/accounting-input";
+import { AlertTriangleIcon } from "lucide-react";
+import { sameText } from "@/lib/sales-order/db-description";
+import { overSelling, sellingSides } from "@/lib/procurement/selling-check";
 
 type Line = PrPricingLine & {
   cost?: string | null; currency?: string | null;
@@ -180,16 +184,121 @@ export function SellingPriceWarning({ lines, prices }: { lines: { key: string; r
   );
 }
 
-export function SellingPriceCell({ price }: { price?: PrSellingPrice }) {
+/** Selling prices: per unit, and for the line's quantity underneath. */
+export function SellingPriceCell({ price, qty }: { price?: PrSellingPrice; qty?: string | null }) {
   const differ = sellingDiffers(price);
+  const sides = sellingSides(price, qty);
+  const amount = (currency: string, n: number) => money({ currency, price: String(n) });
   return (
-    <><dl className={cn("grid grid-cols-[auto_1fr] gap-x-2 text-[11px] leading-snug tabular-nums whitespace-nowrap", differ && "rounded border border-amber-400 bg-amber-50 px-1 py-0.5 dark:bg-amber-950/40")}>
-      <dt className="text-muted-foreground">CPO</dt>
-      <dd className="text-right" title={price?.cpo ? `Customer PO ${price.cpo.no}, per unit` : "No priced line on the customer PO"}>{price?.cpo ? money(price.cpo) : "—"}</dd>
-      <dt className="text-muted-foreground">SO</dt>
-      <dd className="text-right" title={price?.so ? "Sales order, per unit" : "No priced line on the sales order"}>{price?.so ? money(price.so) : "—"}</dd>
-    </dl>
+    <>
+      <dl className={cn("space-y-1 text-[11px] leading-snug tabular-nums whitespace-nowrap", differ && "rounded border border-amber-400 bg-amber-50 px-1 py-0.5 dark:bg-amber-950/40")}>
+        {(["CPO", "SO"] as const).map((side) => {
+          const s = sides.find((x) => x.side === side);
+          return (
+            <div key={side} className="flex gap-2">
+              <dt className="w-7 shrink-0 text-muted-foreground">{side}</dt>
+              <dd title={s ? undefined : `No priced line on the ${side === "CPO" ? "customer PO" : "sales order"}`}>
+                {s ? (
+                  <>
+                    <span>{amount(s.currency, s.unit)}<span className="text-muted-foreground"> / unit</span></span>
+                    <span className="block text-muted-foreground">× {Number(qty) || 1} = <span className="font-medium text-foreground">{amount(s.currency, s.total)}</span></span>
+                  </>
+                ) : "—"}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
       {differ && <p className="mt-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400">Prices differ</p>}
+    </>
+  );
+}
+
+/** A line's total cost, in red with the reason when it's above quantity × the CPO or SO price. */
+export function LineTotal({ total, currency, qty, price }: { total: number; currency: string; qty?: string | null; price?: PrSellingPrice }) {
+  const { over, by, otherCurrency } = overSelling(total, currency, price, qty);
+  const show = (n: number) => n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (
+    <div>
+      <span className={cn(over.length > 0 && "text-red-600 dark:text-red-400 font-semibold")}>
+        <span className={cn("text-[10px] mr-0.5", over.length === 0 && "text-muted-foreground")}>{currency}</span>
+        {show(total)}
+      </span>
+      {over.length > 0 && (
+        <p role="alert" className="mt-0.5 text-[10px] font-semibold leading-snug text-red-600 dark:text-red-400">
+          Above {over.map((s) => `${s.side} ${show(s.total)}`).join(" and ")} (by {show(by)})
+        </p>
+      )}
+      {otherCurrency && total > 0 && (
+        <p className="mt-0.5 text-[10px] font-normal leading-snug text-muted-foreground">Not compared: selling price is in another currency</p>
+      )}
+    </div>
+  );
+}
+
+/** The estimated unit cost with its currency in the same box: the currency first, then the amount. */
+export function CostInput({ rowNo, currency, currencies, value, onCurrency, onValue }: {
+  rowNo: number;
+  currency: string;
+  currencies: readonly string[];
+  value: string;
+  onCurrency: (currency: string) => void;
+  onValue: (raw: string) => void;
+}) {
+  return (
+    <div className="flex h-7 items-stretch rounded-md border border-input bg-background transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+      <select
+        value={currency}
+        onChange={(e) => onCurrency(e.target.value)}
+        aria-label={`Currency of row ${rowNo}`}
+        className="shrink-0 cursor-pointer rounded-l-md border-r border-input bg-muted/60 pl-1.5 pr-0.5 text-[11px] font-medium outline-none hover:bg-muted"
+      >
+        {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
+      </select>
+      <AccountingInput
+        value={value}
+        onValueChange={onValue}
+        aria-label={`Estimated unit cost of row ${rowNo}`}
+        className="h-full min-w-0 flex-1 rounded-l-none border-0 bg-transparent px-2 text-xs shadow-none focus-visible:ring-0"
+      />
+    </div>
+  );
+}
+
+/**
+ * Under a line's description: a loud warning when it isn't the product database's text (with that text, and
+ * a button to use it while editing), and what the customer PO calls the item.
+ */
+export function DescriptionNotes({ rowNo, description, db, cpo, onUseDb }: {
+  rowNo: number;
+  description?: string | null;
+  /** the product database's description, when it has one */
+  db?: string | null;
+  cpo?: string | null;
+  onUseDb?: (db: string) => void;
+}) {
+  const differs = !!db && !!description?.trim() && !sameText(description, db);
+  return (
+    <>
+      {differs && (
+        <div role="alert" className="mt-1.5 rounded-md border-2 border-red-500 bg-red-50 px-2 py-1.5 text-[11px] leading-snug text-red-800 dark:bg-red-950/50 dark:text-red-200">
+          <p className="flex items-center gap-1 font-bold uppercase tracking-wide">
+            <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" /> Differs from the product database
+          </p>
+          <p className="mt-0.5 whitespace-pre-line">{db}</p>
+          {onUseDb && (
+            <button type="button" onClick={() => onUseDb(db!)} aria-label={`Use the database description on row ${rowNo}`} className="mt-1 font-semibold underline underline-offset-2">
+              Use this description
+            </button>
+          )}
+        </div>
+      )}
+      {cpo && (
+        <div className="mt-1.5 rounded-md bg-muted/50 px-2 py-1.5 text-[11px] leading-snug text-muted-foreground whitespace-pre-line">
+          <span className="font-medium text-foreground/70">CPO description: </span>
+          {cpo}
+        </div>
+      )}
     </>
   );
 }

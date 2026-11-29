@@ -30,8 +30,8 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AccountingInput } from "@/components/ui/accounting-input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -471,6 +471,10 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
     setLines((prev) => prev.filter((l) => l._key !== key).map((l, i) => ({ ...l, rowNo: i + 1 })));
   }
 
+  // the product database's descriptions, to warn about a line whose wording differs
+  const dbDescriptions = useDbDescriptionLookup((editing ? lines : pr.items).map((l) => l.productCode ?? ""));
+  const dbDescriptionOf = (code?: string | null) => dbDescriptions.get((code ?? "").trim().toLowerCase());
+
   const selling = useSellingPrices(
     pr.salesOrderId,
     editing
@@ -644,20 +648,19 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 <th className="text-left py-1.5 pl-3 pr-3 w-8 text-[10px] tracking-wider font-medium uppercase">#</th>
                 <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
                 <th className="text-left py-1.5 pr-3 min-w-26 text-[10px] tracking-wider font-medium uppercase">Code</th>
-                <th className="text-left py-1.5 min-w-40 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
+                <th className="text-left py-1.5 min-w-36 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
-                <th className="text-left py-1.5 pr-3 min-w-18 text-[10px] tracking-wider font-medium uppercase">Currency</th>
-                <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
-                <th className="text-right py-1.5 pr-3 min-w-36 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
+                <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">Selling price (CPO / SO)</th>
+                <th className="text-right py-1.5 pr-3 min-w-44 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
                 <th className="text-right py-1.5 pr-3 min-w-22 text-[10px] tracking-wider font-medium uppercase">Total</th>
-                <th className="text-left py-1.5 pr-3 min-w-34 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
+                <th className="text-left py-1.5 pr-3 min-w-32 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
                 {editing && <th className="w-8" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {(() => {
-                const COL_COUNT = (editing ? 11 : 10) + 1; // + the CPO / SO price column
+                const COL_COUNT = editing ? 11 : 10;
                 const sourceItems = editing ? lines : pr.items;
                 const getGroupId = (x: typeof sourceItems[0]) => editing ? (x as EditLine)._setGroupId : (x as any).setGroupId;
                 const getGroupLabel = (x: typeof sourceItems[0]) => editing ? (x as EditLine)._setGroupLabel : (x as any).setGroupLabel;
@@ -704,17 +707,20 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       {line._descriptionSource === "user" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{currentUserName} edited</span>}
                       {line._isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
                       {line._editedBy && line._descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{line._editedBy} edited</span>}
+                      <DescriptionNotes
+                        rowNo={line.rowNo} description={line.description} db={dbDescriptionOf(line.productCode)} cpo={selling[line._key]?.cpoDescription}
+                        onUseDb={(db) => setLine(line._key, { description: db, _descriptionSource: "catalog" })}
+                      />
                     </td>
                     <td data-label="Qty" className="px-2 py-1.5"><Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs" /></td>
                     <td data-label="UOM" className="px-2 py-1.5"><Input value={line.uom ?? ""} onChange={(e) => setLine(line._key, { uom: e.target.value })} className="h-7 text-xs" /></td>
-                    <td data-label="Currency" className="px-2 py-1.5">
-                      <select value={line.currency ?? "MYR"} onChange={(e) => setLine(line._key, { currency: e.target.value })} className="h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs">
-                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </td>
-                    <td data-label="CPO / SO price" className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
+                    <td data-label="Selling price (CPO / SO)" className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} qty={line.qty} /></td>
                     <td data-label="Est. unit cost" className="px-2 py-1.5">
-                      <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw }); }} className="h-7 text-xs" />
+                      <CostInput
+                        rowNo={line.rowNo} currencies={CURRENCIES}
+                        currency={line.currency ?? "MYR"} onCurrency={(currency) => setLine(line._key, { currency })}
+                        value={line.estimatedUnitCost ?? "0"} onValue={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw }); }}
+                      />
                       {pricing.intercompany(line._key) ? (
                         <PrPriceNote price={pricing.intercompany(line._key)!} cost={line.estimatedUnitCost} currency={line.currency}
                           onApply={() => pricing.applyOne(line._key)} undo={pricing.undoFor(line._key)} />
@@ -725,8 +731,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       )}
                     </td>
                     <td data-label="Total" className="px-3 py-2 text-right tabular-nums font-medium">
-                      <span className="text-[10px] text-muted-foreground mr-0.5">{line.currency ?? "MYR"}</span>
-                      {calcTotal(line).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
+                      <LineTotal total={calcTotal(line)} currency={line.currency ?? "MYR"} qty={line.qty} price={selling[line._key]} />
                     </td>
                     <td data-label="Preferred supplier" className="px-2 py-1.5"><SupplierCell value={line._supplierName ?? ""} onSelect={(id, name) => setLine(line._key, { _supplierId: id, _supplierName: name })} onClear={() => setLine(line._key, { _supplierId: undefined, _supplierName: undefined })} /></td>
                     <td className="px-2 py-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -765,12 +770,13 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         {item.descriptionSource === "user" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{pr.requestedByName ?? "user"} edited</span>}
                         {item.isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
                         {item.editedBy && item.descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{item.editedBy} edited</span>}
+                        <DescriptionNotes rowNo={item.rowNo} description={item.description} db={dbDescriptionOf(item.productCode)} cpo={selling[item.id]?.cpoDescription} />
                       </td>
                       <td data-label="Qty" className="px-3 py-2.5 tabular-nums">{item.qty}</td>
                       <td data-label="UOM" className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
-                      <td data-label="Currency" className="px-3 py-2.5 text-xs font-medium">{item.currency ?? "MYR"}</td>
-                      <td data-label="CPO / SO price" className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} /></td>
+                      <td data-label="Selling price (CPO / SO)" className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} qty={item.qty} /></td>
                       <td data-label="Est. unit cost" className="px-3 py-2.5 text-right tabular-nums">
+                        <span className="text-[10px] text-muted-foreground mr-1">{item.currency ?? "MYR"}</span>
                         {parseFloat(item.estimatedUnitCost ?? "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                         {pricing.intercompany(item.id) ? (
                           <PrPriceNote price={pricing.intercompany(item.id)!} cost={item.estimatedUnitCost} currency={item.currency} align="right" />
@@ -779,8 +785,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         )}
                       </td>
                       <td data-label="Total" className="px-3 py-2.5 text-right tabular-nums font-medium">
-                        <span className="text-[10px] text-muted-foreground mr-0.5">{item.currency ?? "MYR"}</span>
-                        {total.toLocaleString("en-MY", { minimumFractionDigits: 2 })}
+                        <LineTotal total={total} currency={item.currency ?? "MYR"} qty={item.qty} price={selling[item.id]} />
                       </td>
                       <td data-label="Preferred supplier" className="px-3 py-2.5">
                         <div className="flex flex-col gap-0.5">

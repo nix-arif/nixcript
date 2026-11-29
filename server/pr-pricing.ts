@@ -85,7 +85,11 @@ export async function getPrLinePrices(salesOrderId: string | null, lines: PrPric
 
 export type PrSellingLine = { key: string; productCode?: string | null; cpoNo?: string | null };
 export type UnitPrice = { price: string; currency: string };
-export type PrSellingPrice = { cpo: (UnitPrice & { no: string }) | null; so: UnitPrice | null };
+export type PrSellingPrice = {
+  cpo: (UnitPrice & { no: string }) | null; so: UnitPrice | null;
+  /** what the customer PO calls the item (for a user who may read it) */
+  cpoDescription: string | null;
+};
 
 /**
  * What each requisition line sells for, per unit after its line discount: on the sales order's customer PO
@@ -127,14 +131,18 @@ export async function getPrSellingPrices(salesOrderId: string | null, lines: PrS
     // a substituted product is on the customer PO under the code it replaced
     const cpoCode = norm(sold[0]?.substitutedFromCode) || code;
     let cpo: PrSellingPrice["cpo"] = null;
+    // the customer PO's wording: kept on the sales order line, else on the customer PO itself
+    let cpoDescription = (seeCpo && sold.find((i) => i.cpoDescription?.trim())?.cpoDescription?.trim()) || null;
     for (const c of own(cpos, (c) => c.no, l.cpoNo)) {
       const it = (c.items ?? []).find((x) => norm(x.productCode) === cpoCode && x.lineType !== "rent");
+      cpoDescription ??= it?.description?.trim() || null;
       // a set priced as a whole has no price per item
       const unit = it && !Number((it as { setPrice?: string }).setPrice) ? customerUnitPrice(it) : 0;
       if (unit > 0) { cpo = { price: unit.toFixed(2), currency: c.currency || "MYR", no: c.no }; break; }
     }
     out[l.key] = {
       cpo,
+      cpoDescription,
       so: seeSo && soLine ? { price: (Number(soLine.unitPrice) * (1 - (Number(soLine.discountPct) || 0) / 100)).toFixed(2), currency: "MYR" } : null,
     };
   }
