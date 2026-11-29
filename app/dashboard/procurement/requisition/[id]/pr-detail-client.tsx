@@ -31,7 +31,7 @@ import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning } from "@/app/dashboard/procurement/requisition/_pricing";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -119,7 +119,7 @@ function SupplierCell({
         title="Click to change supplier"
         className="inline-flex items-center gap-1 max-w-full text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60 hover:bg-muted/70 transition-colors"
       >
-        <span className="truncate">{value}</span>
+        <span className="min-w-0 whitespace-normal break-words text-left">{value}</span>
         <span
           role="button"
           tabIndex={-1}
@@ -633,21 +633,25 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
           <h2 className="text-sm font-semibold">Items</h2>
           <span className="text-[10px] font-medium tabular-nums px-2 py-0.5 rounded-full bg-muted text-muted-foreground">{pr.items.length}</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <SellingPriceWarning
+          lines={editing ? lines.map((l) => ({ key: l._key, rowNo: l.rowNo, productCode: l.productCode })) : pr.items.map((i) => ({ key: i.id, rowNo: i.rowNo, productCode: i.productCode }))}
+          prices={selling}
+        />
+        <div className="pr-items-wrap overflow-x-auto">
+          <table className="pr-items w-full text-xs">
             <thead>
               <tr className="bg-muted/40 border-y border-border/60 text-muted-foreground">
                 <th className="text-left py-1.5 pl-3 pr-3 w-8 text-[10px] tracking-wider font-medium uppercase">#</th>
-                <th className="text-left py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">Image</th>
-                <th className="text-left py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Code</th>
-                <th className="text-left py-1.5 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
-                <th className="text-left py-1.5 pr-3 w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
-                <th className="text-left py-1.5 pr-3 w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
-                <th className="text-left py-1.5 pr-3 w-20 text-[10px] tracking-wider font-medium uppercase">Currency</th>
-                <th className="text-left py-1.5 pr-3 w-32 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
-                <th className="text-right py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
-                <th className="text-right py-1.5 pr-3 w-24 text-[10px] tracking-wider font-medium uppercase">Total</th>
-                <th className="text-left py-1.5 pr-3 w-36 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
+                <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
+                <th className="text-left py-1.5 pr-3 min-w-26 text-[10px] tracking-wider font-medium uppercase">Code</th>
+                <th className="text-left py-1.5 min-w-40 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
+                <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
+                <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
+                <th className="text-left py-1.5 pr-3 min-w-18 text-[10px] tracking-wider font-medium uppercase">Currency</th>
+                <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
+                <th className="text-right py-1.5 pr-3 min-w-36 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
+                <th className="text-right py-1.5 pr-3 min-w-22 text-[10px] tracking-wider font-medium uppercase">Total</th>
+                <th className="text-left py-1.5 pr-3 min-w-34 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
                 {editing && <th className="w-8" />}
               </tr>
             </thead>
@@ -669,7 +673,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 const renderEditRow = (line: EditLine) => (
                   <tr key={line._key} className="group align-top hover:bg-muted/20 transition-colors">
                     <td className="px-3 py-2 text-muted-foreground">{line.rowNo}</td>
-                    <td className="px-3 py-2">
+                    <td data-label="Image" className="px-3 py-2">
                       <div className="flex flex-col gap-0.5 items-start">
                         <ItemImageThumb imageUrl={line._imageUrl ?? null} productCode={line.productCode} />
                         {line._imageUrl ? (
@@ -683,10 +687,10 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         ) : null}
                       </div>
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Code" className="px-2 py-1.5">
                       <Input value={line.productCode ?? ""} onChange={(e) => setLine(line._key, { productCode: e.target.value })} onBlur={(e) => handleProductCodeBlur(line._key, e.target.value)} className="h-7 text-xs" placeholder="Code" />
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Description" data-wide className="px-2 py-1.5">
                       {(line._cpoNo || line._customerName || line._customerOrganization) && (
                         <div className="flex flex-wrap gap-1 mb-1">
                           {line._cpoNo && <span className="inline-flex items-center text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-md border bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">{line._cpoNo}</span>}
@@ -701,30 +705,30 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       {line._isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
                       {line._editedBy && line._descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{line._editedBy} edited</span>}
                     </td>
-                    <td className="px-2 py-1.5"><Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs" /></td>
-                    <td className="px-2 py-1.5"><Input value={line.uom ?? ""} onChange={(e) => setLine(line._key, { uom: e.target.value })} className="h-7 text-xs" /></td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Qty" className="px-2 py-1.5"><Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs" /></td>
+                    <td data-label="UOM" className="px-2 py-1.5"><Input value={line.uom ?? ""} onChange={(e) => setLine(line._key, { uom: e.target.value })} className="h-7 text-xs" /></td>
+                    <td data-label="Currency" className="px-2 py-1.5">
                       <select value={line.currency ?? "MYR"} onChange={(e) => setLine(line._key, { currency: e.target.value })} className="h-7 w-full rounded-md border border-border bg-background px-1.5 text-xs">
                         {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </td>
-                    <td className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="CPO / SO price" className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
+                    <td data-label="Est. unit cost" className="px-2 py-1.5">
                       <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw }); }} className="h-7 text-xs" />
                       {pricing.intercompany(line._key) ? (
                         <PrPriceNote price={pricing.intercompany(line._key)!} cost={line.estimatedUnitCost} currency={line.currency}
-                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.intercompany(line._key)!.price!, currency: pricing.intercompany(line._key)!.currency })} />
+                          onApply={() => pricing.applyOne(line._key)} undo={pricing.undoFor(line._key)} />
                       ) : pricing.lastPaid(line._key, line.estimatedUnitCost) ? (
-                        <p className="mt-0.5 truncate text-[10px] text-muted-foreground" title={pricing.lastPaid(line._key, line.estimatedUnitCost)!}>{pricing.lastPaid(line._key, line.estimatedUnitCost) === "catalog cost" ? "catalog cost" : `last paid · ${pricing.lastPaid(line._key, line.estimatedUnitCost)}`}</p>
+                        <p className="mt-0.5 whitespace-normal break-words text-[10px] leading-snug text-muted-foreground" title={pricing.lastPaid(line._key, line.estimatedUnitCost)!}>{pricing.lastPaid(line._key, line.estimatedUnitCost) === "catalog cost" ? "catalog cost" : `last paid · ${pricing.lastPaid(line._key, line.estimatedUnitCost)}`}</p>
                       ) : (
                         <CostSource code={line.productCode} cost={line.estimatedUnitCost} currency={line.currency} sources={priceSources} />
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums font-medium">
+                    <td data-label="Total" className="px-3 py-2 text-right tabular-nums font-medium">
                       <span className="text-[10px] text-muted-foreground mr-0.5">{line.currency ?? "MYR"}</span>
                       {calcTotal(line).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                     </td>
-                    <td className="px-2 py-1.5"><SupplierCell value={line._supplierName ?? ""} onSelect={(id, name) => setLine(line._key, { _supplierId: id, _supplierName: name })} onClear={() => setLine(line._key, { _supplierId: undefined, _supplierName: undefined })} /></td>
+                    <td data-label="Preferred supplier" className="px-2 py-1.5"><SupplierCell value={line._supplierName ?? ""} onSelect={(id, name) => setLine(line._key, { _supplierId: id, _supplierName: name })} onClear={() => setLine(line._key, { _supplierId: undefined, _supplierName: undefined })} /></td>
                     <td className="px-2 py-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button onClick={() => removeLine(line._key)} className="text-muted-foreground hover:text-destructive"><TrashIcon className="w-3.5 h-3.5" /></button>
                     </td>
@@ -736,7 +740,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                   return (
                     <tr key={item.id} className="hover:bg-muted/20 transition-colors">
                       <td className="px-3 py-2.5 text-muted-foreground">{item.rowNo}</td>
-                      <td className="px-3 py-2.5">
+                      <td data-label="Image" className="px-3 py-2.5">
                         <div className="flex flex-col gap-0.5 items-start">
                           <ItemImageThumb imageUrl={item.imageUrl} productCode={item.productCode} />
                           {item.imageUrl ? (
@@ -746,8 +750,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                           ) : null}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-muted-foreground">{item.productCode || "—"}</td>
-                      <td className="px-3 py-2.5">
+                      <td data-label="Code" className="px-3 py-2.5 font-mono text-muted-foreground">{item.productCode || "—"}</td>
+                      <td data-label="Description" data-wide className="px-3 py-2.5">
                         {(item.cpoNo || item.customerName || item.customerOrganization) && (
                           <div className="flex flex-wrap gap-1 mb-1">
                             {item.cpoNo && <span className="inline-flex items-center text-[10px] font-mono font-medium px-1.5 py-0.5 rounded-md border bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">{item.cpoNo}</span>}
@@ -762,11 +766,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         {item.isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
                         {item.editedBy && item.descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{item.editedBy} edited</span>}
                       </td>
-                      <td className="px-3 py-2.5 tabular-nums">{item.qty}</td>
-                      <td className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
-                      <td className="px-3 py-2.5 text-xs font-medium">{item.currency ?? "MYR"}</td>
-                      <td className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} /></td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
+                      <td data-label="Qty" className="px-3 py-2.5 tabular-nums">{item.qty}</td>
+                      <td data-label="UOM" className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
+                      <td data-label="Currency" className="px-3 py-2.5 text-xs font-medium">{item.currency ?? "MYR"}</td>
+                      <td data-label="CPO / SO price" className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} /></td>
+                      <td data-label="Est. unit cost" className="px-3 py-2.5 text-right tabular-nums">
                         {parseFloat(item.estimatedUnitCost ?? "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                         {pricing.intercompany(item.id) ? (
                           <PrPriceNote price={pricing.intercompany(item.id)!} cost={item.estimatedUnitCost} currency={item.currency} align="right" />
@@ -774,11 +778,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                           <CostSource code={item.productCode} cost={item.estimatedUnitCost} currency={item.currency} sources={priceSources} align="right" />
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums font-medium">
+                      <td data-label="Total" className="px-3 py-2.5 text-right tabular-nums font-medium">
                         <span className="text-[10px] text-muted-foreground mr-0.5">{item.currency ?? "MYR"}</span>
                         {total.toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td data-label="Preferred supplier" className="px-3 py-2.5">
                         <div className="flex flex-col gap-0.5">
                           <span className="text-xs">{item.preferredSupplierName || "—"}</span>
                           {item.purchaseOrderNo && <span className="text-[10px] text-green-600 dark:text-green-400 font-medium">PO: {item.purchaseOrderNo}</span>}

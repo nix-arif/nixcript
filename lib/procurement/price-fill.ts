@@ -9,18 +9,21 @@ export type LinePrice =
 export type LineChange = { code: boolean; supplier: boolean };
 
 /**
- * The estimate to put on a line after its code or supplier changed, or null to leave it. `typed`: the
- * estimate was typed (never replaced). `auto`: it was filled in by itself, so a new code may replace it.
+ * The estimate to put on a line after its code or supplier changed, or null to leave it. Choosing a sister
+ * company always puts the intercompany price (the form offers Undo). Otherwise `typed`: the estimate was
+ * typed, and stays. `auto`: it was filled in by itself, so a new code may replace it.
  */
 export function priceToFill(
   change: LineChange,
   info: LinePrice | undefined,
   line: { cost?: string | null; typed: boolean; auto: boolean },
 ): { price: string; currency: string | null } | null {
-  if (line.typed || (!change.code && !change.supplier)) return null;
-  const empty = !(parseFloat(line.cost || "0") > 0);
+  if (!change.code && !change.supplier) return null;
   const price = info?.price ? { price: info.price, currency: info.currency } : null;
-  if (change.supplier && info?.price && (info.kind === "intercompany" || info.fromSupplier)) return price;
+  if (change.supplier && info?.kind === "intercompany" && price) return price;
+  if (line.typed) return null;
+  const empty = !(parseFloat(line.cost || "0") > 0);
+  if (change.supplier && info?.kind === "last" && info.fromSupplier) return price;
   if (change.code) {
     // a price someone saved stays; an empty or self-filled one follows the code
     if (!empty && !line.auto) return null;

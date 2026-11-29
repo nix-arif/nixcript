@@ -185,3 +185,53 @@ body:has([data-slot="alert-dialog-overlay"]) [data-app-header] {
     transition: none !important;
   }
 }
+
+/* Requisition items (create and the requisition's page): where the columns don't fit, each line becomes a
+   card with its fields labelled, instead of squashed inputs or sideways scrolling. */
+.pr-items-wrap {
+  container-type: inline-size;
+}
+@container (max-width: 1099px) {
+  .pr-items,
+  .pr-items > tbody {
+    display: block;
+  }
+  .pr-items > thead {
+    display: none;
+  }
+  .pr-items > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .pr-items > tbody > tr > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .pr-items > tbody > tr > td[data-wide],
+  .pr-items > tbody > tr > td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .pr-items > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.625rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  /* the notes under a price are right-aligned in the table */
+  .pr-items > tbody > tr > td .text-right {
+    text-align: left;
+  }
+  /* the delete button shows on hover in the table: always, on a card (touch) */
+  .pr-items > tbody > tr > td.opacity-0 {
+    opacity: 1;
+  }
+}

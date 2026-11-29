@@ -17,7 +17,7 @@ export function CostSource({ code, cost, currency, sources, align = "left" }: {
   const src = code ? sources[code.trim()] ?? sources[code] : undefined;
   const value = Number(cost ?? 0);
   const ccy = currency ?? "MYR";
-  const cls = `mt-0.5 truncate text-[10px] ${align === "right" ? "text-right" : ""}`;
+  const cls = `mt-0.5 whitespace-normal break-words text-[10px] leading-snug ${align === "right" ? "text-right" : ""}`;
   const fmtP = (p: PriceSource) => `${p.currency} ${Number(p.unitPrice).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`;
   if (!src) return <p className={`${cls} text-muted-foreground`} title="Never bought on a supplier PO, and no catalog cost">{value > 0 ? "entered by hand" : "no price history"}</p>;
   const same = value > 0 && Math.abs(value - Number(src.unitPrice)) < 0.005 && src.currency === ccy;

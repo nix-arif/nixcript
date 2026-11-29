@@ -27,7 +27,7 @@ import { getProductImageUrl } from "@/helper/product-image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning } from "@/app/dashboard/procurement/requisition/_pricing";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -195,7 +195,7 @@ function SupplierCell({
         title="Click to change supplier"
         className="inline-flex items-center gap-1 max-w-full text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60 hover:bg-muted/70 transition-colors"
       >
-        <span className="truncate">{value}</span>
+        <span className="min-w-0 whitespace-normal break-words text-left">{value}</span>
         <span
           role="button"
           tabIndex={-1}
@@ -512,7 +512,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
   // estimates follow the code and supplier; a sister company's lines use the intercompany rule
   const pricing = usePrPricing(
     prType === "customer_order" ? linkedSoId : null,
-    lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency, auto: !!l._priceSource })),
+    lines.map((l) => ({ key: l._key, productCode: l.productCode, supplierId: l._supplierId, cpoNo: l._cpoNo, cost: l.estimatedUnitCost, currency: l.currency, source: l._priceSource, auto: !!l._priceSource })),
     (key, price, currency, source) => setLine(key, { estimatedUnitCost: price, ...(currency ? { currency } : {}), _priceSource: source }),
   );
 
@@ -672,11 +672,22 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
         className="hidden"
         onChange={handleImageFileChange}
       />
+      {/* the draft's save status, in view wherever the form is scrolled to */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
+        <div className="max-w-full rounded-full border border-border bg-background/95 px-3.5 py-1.5 shadow-md">
+          <AutoSaveStatus
+            status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={draft?.prNo}
+            waiting={interacted ? autoInput.error : null}
+            dirty={interacted && autoSave.dirty}
+            idle="Not saved yet: the draft saves itself as you fill it in."
+          />
+        </div>
+      </div>
+
       <PageHeader
         title="New Purchase Requisition"
         action={
           <div className="flex items-center gap-2">
-            <AutoSaveStatus status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={draft?.prNo} waiting={interacted ? autoInput.error : null} />
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => navigateBack(router, "/dashboard/procurement/requisition")}>
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
@@ -818,21 +829,25 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
           </div>
           {loadingSo && <span className="text-xs text-muted-foreground animate-pulse">Loading…</span>}
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <SellingPriceWarning
+          lines={lines.map((l) => ({ key: l._key, rowNo: l.rowNo, productCode: l.productCode }))}
+          prices={selling}
+        />
+        <div className="pr-items-wrap overflow-x-auto">
+          <table className="pr-items w-full text-xs">
             <thead>
               <tr className="bg-muted/40 border-y border-border/60 text-muted-foreground">
                 <th className="text-left py-1.5 pl-3 pr-3 w-8 text-[10px] tracking-wider font-medium uppercase">#</th>
-                <th className="text-left py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">Image</th>
-                <th className="text-left py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Code</th>
-                <th className="text-left py-1.5 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
-                <th className="text-left py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Qty</th>
-                <th className="text-left py-1.5 pr-3 w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
-                <th className="text-left py-1.5 pr-3 w-20 text-[10px] tracking-wider font-medium uppercase">Currency</th>
-                <th className="text-left py-1.5 pr-3 w-32 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
-                <th className="text-left py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
-                <th className="text-right py-1.5 pr-3 w-24 text-[10px] tracking-wider font-medium uppercase">Total</th>
-                <th className="text-left py-1.5 pr-3 w-40 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
+                <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
+                <th className="text-left py-1.5 pr-3 min-w-26 text-[10px] tracking-wider font-medium uppercase">Code</th>
+                <th className="text-left py-1.5 min-w-40 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
+                <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
+                <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
+                <th className="text-left py-1.5 pr-3 min-w-18 text-[10px] tracking-wider font-medium uppercase">Currency</th>
+                <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
+                <th className="text-left py-1.5 pr-3 min-w-36 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
+                <th className="text-right py-1.5 pr-3 min-w-22 text-[10px] tracking-wider font-medium uppercase">Total</th>
+                <th className="text-left py-1.5 pr-3 min-w-34 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
                 <th className="w-8" />
               </tr>
             </thead>
@@ -851,7 +866,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                 const renderLineRow = (line: LineItem) => (
                   <tr key={line._key} className="group align-top hover:bg-muted/20 transition-colors">
                     <td className="px-3 py-2.5 text-muted-foreground">{line.rowNo}</td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Image" className="px-2 py-1.5">
                       <div className="flex flex-col gap-0.5 items-start">
                         {line._imageUploading ? (
                           <div className="w-9 h-9 flex items-center justify-center rounded border border-border">
@@ -877,7 +892,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         )}
                       </div>
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Code" className="px-2 py-1.5">
                       <Input
                         value={line.productCode ?? ""}
                         onChange={(e) => setLine(line._key, { productCode: e.target.value })}
@@ -886,7 +901,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         placeholder="Code"
                       />
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Description" data-wide className="px-2 py-1.5">
                       {(line._cpoNo || line._customerName || line._customerOrganization) && (
                         <div className="flex flex-wrap gap-1 mb-1">
                           {line._cpoNo && (
@@ -938,13 +953,13 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Qty" className="px-2 py-1.5">
                       <Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs text-center" />
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="UOM" className="px-2 py-1.5">
                       <Input value={line.uom ?? ""} onChange={(e) => setLine(line._key, { uom: e.target.value })} className="h-7 text-xs" placeholder="UOM" />
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Currency" className="px-2 py-1.5">
                       <select
                         value={line.currency ?? "MYR"}
                         onChange={(e) => setLine(line._key, { currency: e.target.value })}
@@ -953,22 +968,22 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </td>
-                    <td className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="CPO / SO price" className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
+                    <td data-label="Est. unit cost" className="px-2 py-1.5">
                       <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw, _priceSource: null }); }} className="h-7 text-xs" />
                       {pricing.intercompany(line._key) && (
                         <PrPriceNote price={pricing.intercompany(line._key)!} cost={line.estimatedUnitCost} currency={line.currency}
-                          onApply={() => setLine(line._key, { estimatedUnitCost: pricing.intercompany(line._key)!.price!, currency: pricing.intercompany(line._key)!.currency, _priceSource: null })} />
+                          onApply={() => pricing.applyOne(line._key)} undo={pricing.undoFor(line._key)} />
                       )}
                       {!pricing.intercompany(line._key) && line._priceSource && (
-                        <p className="mt-0.5 truncate text-[10px] text-muted-foreground" title={line._priceSource === "catalog cost" ? "From the product's catalog cost price" : `What we last paid: ${line._priceSource}`}>{line._priceSource === "catalog cost" ? "catalog cost" : `last paid · ${line._priceSource}`}</p>
+                        <p className="mt-0.5 whitespace-normal break-words text-[10px] leading-snug text-muted-foreground" title={line._priceSource === "catalog cost" ? "From the product's catalog cost price" : `What we last paid: ${line._priceSource}`}>{line._priceSource === "catalog cost" ? "catalog cost" : `last paid · ${line._priceSource}`}</p>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums font-medium">
+                    <td data-label="Total" className="px-3 py-2.5 text-right tabular-nums font-medium">
                       <span className="text-[10px] text-muted-foreground mr-0.5">{line.currency ?? "MYR"}</span>
                       {parseFloat(calcTotal(line)).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                     </td>
-                    <td className="px-2 py-1.5">
+                    <td data-label="Preferred supplier" className="px-2 py-1.5">
                       <SupplierCell
                         value={line._supplierName ?? ""}
                         onSelect={(id, name) => setLine(line._key, { _supplierId: id, _supplierName: name })}

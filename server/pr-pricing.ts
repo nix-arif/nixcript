@@ -120,7 +120,8 @@ export async function getPrSellingPrices(salesOrderId: string | null, lines: PrS
     let cpo: PrSellingPrice["cpo"] = null;
     for (const c of own(cpos, (c) => c.no, l.cpoNo)) {
       const it = (c.items ?? []).find((x) => norm(x.productCode) === cpoCode && x.lineType !== "rent");
-      const unit = it ? customerUnitPrice(it) : 0;
+      // a set priced as a whole has no price per item
+      const unit = it && !Number((it as { setPrice?: string }).setPrice) ? customerUnitPrice(it) : 0;
       if (unit > 0) { cpo = { price: unit.toFixed(2), currency: c.currency || "MYR", no: c.no }; break; }
     }
     out[l.key] = {
