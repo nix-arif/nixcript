@@ -5,7 +5,7 @@
 // how they're priced; a saved estimate is otherwise only changed with Apply.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPrLinePrices, type PrPricingLine } from "@/server/pr-pricing";
+import { getPrLinePrices, getPrSellingPrices, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
 
@@ -93,5 +93,36 @@ export function PrPriceNote({ price, cost, currency, onApply, align }: {
       )}
       {other && !onApply && <p className="text-amber-700 dark:text-amber-400">The estimate differs from this price.</p>}
     </div>
+  );
+}
+
+/** What each line sells for on its customer PO and sales order, per unit. */
+export function useSellingPrices(salesOrderId: string | null | undefined, lines: PrSellingLine[]) {
+  const [prices, setPrices] = useState<Record<string, PrSellingPrice>>({});
+  const latest = useRef(lines);
+  useEffect(() => { latest.current = lines; });
+  const query = JSON.stringify(lines.map((l) => [l.key, l.productCode ?? "", l.cpoNo ?? ""]));
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      getPrSellingPrices(salesOrderId ?? null, latest.current.map(({ key, productCode, cpoNo }) => ({ key, productCode, cpoNo })))
+        .then((r) => { if (live) setPrices(r); })
+        .catch(() => {});
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [query, salesOrderId]);
+  return prices;
+}
+
+const money = (p: UnitPrice) => `${p.currency} ${Number(p.price).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`;
+
+export function SellingPriceCell({ price }: { price?: PrSellingPrice }) {
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-2 text-[11px] leading-snug tabular-nums whitespace-nowrap">
+      <dt className="text-muted-foreground">CPO</dt>
+      <dd className="text-right" title={price?.cpo ? `Customer PO ${price.cpo.no}, per unit` : "No priced line on the customer PO"}>{price?.cpo ? money(price.cpo) : "—"}</dd>
+      <dt className="text-muted-foreground">SO</dt>
+      <dd className="text-right" title={price?.so ? "Sales order, per unit" : "No priced line on the sales order"}>{price?.so ? money(price.so) : "—"}</dd>
+    </dl>
   );
 }

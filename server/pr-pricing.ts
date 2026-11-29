@@ -5,9 +5,12 @@
 // was last paid, to that supplier first (lib/procurement/last-price.ts).
 
 import { db } from "@/db";
-import { salesOrder, supplier } from "@/db/schema";
+import { customerPurchaseOrder, salesOrder, salesOrderItem, supplier } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/auth/require-access";
+import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
+import { hasAccess } from "@/lib/permissions/has-access";
+import { customerUnitPrice } from "@/lib/intercompany/customer-price";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import { priceIntercompanyLines } from "@/lib/intercompany/pricing";
 import { lastPurchasePrices } from "@/lib/procurement/last-price";
@@ -67,6 +70,63 @@ export async function getPrLinePrices(salesOrderId: string | null, lines: PrPric
       const text = p.source === "catalog" ? "catalog cost" : [p.poNo, p.supplierName, p.date].filter(Boolean).join(" · ");
       out[l.key] = { kind: "last", price: p.unitPrice, currency: p.currency, text, fromSupplier: p.source === "supplier" };
     }
+  }
+  return out;
+}
+
+export type PrSellingLine = { key: string; productCode?: string | null; cpoNo?: string | null };
+export type UnitPrice = { price: string; currency: string };
+export type PrSellingPrice = { cpo: (UnitPrice & { no: string }) | null; so: UnitPrice | null };
+
+/**
+ * What each requisition line sells for, per unit after its line discount: on the sales order's customer PO
+ * and on the sales order. Each side only for a user who may read that document.
+ */
+export async function getPrSellingPrices(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, PrSellingPrice>> {
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  if (!salesOrderId || lines.length === 0) return {};
+  const perms = await getUserPermissions(userId, orgId);
+  const seeCpo = hasAccess(perms, "customer-po:read");
+  const seeSo = hasAccess(perms, "sales-order:read");
+  if (!seeCpo && !seeSo) return {};
+
+  const [so] = await db.select({ id: salesOrder.id, links: salesOrder.customerPoLinks, one: salesOrder.customerPoId }).from(salesOrder)
+    .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
+  if (!so) return {};
+  const cpoIds = [...new Set([...(((so.links ?? []) as { customerPoId: string }[]).map((l) => l.customerPoId)), so.one].filter((v): v is string => !!v))];
+  const [soItems, cpos] = await Promise.all([
+    db.select().from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, so.id)),
+    seeCpo && cpoIds.length > 0
+      ? db.select({ no: customerPurchaseOrder.customerPoNo, currency: customerPurchaseOrder.currency, items: customerPurchaseOrder.items })
+          .from(customerPurchaseOrder)
+          .where(and(eq(customerPurchaseOrder.organizationId, orgId), inArray(customerPurchaseOrder.id, cpoIds)))
+      : Promise.resolve([]),
+  ]);
+
+  const norm = (c: string | null | undefined) => (c ?? "").trim().toLowerCase();
+  // the line's own customer PO first
+  const own = <T,>(list: T[], no: (t: T) => string | null | undefined, wanted: string | null | undefined) =>
+    [...list].sort((a, b) => Number(no(b) === wanted) - Number(no(a) === wanted));
+
+  const out: Record<string, PrSellingPrice> = {};
+  for (const l of lines) {
+    const code = norm(l.productCode);
+    if (!code) continue;
+    const sold = own(soItems.filter((i) => norm(i.productCode) === code), (i) => i.sourceCustomerPoNo, l.cpoNo);
+    // the sales order line carrying the price (a set priced as a whole has it on one line only)
+    const soLine = sold.find((i) => Number(i.unitPrice) > 0);
+    // a substituted product is on the customer PO under the code it replaced
+    const cpoCode = norm(sold[0]?.substitutedFromCode) || code;
+    let cpo: PrSellingPrice["cpo"] = null;
+    for (const c of own(cpos, (c) => c.no, l.cpoNo)) {
+      const it = (c.items ?? []).find((x) => norm(x.productCode) === cpoCode && x.lineType !== "rent");
+      const unit = it ? customerUnitPrice(it) : 0;
+      if (unit > 0) { cpo = { price: unit.toFixed(2), currency: c.currency || "MYR", no: c.no }; break; }
+    }
+    out[l.key] = {
+      cpo,
+      so: seeSo && soLine ? { price: (Number(soLine.unitPrice) * (1 - (Number(soLine.discountPct) || 0) / 100)).toFixed(2), currency: "MYR" } : null,
+    };
   }
   return out;
 }

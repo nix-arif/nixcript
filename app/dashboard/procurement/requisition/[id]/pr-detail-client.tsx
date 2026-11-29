@@ -31,7 +31,7 @@ import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { usePrPricing, PrPriceNote } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell } from "@/app/dashboard/procurement/requisition/_pricing";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -471,6 +471,13 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
     setLines((prev) => prev.filter((l) => l._key !== key).map((l, i) => ({ ...l, rowNo: i + 1 })));
   }
 
+  const selling = useSellingPrices(
+    pr.salesOrderId,
+    editing
+      ? lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo }))
+      : pr.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.cpoNo })),
+  );
+
   // estimates follow the code and supplier while editing; a sister company's lines use the intercompany rule
   const pricing = usePrPricing(
     pr.salesOrderId,
@@ -637,6 +644,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 <th className="text-left py-1.5 pr-3 w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                 <th className="text-left py-1.5 pr-3 w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                 <th className="text-left py-1.5 pr-3 w-20 text-[10px] tracking-wider font-medium uppercase">Currency</th>
+                <th className="text-left py-1.5 pr-3 w-32 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
                 <th className="text-right py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
                 <th className="text-right py-1.5 pr-3 w-24 text-[10px] tracking-wider font-medium uppercase">Total</th>
                 <th className="text-left py-1.5 pr-3 w-36 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
@@ -645,7 +653,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
             </thead>
             <tbody className="divide-y divide-border/50">
               {(() => {
-                const COL_COUNT = editing ? 11 : 10;
+                const COL_COUNT = (editing ? 11 : 10) + 1; // + the CPO / SO price column
                 const sourceItems = editing ? lines : pr.items;
                 const getGroupId = (x: typeof sourceItems[0]) => editing ? (x as EditLine)._setGroupId : (x as any).setGroupId;
                 const getGroupLabel = (x: typeof sourceItems[0]) => editing ? (x as EditLine)._setGroupLabel : (x as any).setGroupLabel;
@@ -700,6 +708,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </td>
+                    <td className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
                     <td className="px-2 py-1.5">
                       <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw }); }} className="h-7 text-xs" />
                       {pricing.intercompany(line._key) ? (
@@ -756,6 +765,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       <td className="px-3 py-2.5 tabular-nums">{item.qty}</td>
                       <td className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
                       <td className="px-3 py-2.5 text-xs font-medium">{item.currency ?? "MYR"}</td>
+                      <td className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} /></td>
                       <td className="px-3 py-2.5 text-right tabular-nums">
                         {parseFloat(item.estimatedUnitCost ?? "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                         {pricing.intercompany(item.id) ? (

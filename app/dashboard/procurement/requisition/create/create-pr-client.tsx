@@ -27,7 +27,7 @@ import { getProductImageUrl } from "@/helper/product-image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { usePrPricing, PrPriceNote } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell } from "@/app/dashboard/procurement/requisition/_pricing";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
@@ -504,6 +504,11 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
     setLines((prev) => [...prev, newLine(prev.length + 1)]);
   }
 
+  const selling = useSellingPrices(
+    prType === "customer_order" ? linkedSoId : null,
+    lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo })),
+  );
+
   // estimates follow the code and supplier; a sister company's lines use the intercompany rule
   const pricing = usePrPricing(
     prType === "customer_order" ? linkedSoId : null,
@@ -824,6 +829,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                 <th className="text-left py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                 <th className="text-left py-1.5 pr-3 w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                 <th className="text-left py-1.5 pr-3 w-20 text-[10px] tracking-wider font-medium uppercase">Currency</th>
+                <th className="text-left py-1.5 pr-3 w-32 text-[10px] tracking-wider font-medium uppercase">CPO / SO price</th>
                 <th className="text-left py-1.5 pr-3 w-28 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
                 <th className="text-right py-1.5 pr-3 w-24 text-[10px] tracking-wider font-medium uppercase">Total</th>
                 <th className="text-left py-1.5 pr-3 w-40 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
@@ -832,7 +838,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
             </thead>
             <tbody className="divide-y divide-border/50">
               {(() => {
-                const COL_COUNT = 11;
+                const COL_COUNT = 11 + 1; // + the CPO / SO price column
                 const seenGroupIds = new Set<string>();
                 const groupOrder: string[] = [];
                 for (const l of lines) {
@@ -947,6 +953,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </td>
+                    <td className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} /></td>
                     <td className="px-2 py-1.5">
                       <AccountingInput value={line.estimatedUnitCost ?? "0"} onValueChange={(raw) => { pricing.markTyped(line._key); setLine(line._key, { estimatedUnitCost: raw, _priceSource: null }); }} className="h-7 text-xs" />
                       {pricing.intercompany(line._key) && (
