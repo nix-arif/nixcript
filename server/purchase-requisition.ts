@@ -151,6 +151,9 @@ export interface CreatePrInput {
   deliveryAddressType?: "customer" | "warehouse" | "custom";
   /** Document categories; undefined: its sales order's / customer PO's (on create) or unchanged (on update) */
   categoryIds?: string[];
+  /** Profit calculation; undefined: unchanged (on update) */
+  miscExpenses?: { description: string; amount: string }[];
+  exchangeRates?: Record<string, string>;
   items: PrItemInput[];
 }
 
@@ -323,6 +326,8 @@ export async function createPurchaseRequisition(input: CreatePrInput): Promise<P
     customerPoId:  input.customerPoId  ?? null,
     customerPoNo:  input.customerPoNo  ?? null,
     notes: input.notes ?? null,
+    miscExpenses: input.miscExpenses ?? null,
+    exchangeRates: input.exchangeRates ?? null,
     status: "draft",
     prType: input.prType ?? "customer_order",
     samplePurpose: input.samplePurpose ?? null,
@@ -405,6 +410,8 @@ export async function updatePurchaseRequisition(input: UpdatePrInput): Promise<P
     notes: input.notes ?? null,
     ...(input.prType !== undefined ? { prType: input.prType } : {}),
     ...(input.samplePurpose !== undefined ? { samplePurpose: input.samplePurpose } : {}),
+    ...(input.miscExpenses !== undefined ? { miscExpenses: input.miscExpenses } : {}),
+    ...(input.exchangeRates !== undefined ? { exchangeRates: input.exchangeRates } : {}),
     // sent by the create form while it auto-saves the draft; the PR page's own edit leaves them
     ...(input.customerPoId !== undefined ? { customerPoId: input.customerPoId, customerPoNo: input.customerPoNo ?? null } : {}),
     ...(input.deliveryDate !== undefined ? { deliveryDate: input.deliveryDate } : {}),

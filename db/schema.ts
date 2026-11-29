@@ -3193,6 +3193,9 @@ export const purchaseRequisition = pgTable(
     // Document categories (document_category ids, this org's own): carried down the chain
     // quotation → customer PO → sales order → PR → supplier PO → DO → invoice (lib/document-category/inherit.ts)
     categoryIds: json("category_ids").$type<string[]>().default([]).notNull(),
+    // profit calculation (lib/procurement/profit.ts): expenses in MYR, and 1 <currency> = <rate> MYR
+    miscExpenses: json("misc_expenses").$type<{ description: string; amount: string }[]>(),
+    exchangeRates: json("exchange_rates").$type<Record<string, string>>(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   },

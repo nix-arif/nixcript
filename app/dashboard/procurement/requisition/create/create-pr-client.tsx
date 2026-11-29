@@ -26,7 +26,9 @@ import { getProductByCode } from "@/server/products";
 import { getProductImageUrl } from "@/helper/product-image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext } from "@/app/dashboard/procurement/requisition/_pricing";
+import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
+import type { Expense, Rates } from "@/lib/procurement/profit";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -297,6 +299,8 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
   const router = useRouter();
   const [lines, setLines]         = useState<LineItem[]>([newLine(1)]);
   const [notes, setNotes]         = useState("");
+  const [expenses, setExpenses]   = useState<Expense[]>([]);
+  const [rates, setRates]         = useState<Rates>({});
   const [linkedSoId, setLinkedSoId] = useState<string | undefined>(initialSoId);
   const [linkedSoNo, setLinkedSoNo] = useState<string | undefined>();
   const [savingMode, setSavingMode] = useState<"draft" | "submit" | "discard" | null>(null);
@@ -504,6 +508,8 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
     setLines((prev) => [...prev, newLine(prev.length + 1)]);
   }
 
+  const profit = useProfitContext(prType === "customer_order" ? linkedSoId : null);
+
   // the product database's descriptions, to warn about a line whose wording differs
   const dbDescriptions = useDbDescriptionLookup(lines.map((l) => l.productCode ?? ""));
   const dbDescriptionOf = (code?: string | null) => dbDescriptions.get((code ?? "").trim().toLowerCase());
@@ -560,6 +566,8 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
       customerPoId: prType === "customer_order" ? cpoId : undefined,
       customerPoNo: prType === "customer_order" ? cpoNo : undefined,
       notes: notes.trim() || undefined,
+      miscExpenses: expenses,
+      exchangeRates: rates,
       prType,
       samplePurpose: prType === "sample_demo" ? (samplePurpose.trim() || undefined) : undefined,
       deliveryDate: deliveryDate ? new Date(deliveryDate) : undefined,
@@ -1071,6 +1079,15 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
           )}
         </div>
       </div>
+
+      <PrProfit
+        lines={lines.filter((l) => l.description || l.productCode).map((l) => ({
+          rowNo: l.rowNo, qty: l.qty, cost: l.estimatedUnitCost, currency: l.currency,
+          selling: selling[l._key]?.so ? Number(selling[l._key].so!.price) : selling[l._key]?.onSo ? 0 : null,
+        }))}
+        discountShare={profit.discountShare} canSeeProfit={profit.canSeeProfit} hasSalesOrder={prType === "customer_order" && !!linkedSoId}
+        expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
+      />
 
       {/* ── Notes ── */}
       <div className="rounded-xl border border-border bg-background p-5 space-y-2">

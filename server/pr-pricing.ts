@@ -87,6 +87,8 @@ export type PrSellingLine = { key: string; productCode?: string | null; cpoNo?: 
 export type UnitPrice = { price: string; currency: string };
 export type PrSellingPrice = {
   cpo: (UnitPrice & { no: string }) | null; so: UnitPrice | null;
+  /** the line is on the sales order (with no `so` price: in a set priced as a whole) */
+  onSo: boolean;
   /** what the customer PO calls the item (for a user who may read it) */
   cpoDescription: string | null;
 };
@@ -142,9 +144,25 @@ export async function getPrSellingPrices(salesOrderId: string | null, lines: PrS
     }
     out[l.key] = {
       cpo,
+      onSo: seeSo && sold.length > 0,
       cpoDescription,
       so: seeSo && soLine ? { price: (Number(soLine.unitPrice) * (1 - (Number(soLine.discountPct) || 0) / 100)).toFixed(2), currency: "MYR" } : null,
     };
   }
   return out;
+}
+
+/**
+ * Whether the user may see a requisition's profit (selling prices and supplier costs together), and the
+ * sales order's overall discount as a share of its subtotal.
+ */
+export async function getPrProfitContext(salesOrderId: string | null): Promise<{ canSeeProfit: boolean; discountShare: number }> {
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  const perms = await getUserPermissions(userId, orgId);
+  const canSeeProfit = hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+  if (!canSeeProfit || !salesOrderId) return { canSeeProfit, discountShare: 0 };
+  const [so] = await db.select({ subtotal: salesOrder.subtotal, discount: salesOrder.overallDiscountAmt }).from(salesOrder)
+    .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
+  const subtotal = Number(so?.subtotal ?? 0);
+  return { canSeeProfit, discountShare: subtotal > 0 ? (Number(so?.discount ?? 0) || 0) / subtotal : 0 };
 }

@@ -6,7 +6,7 @@
 // changed with Apply.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPrLinePrices, getPrSellingPrices, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
+import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
 import { AccountingInput } from "@/components/ui/accounting-input";
@@ -301,4 +301,14 @@ export function DescriptionNotes({ rowNo, description, db, cpo, onUseDb }: {
       )}
     </>
   );
+}
+
+export function useProfitContext(salesOrderId: string | null | undefined) {
+  const [context, setContext] = useState({ canSeeProfit: false, discountShare: 0 });
+  useEffect(() => {
+    let live = true;
+    getPrProfitContext(salesOrderId ?? null).then((c) => { if (live) setContext(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [salesOrderId]);
+  return context;
 }

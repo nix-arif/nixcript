@@ -1,0 +1,134 @@
+"use client";
+
+// Under a requisition's items: the exchange rates of its foreign costs, its miscellaneous expenses, and
+// (for a user who may see both selling and cost prices) the expected profit.
+
+import { PlusIcon, TrashIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { AccountingInput } from "@/components/ui/accounting-input";
+import { cn } from "@/lib/utils";
+import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procurement/profit";
+
+const show = (n: number) => n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates }: {
+  lines: ProfitLine[];
+  discountShare: number;
+  canSeeProfit: boolean;
+  hasSalesOrder: boolean;
+  expenses: Expense[];
+  rates: Rates;
+  /** absent: read only */
+  onExpenses?: (expenses: Expense[]) => void;
+  onRates?: (rates: Rates) => void;
+}) {
+  const p = prProfit(lines, discountShare, expenses, rates);
+  const edit = (i: number, patch: Partial<Expense>) => onExpenses?.(expenses.map((e, k) => (k === i ? { ...e, ...patch } : e)));
+  if (!onExpenses && !canSeeProfit && expenses.length === 0 && p.foreign.length === 0) return null;
+
+  return (
+    <section aria-label="Profit calculation" className="border border-border rounded-xl bg-background p-5">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-5">
+          {p.foreign.length > 0 && (
+            <div>
+              <h2 className="text-sm font-semibold mb-2">Exchange rate</h2>
+              <div className="space-y-2">
+                {p.foreign.map((c) => (
+                  <label key={c} className="flex items-center gap-2 text-xs">
+                    <span className="w-20 shrink-0">1 {c} = MYR</span>
+                    {onRates ? (
+                      <Input
+                        inputMode="decimal"
+                        value={rates[c] ?? ""}
+                        placeholder="e.g. 4.70"
+                        aria-label={`Exchange rate of ${c}`}
+                        onChange={(e) => { if (/^\d*\.?\d*$/.test(e.target.value)) onRates({ ...rates, [c]: e.target.value }); }}
+                        className={cn("h-7 w-28 text-right text-xs tabular-nums", p.missingRates.includes(c) && "border-amber-400")}
+                      />
+                    ) : <span className="font-medium tabular-nums">{rates[c] || "not entered"}</span>}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          <div>
+            <h2 className="text-sm font-semibold mb-2">Miscellaneous expenses <span className="font-normal text-muted-foreground">(MYR)</span></h2>
+            {expenses.length === 0 && <p className="text-xs text-muted-foreground">None. For example freight, duty or handling.</p>}
+            <ul className="space-y-2">
+              {expenses.map((e, i) => (
+                <li key={i} className="flex items-center gap-2">
+                  {onExpenses ? (
+                    <>
+                      <Input value={e.description} placeholder="Description" aria-label={`Expense ${i + 1} description`} onChange={(x) => edit(i, { description: x.target.value })} className="h-7 min-w-0 flex-1 text-xs" />
+                      <AccountingInput value={e.amount} aria-label={`Expense ${i + 1} amount`} onValueChange={(amount) => edit(i, { amount })} className="h-7 w-32 shrink-0 text-xs" />
+                      <button type="button" aria-label={`Remove expense ${i + 1}`} onClick={() => onExpenses(expenses.filter((_, k) => k !== i))} className="shrink-0 text-muted-foreground hover:text-destructive">
+                        <TrashIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="min-w-0 flex-1 break-words text-xs">{e.description || "Expense"}</span>
+                      <span className="text-xs tabular-nums">{show(parseFloat(e.amount) || 0)}</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {onExpenses && (
+              <Button type="button" variant="ghost" size="sm" className="mt-2 gap-1.5 text-xs" onClick={() => onExpenses([...expenses, { description: "", amount: "" }])}>
+                <PlusIcon className="h-3 w-3" /> Add expense
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {canSeeProfit && (
+          <div className="self-start rounded-lg bg-muted/30 p-4">
+            <h2 className="text-sm font-semibold mb-3">Profit <span className="font-normal text-muted-foreground">(MYR, before SST)</span></h2>
+            {!hasSalesOrder ? (
+              <p className="text-xs text-muted-foreground">Link a sales order to see the profit.</p>
+            ) : (
+              <dl className="space-y-1.5 text-sm tabular-nums">
+                <Row label={discountShare > 0 ? `Selling (sales order, after its ${show(discountShare * 100)}% discount)` : "Selling (sales order)"} value={show(p.selling)} />
+                <Row label="Purchase cost" value={p.cost === null ? "—" : `− ${show(p.cost)}`} />
+                <Row label="Miscellaneous expenses" value={`− ${show(p.misc)}`} />
+                <div className="border-t border-border pt-2">
+                  <Row
+                    label="Profit" strong
+                    value={p.profit === null ? "—" : show(p.profit)}
+                    className={p.profit !== null && p.profit < 0 ? "text-red-600 dark:text-red-400" : undefined}
+                  />
+                  <Row label="Margin" value={p.margin === null ? "—" : `${show(p.margin)}%`} className={p.margin !== null && p.margin < 0 ? "text-red-600 dark:text-red-400" : undefined} />
+                </div>
+              </dl>
+            )}
+            {hasSalesOrder && p.missingRates.length > 0 && (
+              <p role="alert" className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-400">Enter the exchange rate for {p.missingRates.join(", ")} to see the profit.</p>
+            )}
+            {hasSalesOrder && p.uncosted.length > 0 && (
+              <p role="alert" className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                {p.uncosted.length > 1 ? `${p.uncosted.length} rows have` : `Row ${p.uncosted[0]} has`} no cost yet, so the profit is overstated.
+              </p>
+            )}
+            {hasSalesOrder && p.unpriced.length > 0 && (
+              <p role="alert" className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                Row{p.unpriced.length > 1 ? "s" : ""} {p.unpriced.join(", ")} {p.unpriced.length > 1 ? "are" : "is"} not on the sales order: the cost is counted, with no selling price.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Row({ label, value, strong, className }: { label: string; value: string; strong?: boolean; className?: string }) {
+  return (
+    <div className={cn("flex items-baseline justify-between gap-4", strong && "font-semibold", className)}>
+      <dt className={cn(!strong && "text-muted-foreground", className)}>{label}</dt>
+      <dd className="shrink-0">{value}</dd>
+    </div>
+  );
+}

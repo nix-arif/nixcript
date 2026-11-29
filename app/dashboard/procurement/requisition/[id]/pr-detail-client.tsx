@@ -30,7 +30,9 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext } from "@/app/dashboard/procurement/requisition/_pricing";
+import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
+import type { Expense, Rates } from "@/lib/procurement/profit";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -286,6 +288,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   const linesRef = useRef(lines);
   useEffect(() => { linesRef.current = lines; }, [lines]);
   const [notes, setNotes] = useState(pr.notes ?? "");
+  const [expenses, setExpenses] = useState<Expense[]>(pr.miscExpenses ?? []);
+  const [rates, setRates] = useState<Rates>(pr.exchangeRates ?? {});
   const formRef = useRef<HTMLDivElement>(null);
   const handleFieldNavKeyDown = useArrowFieldNav(formRef);
 
@@ -410,6 +414,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       salesOrderId: pr.salesOrderId ?? undefined,
       salesOrderNo: pr.salesOrderNo ?? undefined,
       notes: notes.trim() || undefined,
+      miscExpenses: expenses,
+      exchangeRates: rates,
       items: validLines.map((l) => ({
         rowNo: l.rowNo,
         productId: l.productId,
@@ -470,6 +476,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   function removeLine(key: string) {
     setLines((prev) => prev.filter((l) => l._key !== key).map((l, i) => ({ ...l, rowNo: i + 1 })));
   }
+
+  const profit = useProfitContext(pr.salesOrderId);
 
   // the product database's descriptions, to warn about a line whose wording differs
   const dbDescriptions = useDbDescriptionLookup((editing ? lines : pr.items).map((l) => l.productCode ?? ""));
@@ -885,6 +893,15 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
           </div>
         )}
       </div>
+
+      <PrProfit
+        lines={(editing ? lines.filter((l) => l.description || l.productCode).map((l) => ({ key: l._key, rowNo: l.rowNo, qty: l.qty, cost: l.estimatedUnitCost, currency: l.currency }))
+          : pr.items.map((i) => ({ key: i.id, rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, currency: i.currency })))
+          .map(({ key, ...l }) => ({ ...l, selling: selling[key]?.so ? Number(selling[key].so!.price) : selling[key]?.onSo ? 0 : null }))}
+        discountShare={profit.discountShare} canSeeProfit={profit.canSeeProfit} hasSalesOrder={!!pr.salesOrderId}
+        expenses={editing ? expenses : pr.miscExpenses ?? []} rates={editing ? rates : pr.exchangeRates ?? {}}
+        onExpenses={editing ? setExpenses : undefined} onRates={editing ? setRates : undefined}
+      />
 
       {/* Notes */}
       {(pr.notes || editing) && (
