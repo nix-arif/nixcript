@@ -743,7 +743,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 const renderReadRow = (item: PrWithItems["items"][number]) => {
                   const total = (parseFloat(item.qty ?? "1") || 1) * (parseFloat(item.estimatedUnitCost ?? "0") || 0);
                   return (
-                    <tr key={item.id} className="hover:bg-muted/20 transition-colors">
+                    <tr key={item.id} className="align-top hover:bg-muted/20 transition-colors">
                       <td className="px-3 py-2.5 text-muted-foreground">{item.rowNo}</td>
                       <td data-label="Image" className="px-3 py-2.5">
                         <div className="flex flex-col gap-0.5 items-start">
