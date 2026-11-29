@@ -56,7 +56,7 @@ export function IntercompanyPricingPicker({
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <select
-          className="h-9 rounded-md border border-border bg-background px-3 text-sm"
+          className="h-9 w-full min-w-0 max-w-md rounded-md border border-border bg-background px-3 text-sm"
           value={value.method}
           onChange={(e) => onChange({ method: e.target.value as PricingPick["method"], marginPct: value.marginPct })}
         >

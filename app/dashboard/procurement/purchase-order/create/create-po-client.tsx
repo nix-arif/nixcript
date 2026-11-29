@@ -6,6 +6,9 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { getLastPurchasePrices } from "@/server/purchase-order";
 import { useAutoSave, useUserInteracted } from "@/lib/use-auto-save";
+import { PoProfit } from "@/app/dashboard/procurement/purchase-order/_shared/po-profit";
+import type { Expense, Rates } from "@/lib/procurement/profit";
+import { useIntercompanyPreview } from "@/app/dashboard/procurement/purchase-order/_shared/intercompany-preview";
 import { AutoSaveStatus } from "@/components/auto-save-status";
 import * as XLSX from "xlsx";
 import {
@@ -119,6 +122,8 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   // the date the PO is made out: it decides which organization handles a supplier that changed hands on a date
   const today = todayKL();
   const [poDate, setPoDate] = useState(today);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [rates, setRates] = useState<Rates>({});
   const [pricing, setPricing] = useState<PricingPick>({ method: "", marginPct: "" });
 
   // Linked SO (direct mode only)
@@ -193,7 +198,19 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   // priced takes this supplier's last price, else keeps the PR's estimate, else another supplier's last
   // price in the PO's currency, else the catalog cost. A sibling company as supplier is priced by the
   // intercompany rule on save instead. The PO's currency follows the supplier's prices.
-  const siblingSupplier = !!suppliers.find((s) => s.id === supplierId)?.linkedOrganizationId;
+  // the prices a sister company's rule will give on save, shown and applied while editing
+  const ic = useIntercompanyPreview({
+    input: {
+      supplierId, poDate, method: pricing.method || undefined, marginPct: pricing.marginPct || undefined,
+      customerPoIds: isPrMode ? [...new Set(items.map((i) => i._cpoId).filter(Boolean) as string[])] : selectedCpos.map((c) => c.id),
+      lines: items.map((i) => ({ key: i._key, productCode: i.productCode, customerPoNo: i.customerPoNo, currency: i.currency })),
+    },
+    prices: Object.fromEntries(items.map((i) => [i._key, i.unitPrice ?? "0"])),
+    apply: (changes) => setItems((prev) => prev.map((l) => (changes[l._key] !== undefined ? calcLine({ ...l, unitPrice: changes[l._key], _priceSource: null }) : l))),
+    onManual: setPricing,
+    enabled: true,
+  });
+  const siblingSupplier = !!ic.preview || !!suppliers.find((s) => s.id === supplierId)?.linkedOrganizationId;
   const priceCodes = [...new Set(items.map((i) => (i.productCode ?? "").trim()).filter(Boolean))].sort().join("|");
   const pricedFor = useRef<string>("");
   useEffect(() => {
@@ -602,6 +619,8 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       poDate: poDate || undefined,
       pricingMethod: pricing.method || undefined,
       pricingMarginPct: usesPercent(pricing.method) ? pricing.marginPct : undefined,
+      miscExpenses: expenses,
+      exchangeRates: rates,
       salesOrderId: isPrMode ? (prData?.salesOrderId ?? undefined) : selectedSo?.id,
       customerPoIds: isPrMode ? prModeCpoIds : selectedCpos.map((c) => c.id),
       supplierQuotationKey: pdfKey,
@@ -713,6 +732,18 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
 
   return (
     <div className="p-6">
+      {/* the draft's save status, in view wherever the form is scrolled to */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
+        <div className="max-w-full rounded-full border border-border bg-background/95 px-3.5 py-1.5 shadow-md">
+          <AutoSaveStatus
+            status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={draft?.poNo}
+            waiting={interacted ? autoInput.error : null}
+            dirty={interacted && autoSave.dirty}
+            idle="Not saved yet: the draft saves itself as you fill it in."
+          />
+        </div>
+      </div>
+
       <PageHeader
         title="Create Supplier PO"
         description={
@@ -722,7 +753,6 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
         }
         action={
           <div className="flex items-center gap-3">
-            <AutoSaveStatus status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={draft?.poNo} waiting={interacted ? autoInput.error : null} />
             <Button variant="outline" size="sm" onClick={() => navigateBack(router, backHref)} className="gap-2">
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
@@ -1114,6 +1144,9 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
 
         {/* ── Items table ── */}
         <PoItemsTable
+          salesOrderId={isPrMode ? prData?.salesOrderId : selectedSo?.id}
+          customerPoIds={isPrMode ? [...new Set(items.map((i) => i._cpoId).filter(Boolean) as string[])] : selectedCpos.map((c) => c.id)}
+          intercompany={ic.preview ? { ...ic.preview, switchToManual: ic.switchToManual } : null}
           items={items}
           showSourcing={showSourcing}
           currency={currency}
@@ -1127,6 +1160,14 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
           handleProductCodeBlur={handleProductCodeBlur}
           handleItemImage={handleItemImage}
           removeItemImage={removeItemImage}
+        />
+
+        <PoProfit
+          items={items}
+          currency={currency}
+          salesOrderId={isPrMode ? prData?.salesOrderId : selectedSo?.id}
+          customerPoIds={isPrMode ? [...new Set(items.map((i) => i._cpoId).filter(Boolean) as string[])] : selectedCpos.map((c) => c.id)}
+          expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
         />
 
         {/* ── Pricing summary ── */}
@@ -1168,7 +1209,6 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
           )}
         </div>
         <div className="-mt-6 pb-8">
-          <AutoSaveStatus status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={draft?.poNo} waiting={interacted ? autoInput.error : null} />
         </div>
       </div>
     </div>

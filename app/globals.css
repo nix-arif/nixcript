@@ -235,3 +235,94 @@ body:has([data-slot="alert-dialog-overlay"]) [data-app-header] {
     opacity: 1;
   }
 }
+
+/* The supplier PO's items work the same way; with the OEM columns it needs more room to stay a table. */
+@container (max-width: 1099px) {
+  .po-items:not(.po-items-sourcing),
+  .po-items:not(.po-items-sourcing) > tbody {
+    display: block;
+  }
+  .po-items:not(.po-items-sourcing) > thead {
+    display: none;
+  }
+  .po-items:not(.po-items-sourcing) > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .po-items:not(.po-items-sourcing) > tbody > tr > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .po-items:not(.po-items-sourcing) > tbody > tr > td[data-wide],
+  .po-items:not(.po-items-sourcing) > tbody > tr > td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .po-items:not(.po-items-sourcing) > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.625rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  /* the notes under a price are right-aligned in the table */
+  .po-items:not(.po-items-sourcing) > tbody > tr > td .text-right {
+    text-align: left;
+  }
+  /* the delete button shows on hover in the table: always, on a card (touch) */
+  .po-items:not(.po-items-sourcing) > tbody > tr > td.opacity-0 {
+    opacity: 1;
+  }
+}
+
+@container (max-width: 1279px) {
+  .po-items-sourcing,
+  .po-items-sourcing > tbody {
+    display: block;
+  }
+  .po-items-sourcing > thead {
+    display: none;
+  }
+  .po-items-sourcing > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .po-items-sourcing > tbody > tr > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .po-items-sourcing > tbody > tr > td[data-wide],
+  .po-items-sourcing > tbody > tr > td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .po-items-sourcing > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.625rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  /* the notes under a price are right-aligned in the table */
+  .po-items-sourcing > tbody > tr > td .text-right {
+    text-align: left;
+  }
+  /* the delete button shows on hover in the table: always, on a card (touch) */
+  .po-items-sourcing > tbody > tr > td.opacity-0 {
+    opacity: 1;
+  }
+}

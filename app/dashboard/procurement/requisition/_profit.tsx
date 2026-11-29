@@ -12,7 +12,9 @@ import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procu
 
 const show = (n: number) => n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates }: {
+export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order" }: {
+  /** where the selling prices come from */
+  source?: "sales order" | "customer PO";
   lines: ProfitLine[];
   discountShare: number;
   canSeeProfit: boolean;
@@ -88,10 +90,10 @@ export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, ex
           <div className="self-start rounded-lg bg-muted/30 p-4">
             <h2 className="text-sm font-semibold mb-3">Profit <span className="font-normal text-muted-foreground">(MYR, before SST)</span></h2>
             {!hasSalesOrder ? (
-              <p className="text-xs text-muted-foreground">Link a sales order to see the profit.</p>
+              <p className="text-xs text-muted-foreground">Link a {source === "customer PO" ? "sales order or customer PO" : "sales order"} to see the profit.</p>
             ) : (
               <dl className="space-y-1.5 text-sm tabular-nums">
-                <Row label={discountShare > 0 ? `Selling (sales order, after its ${show(discountShare * 100)}% discount)` : "Selling (sales order)"} value={show(p.selling)} />
+                <Row label={discountShare > 0 ? `Selling (${source}, after its ${show(discountShare * 100)}% discount)` : `Selling (${source})`} value={show(p.selling)} />
                 <Row label="Purchase cost" value={p.cost === null ? "—" : `− ${show(p.cost)}`} />
                 <Row label="Miscellaneous expenses" value={`− ${show(p.misc)}`} />
                 <div className="border-t border-border pt-2">
@@ -114,7 +116,7 @@ export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, ex
             )}
             {hasSalesOrder && p.unpriced.length > 0 && (
               <p role="alert" className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                Row{p.unpriced.length > 1 ? "s" : ""} {p.unpriced.join(", ")} {p.unpriced.length > 1 ? "are" : "is"} not on the sales order: the cost is counted, with no selling price.
+                Row{p.unpriced.length > 1 ? "s" : ""} {p.unpriced.join(", ")} {source === "sales order" ? `${p.unpriced.length > 1 ? "are" : "is"} not on the sales order` : `${p.unpriced.length > 1 ? "have" : "has"} no selling price on the customer PO`}: the cost is counted, with no selling price.
               </p>
             )}
           </div>

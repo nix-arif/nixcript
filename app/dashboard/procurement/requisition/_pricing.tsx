@@ -145,20 +145,21 @@ export function PrPriceNote({ price, cost, currency, onApply, undo, align }: {
 }
 
 /** What each line sells for on its customer PO and sales order, per unit. */
-export function useSellingPrices(salesOrderId: string | null | undefined, lines: PrSellingLine[]) {
+export function useSellingPrices(salesOrderId: string | null | undefined, lines: PrSellingLine[], customerPoIds: string[] = [], organizationId?: string) {
   const [prices, setPrices] = useState<Record<string, PrSellingPrice>>({});
   const latest = useRef(lines);
   useEffect(() => { latest.current = lines; });
+  const cpos = customerPoIds.join(",");
   const query = JSON.stringify(lines.map((l) => [l.key, l.productCode ?? "", l.cpoNo ?? ""]));
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      getPrSellingPrices(salesOrderId ?? null, latest.current.map(({ key, productCode, cpoNo }) => ({ key, productCode, cpoNo })))
+      getPrSellingPrices(salesOrderId ?? null, latest.current.map(({ key, productCode, cpoNo }) => ({ key, productCode, cpoNo })), cpos ? cpos.split(",") : [], organizationId)
         .then((r) => { if (live) setPrices(r); })
         .catch(() => {});
     }, 350);
     return () => { live = false; clearTimeout(t); };
-  }, [query, salesOrderId]);
+  }, [query, salesOrderId, cpos, organizationId]);
   return prices;
 }
 
@@ -303,12 +304,13 @@ export function DescriptionNotes({ rowNo, description, db, cpo, onUseDb }: {
   );
 }
 
-export function useProfitContext(salesOrderId: string | null | undefined) {
+export function useProfitContext(salesOrderId: string | null | undefined, customerPoIds: string[] = [], organizationId?: string) {
+  const cpos = customerPoIds.join(",");
   const [context, setContext] = useState({ canSeeProfit: false, discountShare: 0 });
   useEffect(() => {
     let live = true;
-    getPrProfitContext(salesOrderId ?? null).then((c) => { if (live) setContext(c); }).catch(() => {});
+    getPrProfitContext(salesOrderId ?? null, cpos ? cpos.split(",") : [], organizationId).then((c) => { if (live) setContext(c); }).catch(() => {});
     return () => { live = false; };
-  }, [salesOrderId]);
+  }, [salesOrderId, cpos, organizationId]);
   return context;
 }

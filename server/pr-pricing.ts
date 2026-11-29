@@ -5,7 +5,7 @@
 // was last paid, to that supplier first (lib/procurement/last-price.ts).
 
 import { db } from "@/db";
-import { customerPurchaseOrder, salesOrder, salesOrderItem, supplier } from "@/db/schema";
+import { customerPurchaseOrder, organization, salesOrder, salesOrderItem, supplier } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/auth/require-access";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
@@ -16,6 +16,27 @@ import { priceIntercompanyLines } from "@/lib/intercompany/pricing";
 import { routeRestrictedSupplier } from "@/lib/org/supplier-routing";
 import { lastPurchasePrices } from "@/lib/procurement/last-price";
 import type { LinePrice } from "@/lib/procurement/price-fill";
+
+/** Whoever works on a requisition or a supplier PO may look at these figures. */
+async function requireBuying() {
+  for (const permission of ["purchase-requisition:read", "purchase-order:create"]) {
+    try { return await requireAccess(permission); } catch { /* try the next */ }
+  }
+  return requireAccess("purchase-order:update");
+}
+
+/**
+ * The company being bought for: the active one, or (editing a supplier PO from the centralized view) another
+ * of the owner's companies.
+ */
+async function buyingFor(organizationId?: string | null) {
+  if (!organizationId) return { ...(await requireBuying()), buyerId: null };
+  const active = await requireBuying().catch(() => null);
+  if (active && active.orgId === organizationId) return { ...active, buyerId: organizationId };
+  const central = await requireAccess("purchase-order:read:centralized");
+  if (!(await getOwnerOrgIds(central.orgId)).includes(organizationId)) throw new Error("You don't have permission to do this");
+  return { ...central, buyerId: organizationId };
+}
 
 export type PrPricingLine = { key: string; productCode?: string | null; supplierId?: string | null; cpoNo?: string | null };
 
@@ -97,20 +118,23 @@ export type PrSellingPrice = {
  * What each requisition line sells for, per unit after its line discount: on the sales order's customer PO
  * and on the sales order. Each side only for a user who may read that document.
  */
-export async function getPrSellingPrices(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, PrSellingPrice>> {
-  const { orgId, userId } = await requireAccess("purchase-requisition:read");
-  if (!salesOrderId || lines.length === 0) return {};
-  const perms = await getUserPermissions(userId, orgId);
+export async function getPrSellingPrices(salesOrderId: string | null, lines: PrSellingLine[], linkedCpoIds: string[] = [], organizationId?: string | null): Promise<Record<string, PrSellingPrice>> {
+  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(organizationId);
+  const orgId = buyerId ?? activeOrgId;
+  // a supplier PO may have customer POs and no sales order
+  if ((!salesOrderId && linkedCpoIds.length === 0) || lines.length === 0) return {};
+  const perms = await getUserPermissions(userId, activeOrgId);
   const seeCpo = hasAccess(perms, "customer-po:read");
   const seeSo = hasAccess(perms, "sales-order:read");
   if (!seeCpo && !seeSo) return {};
 
-  const [so] = await db.select({ id: salesOrder.id, links: salesOrder.customerPoLinks, one: salesOrder.customerPoId }).from(salesOrder)
-    .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
-  if (!so) return {};
-  const cpoIds = [...new Set([...(((so.links ?? []) as { customerPoId: string }[]).map((l) => l.customerPoId)), so.one].filter((v): v is string => !!v))];
+  const [so] = salesOrderId
+    ? await db.select({ id: salesOrder.id, links: salesOrder.customerPoLinks, one: salesOrder.customerPoId }).from(salesOrder)
+        .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)))
+    : [];
+  const cpoIds = [...new Set([...(((so?.links ?? []) as { customerPoId: string }[]).map((l) => l.customerPoId)), so?.one, ...linkedCpoIds].filter((v): v is string => !!v))];
   const [soItems, cpos] = await Promise.all([
-    db.select().from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, so.id)),
+    so ? db.select().from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, so.id)) : Promise.resolve([]),
     seeCpo && cpoIds.length > 0
       ? db.select({ no: customerPurchaseOrder.customerPoNo, currency: customerPurchaseOrder.currency, items: customerPurchaseOrder.items })
           .from(customerPurchaseOrder)
@@ -156,13 +180,73 @@ export async function getPrSellingPrices(salesOrderId: string | null, lines: PrS
  * Whether the user may see a requisition's profit (selling prices and supplier costs together), and the
  * sales order's overall discount as a share of its subtotal.
  */
-export async function getPrProfitContext(salesOrderId: string | null): Promise<{ canSeeProfit: boolean; discountShare: number }> {
-  const { orgId, userId } = await requireAccess("purchase-requisition:read");
-  const perms = await getUserPermissions(userId, orgId);
-  const canSeeProfit = hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+export async function getPrProfitContext(salesOrderId: string | null, customerPoIds: string[] = [], organizationId?: string | null): Promise<{ canSeeProfit: boolean; discountShare: number }> {
+  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(organizationId);
+  const orgId = buyerId ?? activeOrgId;
+  const perms = await getUserPermissions(userId, activeOrgId);
+  // selling comes from the sales order, else (a supplier PO with none) from its customer POs
+  const fromCpos = !salesOrderId && customerPoIds.length > 0;
+  const canSeeProfit = hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost") && (!fromCpos || hasAccess(perms, "customer-po:read"));
+  if (canSeeProfit && fromCpos) {
+    const cpos = await db.select({ items: customerPurchaseOrder.items, discount: customerPurchaseOrder.overallDiscountAmt }).from(customerPurchaseOrder)
+      .where(and(eq(customerPurchaseOrder.organizationId, orgId), inArray(customerPurchaseOrder.id, customerPoIds)));
+    const gross = cpos.reduce((s, c) => s + (c.items ?? []).reduce((t, i) => t + (Number(i.totalPrice) || 0), 0), 0);
+    const discount = cpos.reduce((s, c) => s + (Number(c.discount) || 0), 0);
+    return { canSeeProfit, discountShare: gross > 0 ? discount / gross : 0 };
+  }
   if (!canSeeProfit || !salesOrderId) return { canSeeProfit, discountShare: 0 };
   const [so] = await db.select({ subtotal: salesOrder.subtotal, discount: salesOrder.overallDiscountAmt }).from(salesOrder)
     .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
   const subtotal = Number(so?.subtotal ?? 0);
   return { canSeeProfit, discountShare: subtotal > 0 ? (Number(so?.discount ?? 0) || 0) / subtotal : 0 };
+}
+
+export type PoPreviewInput = {
+  supplierId: string;
+  /** the PO's own company, when it may not be the active one */
+  organizationId?: string | null;
+  /** an edited PO keeping its supplier: saving doesn't route it elsewhere */
+  keepSupplier?: boolean;
+  /** a saved PO already routed: the supplier it was really for */
+  originalSupplier?: string | null;
+  poDate?: string;
+  method?: string;
+  marginPct?: string;
+  customerPoIds: string[];
+  lines: { key: string; productCode?: string | null; customerPoNo?: string | null; currency?: string | null }[];
+};
+/** null: not a sister company's PO, or priced manually — the typed prices stay */
+export type PoPreview = { sellerName: string; prices: Record<string, { price: string | null; text: string }> } | null;
+
+/**
+ * What saving a supplier PO to a sister company will price each line at: the same supplier routing and
+ * pricing rule the save applies (server/purchase-order.ts).
+ */
+export async function getPoIntercompanyPreview(input: PoPreviewInput): Promise<PoPreview> {
+  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(input.organizationId);
+  const orgId = buyerId ?? activeOrgId;
+  if (!input.supplierId) return null;
+  const ownerOrgIds = await getOwnerOrgIds(orgId);
+  const [sup] = await db.select({ name: supplier.name, linked: supplier.linkedOrganizationId }).from(supplier)
+    .where(and(eq(supplier.id, input.supplierId), inArray(supplier.organizationId, ownerOrgIds)));
+  if (!sup) return null;
+  let sellerId = sup.linked && sup.linked !== orgId && ownerOrgIds.includes(sup.linked) ? sup.linked : null;
+  let original = sellerId ? input.originalSupplier?.trim() || null : null;
+  const route = input.keepSupplier ? null : await routeRestrictedSupplier(orgId, sup.name, userId, { dryRun: true, asOf: input.poDate });
+  if (route) { sellerId = route.designatedOrgId; original = route.originalName; }
+  if (!sellerId) return null;
+  const priced = await priceIntercompanyLines(
+    sellerId, orgId,
+    input.lines.map((l) => ({ productCode: l.productCode, customerPoNo: l.customerPoNo, currency: l.currency, qty: "1", unitPrice: null as string | null })),
+    { method: input.method, marginPct: input.marginPct }, input.customerPoIds, original,
+  );
+  if (priced.method === "manual") return null;
+  const [seller] = await db.select({ name: organization.name }).from(organization).where(eq(organization.id, sellerId));
+  return {
+    sellerName: seller?.name ?? "the sister company",
+    prices: Object.fromEntries(input.lines.map((l, i) => {
+      const b = priced.basis[i];
+      return [l.key, { price: b.priced ? priced.lines[i].unitPrice ?? null : null, text: b.text }];
+    })),
+  };
 }

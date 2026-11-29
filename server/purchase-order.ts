@@ -358,6 +358,9 @@ export interface CreatePurchaseOrderInput {
   notes?: string;
   expectedDeliveryDate?: Date;
   deliveryAddress?: string;
+  // Profit calculation; left out on an update = unchanged
+  miscExpenses?: { description: string; amount: string }[];
+  exchangeRates?: Record<string, string>;
   // Overrides the auto-generated PO number — for backfilling a PO that was
   // already manually issued to the supplier under its own number.
   manualPoNo?: string;
@@ -1538,6 +1541,8 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
       grandTotal: totals.grandTotal,
       pricingMethod: pricing?.method ?? null,
       pricingMarginPct: pricing?.marginPct ?? null,
+      miscExpenses: input.miscExpenses ?? null,
+      exchangeRates: input.exchangeRates ?? null,
       originalSupplierName: route?.originalName ?? null,
       poDate,
       notes: notes || null,
@@ -1838,6 +1843,8 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
       grandTotal: totals.grandTotal,
       pricingMethod: pricing?.method ?? null,
       pricingMarginPct: pricing?.marginPct ?? null,
+      ...(input.miscExpenses !== undefined ? { miscExpenses: input.miscExpenses } : {}),
+      ...(input.exchangeRates !== undefined ? { exchangeRates: input.exchangeRates } : {}),
       originalSupplierName,
       notes,
       expectedDeliveryDate: input.expectedDeliveryDate ?? null,

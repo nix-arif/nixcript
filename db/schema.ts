@@ -3003,6 +3003,9 @@ export const purchaseOrder = pgTable(
     // Intercompany pricing used when the supplier is a sibling organization (see lib/intercompany/pricing.ts)
     pricingMethod: text("pricing_method"), // manual | selling_price | cost_plus | price_list
     pricingMarginPct: text("pricing_margin_pct"),
+    // Profit: expenses besides the goods, in MYR, and the rate the PO's foreign currency is converted at ({"USD":"4.70"})
+    miscExpenses: json("misc_expenses").$type<{ description: string; amount: string }[]>(),
+    exchangeRates: json("exchange_rates").$type<Record<string, string>>(),
     poDate: date("po_date"), // the date the PO is made out (may be before the day it was entered); null = the creation date
     originalSupplierName: text("original_supplier_name"), // the supplier this PO was really for, when it was routed to a sibling organization
     status: text("status").notNull().default("draft"), // draft | submitted | confirmed | fulfilled | cancelled

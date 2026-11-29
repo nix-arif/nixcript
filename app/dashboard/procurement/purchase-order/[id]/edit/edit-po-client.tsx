@@ -5,7 +5,10 @@ import { navigateBack } from "@/hooks/use-back";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { useAutoSave } from "@/lib/use-auto-save";
+import { useAutoSave, useUserInteracted } from "@/lib/use-auto-save";
+import { PoProfit } from "@/app/dashboard/procurement/purchase-order/_shared/po-profit";
+import type { Expense, Rates } from "@/lib/procurement/profit";
+import { useIntercompanyPreview } from "@/app/dashboard/procurement/purchase-order/_shared/intercompany-preview";
 import { AutoSaveStatus } from "@/components/auto-save-status";
 import { isDraftRef } from "@/lib/draft-ref";
 import {
@@ -36,6 +39,7 @@ import {
 import {
   type LineItem,
   newLine,
+  calcLine,
   calcTotals,
   CURRENCIES,
   detectCurrency,
@@ -128,6 +132,8 @@ export function EditPurchaseOrderClient({
   // Supplier (required)
   const [supplierId, setSupplierId] = useState(order.supplierId ?? "");
   // the method already on the PO stays selected; a supplier change starts again from the default rule
+  const [expenses, setExpenses] = useState<Expense[]>(order.miscExpenses ?? []);
+  const [rates, setRates] = useState<Rates>(order.exchangeRates ?? {});
   const [pricing, setPricing] = useState<PricingPick>({
     method: (order.pricingMethod as PricingPick["method"]) ?? "",
     marginPct: order.pricingMarginPct ?? "",
@@ -279,6 +285,8 @@ export function EditPurchaseOrderClient({
       supplierId,
       pricingMethod: pricing.method || undefined,
       pricingMarginPct: usesPercent(pricing.method) ? pricing.marginPct : undefined,
+      miscExpenses: expenses,
+      exchangeRates: rates,
       salesOrderId: selectedSo?.id,
       customerPoIds: selectedCpos.map((c) => c.id),
       supplierQuotationKey: pdfKey,
@@ -293,6 +301,20 @@ export function EditPurchaseOrderClient({
       items: items.map(({ _key, _imageFile, _imageUploading, _imagePreviewUrl, _imageInherited, _cpoId, _codeEditing, _priceTyped, _priceSource, ...rest }) => rest),
     };
   }
+
+  // the prices a sister company's rule gives on save; applied once the user touches the form (opening a draft changes nothing)
+  const interacted = useUserInteracted();
+  const ic = useIntercompanyPreview({
+    input: {
+      supplierId, organizationId: order.organizationId, keepSupplier: supplierId === order.supplierId, originalSupplier: supplierId === order.supplierId ? order.originalSupplierName : null,
+      method: pricing.method || undefined, marginPct: pricing.marginPct || undefined, customerPoIds: selectedCpos.map((c) => c.id),
+      lines: items.map((i) => ({ key: i._key, productCode: i.productCode, customerPoNo: i.customerPoNo, currency: i.currency })),
+    },
+    prices: Object.fromEntries(items.map((i) => [i._key, i.unitPrice ?? "0"])),
+    apply: (changes) => setItems((prev) => prev.map((l) => (changes[l._key] !== undefined ? calcLine({ ...l, unitPrice: changes[l._key], _priceSource: null }) : l))),
+    onManual: setPricing,
+    enabled: interacted,
+  });
 
   // A draft saves itself a moment after each change (lib/use-auto-save.ts)
   const autoSave = useAutoSave({
@@ -331,6 +353,12 @@ export function EditPurchaseOrderClient({
 
   return (
     <div className="p-6">
+      {/* the draft's save status, in view wherever the form is scrolled to */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-3 z-30 flex justify-center px-3">
+        <div className="max-w-full rounded-full border border-border bg-background/95 px-3.5 py-1.5 shadow-md empty:hidden">
+          <AutoSaveStatus status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={order.poNo} idle="Changes to this draft save themselves." />
+        </div>
+      </div>
       <PageHeader
         title={`Edit ${order.poNo}`}
         description="Update draft supplier PO"
@@ -575,6 +603,10 @@ export function EditPurchaseOrderClient({
 
         {/* ── Items table ── */}
         <PoItemsTable
+          organizationId={order.organizationId}
+          salesOrderId={selectedSo?.id}
+          customerPoIds={selectedCpos.map((c) => c.id)}
+          intercompany={ic.preview ? { ...ic.preview, switchToManual: ic.switchToManual } : null}
           items={items}
           showSourcing={showSourcing}
           currency={currency}
@@ -586,6 +618,15 @@ export function EditPurchaseOrderClient({
           handleProductCodeBlur={handleProductCodeBlur}
           handleItemImage={handleItemImage}
           removeItemImage={removeItemImage}
+        />
+
+        <PoProfit
+          items={items}
+          currency={currency}
+          salesOrderId={selectedSo?.id}
+          customerPoIds={selectedCpos.map((c) => c.id)}
+          organizationId={order.organizationId}
+          expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
         />
 
         {/* ── Pricing summary ── */}
@@ -624,9 +665,6 @@ export function EditPurchaseOrderClient({
             {saving ? "Saving…" : unissued ? "Save draft" : "Save changes"}
           </Button>
           <Button variant="outline" onClick={() => router.push(backUrl)}>{unissued ? "Close" : "Cancel"}</Button>
-          <span className="self-center">
-            <AutoSaveStatus status={autoSave.status} savedAt={autoSave.savedAt} error={autoSave.error} docNo={order.poNo} />
-          </span>
         </div>
       </div>
 

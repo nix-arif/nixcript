@@ -24,6 +24,9 @@ import { getProductByCode, getDesignCodeImageUploadUrl } from "@/server/products
 import { getProductImageUrl } from "@/helper/product-image";
 import { searchProductsByDesignCode } from "@/server/inventory";
 import { cn } from "@/lib/utils";
+import { useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, DescriptionNotes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
+import { refOf } from "@/lib/sales-order/db-description";
 import { uid } from "@/lib/uid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -754,7 +757,17 @@ export function PoItemsTable({
   handleProductCodeBlur,
   handleItemImage,
   removeItemImage,
+  salesOrderId,
+  customerPoIds = [],
+  intercompany,
+  organizationId,
 }: {
+  /** the PO's company, when editing it from the centralized view */
+  organizationId?: string;
+  salesOrderId?: string | null;
+  customerPoIds?: string[];
+  /** set while the PO is priced by a sister company's rule (shown, and applied on save) */
+  intercompany?: { sellerName: string; prices: Record<string, { price: string | null; text: string }>; switchToManual: () => void } | null;
   items: LineItem[];
   showSourcing: boolean;
   currency: string;
@@ -770,6 +783,10 @@ export function PoItemsTable({
   removeItemImage: (key: string) => void;
 }) {
   const subtotal = items.reduce((s, i) => s + parseFloat(i.totalPrice || "0"), 0);
+  // what each line sells for, and the product database's description (of the design code for an OEM item)
+  const selling = useSellingPrices(salesOrderId, items.map((i) => ({ key: i._key, productCode: i.productCode, cpoNo: i.customerPoNo })), customerPoIds, organizationId);
+  const refCode = (i: LineItem) => refOf({ _key: i._key, productCode: i.productCode ?? "", sourcingType: i.sourcingType as "trading" | "oem" | null, designBrandCode: i.designBrandCode }, showSourcing);
+  const dbDescriptions = useDbDescriptionLookup(items.map(refCode));
 
   return (
     <div className="rounded-xl border border-border bg-background overflow-hidden">
@@ -783,6 +800,14 @@ export function PoItemsTable({
         {loadingSoItems && <span className="text-xs text-muted-foreground animate-pulse">Loading…</span>}
       </div>
 
+      {intercompany && (
+        <div className="mx-4 mt-3 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200">
+          <span className="font-semibold">Priced by {intercompany.sellerName}&apos;s intercompany rule</span>, applied again on every save, so those prices are locked.{" "}
+          <button type="button" onClick={intercompany.switchToManual} className="font-semibold underline underline-offset-2">Undo: use manual prices</button>
+        </div>
+      )}
+      <SellingPriceWarning lines={items.map((i) => ({ key: i._key, rowNo: i.rowNo, productCode: i.productCode }))} prices={selling} />
+
       {isPrMode && !supplierId ? (
         <p className="text-sm text-muted-foreground py-8 text-center">
           Select a supplier above to load items from this requisition.
@@ -792,25 +817,26 @@ export function PoItemsTable({
           No items assigned to this supplier in the requisition.
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+        <div className="pr-items-wrap overflow-x-auto">
+          <table className={cn("po-items w-full text-xs", showSourcing && "po-items-sourcing")}>
             <thead>
               <tr className="border-b border-border bg-muted/30 text-muted-foreground">
-                <th className="text-left px-3 py-2 font-medium w-8">#</th>
-                <th className="text-left px-3 py-2 font-medium w-28">Code</th>
+                <th className="text-left px-2 py-2 font-medium w-8">#</th>
+                <th className="text-left px-2 py-2 font-medium min-w-26">Code</th>
                 {showSourcing && (
                   <>
-                    <th className="text-left px-3 py-2 font-medium w-32">Design Brand</th>
-                    <th className="text-left px-3 py-2 font-medium w-32">Design Code</th>
-                    <th className="text-left px-3 py-2 font-medium w-32">Emboss Code</th>
+                    <th className="text-left px-2 py-2 font-medium min-w-24">Design Brand</th>
+                    <th className="text-left px-2 py-2 font-medium min-w-24">Design Code</th>
+                    <th className="text-left px-2 py-2 font-medium min-w-24">Emboss Code</th>
                   </>
                 )}
-                <th className="text-left px-3 py-2 font-medium">Description</th>
-                <th className="text-left px-3 py-2 font-medium w-12">Image</th>
-                <th className="text-left px-3 py-2 font-medium w-20">Qty</th>
-                <th className="text-left px-3 py-2 font-medium w-14">OUM</th>
-                <th className="text-left px-3 py-2 font-medium w-28">Unit Price</th>
-                <th className="text-left px-3 py-2 font-medium w-24">Total</th>
+                <th className="text-left px-2 py-2 font-medium min-w-44">Description</th>
+                <th className="text-left px-2 py-2 font-medium w-12">Image</th>
+                <th className="text-left px-2 py-2 font-medium min-w-18">Qty</th>
+                <th className="text-left px-2 py-2 font-medium min-w-16">UOM</th>
+                <th className="text-left px-2 py-2 font-medium min-w-32">Selling price (CPO / SO)</th>
+                <th className="text-left px-2 py-2 font-medium min-w-40">Unit Price</th>
+                <th className="text-right px-2 py-2 font-medium min-w-24">Total</th>
                 <th className="w-8" />
               </tr>
             </thead>
@@ -822,7 +848,7 @@ export function PoItemsTable({
                   {/* Code — editable until a value is set, then locked; further
                       per-item adjustments happen through Design Brand/Design
                       Code/Emboss Code instead of retyping the primary code. */}
-                  <td className="px-2 py-1.5">
+                  <td data-label="Code" className="px-2 py-1.5">
                     {item.productCode?.trim() && !item._codeEditing ? (
                       <div className="h-7 flex items-center gap-1.5">
                         <span className="text-xs font-mono truncate">{item.productCode}</span>
@@ -901,7 +927,7 @@ export function PoItemsTable({
 
                   {showSourcing && (
                     <>
-                      <td className="px-2 py-1.5">
+                      <td data-label="Design brand" className="px-2 py-1.5">
                         <Input
                           value={item.designBrandName ?? ""}
                           onChange={(e) => updateItem(item._key, { designBrandName: e.target.value, designBrandSource: "user", oemEditedBy: currentUserName || "user" })}
@@ -929,7 +955,7 @@ export function PoItemsTable({
                           </span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td data-label="Design code" className="px-2 py-1.5">
                         <DesignCodeCell
                           item={item}
                           onUpdate={updateItem}
@@ -951,7 +977,7 @@ export function PoItemsTable({
                   )}
 
                   {showSourcing && (
-                    <td className="px-2 py-1.5">
+                    <td data-label="Emboss code" className="px-2 py-1.5">
                       <Input
                         value={item.privateLabelCode ?? ""}
                         onChange={(e) => updateItem(item._key, { privateLabelCode: e.target.value, privateLabelSource: "user", oemEditedBy: currentUserName || "user" })}
@@ -990,7 +1016,7 @@ export function PoItemsTable({
                   )}
 
                   {/* Description + badges */}
-                  <td className="px-2 py-1.5">
+                  <td data-label="Description" data-wide className="px-2 py-1.5">
                     {isPrMode ? (
                       (item.setGroupLabel || item.customerPoNo || item.customerOrganization || item.customerName) && (
                         <div className="flex flex-wrap gap-1 mb-1">
@@ -1062,10 +1088,14 @@ export function PoItemsTable({
                         )}
                       </div>
                     )}
+                    <DescriptionNotes
+                      rowNo={item.rowNo} description={item.description} db={dbDescriptions.get(refCode(item).toLowerCase())} cpo={selling[item._key]?.cpoDescription}
+                      onUseDb={(db) => updateItem(item._key, { description: db, descriptionSource: "product" })}
+                    />
                   </td>
 
                   {/* Image */}
-                  <td className="px-2 py-1.5">
+                  <td data-label="Image" className="px-2 py-1.5">
                     <input
                       id={`po-img-${item._key}`}
                       type="file"
@@ -1088,7 +1118,7 @@ export function PoItemsTable({
                   </td>
 
                   {/* Qty */}
-                  <td className="px-2 py-1.5">
+                  <td data-label="Qty" className="px-2 py-1.5">
                     <Input
                       type="number"
                       value={item.qty}
@@ -1098,25 +1128,39 @@ export function PoItemsTable({
                   </td>
 
                   {/* UOM */}
-                  <td className="px-2 py-1.5">
+                  <td data-label="UOM" className="px-2 py-1.5">
                     <Input
                       value={item.uom ?? ""}
                       onChange={(e) => updateItem(item._key, { uom: e.target.value })}
                       className="h-7 text-xs"
-                      placeholder="oum"
+                      placeholder="UOM"
                     />
                   </td>
 
+                  <td data-label="Selling price (CPO / SO)" className="px-2 py-2"><SellingPriceCell price={selling[item._key]} qty={item.qty} /></td>
+
                   {/* Unit Price */}
-                  <td className="px-2 py-1.5">
-                    <AccountingInput
-                      value={item.unitPrice ?? "0"}
-                      onValueChange={(raw) => updateItem(item._key, { unitPrice: raw, _priceTyped: true, _priceSource: null })}
-                      className="h-7 text-xs"
-                      placeholder="0.00"
-                    />
-                    {item._priceSource && (
-                      <p className="mt-0.5 truncate text-[10px] text-muted-foreground" title={item._priceSource === "catalog cost" ? "From the product's catalog cost price" : /^[a-z]/.test(item._priceSource) ? item._priceSource : `What we last paid: ${item._priceSource}`}>
+                  <td data-label="Unit price" className="px-2 py-1.5">
+                    <div className={cn("flex h-7 items-stretch rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50", intercompany?.prices[item._key]?.price && "bg-muted/40")}>
+                      <span className="flex shrink-0 items-center rounded-l-md border-r border-input bg-muted/60 px-1.5 text-[11px] font-medium" title="The PO's currency: change it in the PO details">{item.currency ?? currency}</span>
+                      <AccountingInput
+                        value={item.unitPrice ?? "0"}
+                        onValueChange={(raw) => updateItem(item._key, { unitPrice: raw, _priceTyped: true, _priceSource: null })}
+                        readOnly={!!intercompany?.prices[item._key]?.price}
+                        aria-label={`Unit price of row ${item.rowNo}`}
+                        className="h-full min-w-0 flex-1 rounded-l-none border-0 bg-transparent px-2 text-xs shadow-none focus-visible:ring-0"
+                        placeholder="0.00"
+                      />
+                    </div>
+                    {intercompany?.prices[item._key] && (
+                      <p className="mt-0.5 text-[10px] leading-snug text-blue-700 dark:text-blue-300">
+                        Intercompany · {intercompany.prices[item._key].price
+                          ? <>{intercompany.prices[item._key].text} = <span className="font-semibold">{item.currency ?? currency} {intercompany.prices[item._key].price}</span></>
+                          : <>not priced: {intercompany.prices[item._key].text}. The price in the box is kept.</>}
+                      </p>
+                    )}
+                    {!intercompany?.prices[item._key] && item._priceSource && (
+                      <p className="mt-0.5 whitespace-normal break-words text-[10px] leading-snug text-muted-foreground" title={item._priceSource === "catalog cost" ? "From the product's catalog cost price" : /^[a-z]/.test(item._priceSource) ? item._priceSource : `What we last paid: ${item._priceSource}`}>
                         {/* a sentence ("entered by hand · last paid …", "no price history", "catalog cost") as is; a source (PO · supplier · date) as "last paid" */}
                         {/^[a-z]/.test(item._priceSource) ? item._priceSource : `last paid · ${item._priceSource}`}
                       </p>
@@ -1124,9 +1168,8 @@ export function PoItemsTable({
                   </td>
 
                   {/* Total */}
-                  <td className="px-3 py-2.5 tabular-nums font-medium text-right">
-                    <span className="text-[10px] text-muted-foreground mr-0.5">{item.currency ?? currency}</span>
-                    {parseFloat(item.totalPrice || "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
+                  <td data-label="Total" className="px-2 py-2 tabular-nums font-medium text-right">
+                    <LineTotal total={parseFloat(item.totalPrice || "0")} currency={item.currency ?? currency} qty={item.qty} price={selling[item._key]} />
                   </td>
 
                   {/* Delete */}
