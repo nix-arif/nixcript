@@ -13,13 +13,14 @@ import { hasAccess } from "@/lib/permissions/has-access";
 import { customerUnitPrice } from "@/lib/intercompany/customer-price";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import { priceIntercompanyLines } from "@/lib/intercompany/pricing";
+import { routeRestrictedSupplier } from "@/lib/org/supplier-routing";
 import { lastPurchasePrices } from "@/lib/procurement/last-price";
 import type { LinePrice } from "@/lib/procurement/price-fill";
 
 export type PrPricingLine = { key: string; productCode?: string | null; supplierId?: string | null; cpoNo?: string | null };
 
 export async function getPrLinePrices(salesOrderId: string | null, lines: PrPricingLine[]): Promise<Record<string, LinePrice>> {
-  const { orgId } = await requireAccess("purchase-requisition:read");
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
   const coded = lines.filter((l) => l.productCode?.trim());
   if (coded.length === 0) return {};
   const ownerOrgIds = await getOwnerOrgIds(orgId);
@@ -28,11 +29,17 @@ export async function getPrLinePrices(salesOrderId: string | null, lines: PrPric
     .from(supplier)
     .where(inArray(supplier.organizationId, ownerOrgIds));
   const byId = new Map(suppliers.map((s) => [s.id, s]));
-  // a sister company: a supplier linked to another company of the same owner
-  const sisterOf = (id: string | null | undefined) => {
-    const linked = id ? byId.get(id)?.linked : null;
-    return linked && linked !== orgId && ownerOrgIds.includes(linked) ? linked : null;
-  };
+  // Who each chosen supplier's order really goes to, decided as the supplier PO decides it: a supplier
+  // that a sister company handles (supplier rules) goes to that company; else a supplier linked to one.
+  const sellers = new Map<string, { orgId: string; /** the supplier picked, when routed to a sister */ via?: { original: string; to: string } }>();
+  for (const id of new Set(coded.map((l) => l.supplierId).filter((v): v is string => !!v))) {
+    const s = byId.get(id);
+    if (!s) continue;
+    const route = await routeRestrictedSupplier(orgId, s.name, userId, { dryRun: true });
+    if (route) sellers.set(id, { orgId: route.designatedOrgId, via: { original: route.originalName, to: route.designatedOrgName } });
+    else if (s.linked && s.linked !== orgId && ownerOrgIds.includes(s.linked)) sellers.set(id, { orgId: s.linked });
+  }
+  const sisterOf = (id: string | null | undefined) => (id ? sellers.get(id) : undefined);
 
   const out: Record<string, LinePrice> = {};
   const sisterLines = coded.filter((l) => sisterOf(l.supplierId));
@@ -45,14 +52,16 @@ export async function getPrLinePrices(salesOrderId: string | null, lines: PrPric
     const cpoIds = [...new Set([...(((so?.links ?? []) as { customerPoId: string }[]).map((l) => l.customerPoId)), so?.one].filter((v): v is string => !!v))];
     for (const supplierId of new Set(sisterLines.map((l) => l.supplierId!))) {
       const mine = sisterLines.filter((l) => l.supplierId === supplierId);
+      const seller = sisterOf(supplierId)!;
       const priced = await priceIntercompanyLines(
-        sisterOf(supplierId)!, orgId,
+        seller.orgId, orgId,
         mine.map((l) => ({ productCode: l.productCode, customerPoNo: l.cpoNo, qty: "1", unitPrice: null as string | null })),
-        undefined, cpoIds,
+        undefined, cpoIds, seller.via?.original, // the original supplier's name: a pricing rule may except it
       );
+      const routed = seller.via ? `${seller.via.original} is handled by ${seller.via.to}. ` : "";
       mine.forEach((l, i) => {
         const b = priced.basis[i];
-        out[l.key] = { kind: "intercompany", price: b.priced ? priced.lines[i].unitPrice ?? null : null, currency: "MYR", text: b.text };
+        out[l.key] = { kind: "intercompany", price: b.priced ? priced.lines[i].unitPrice ?? null : null, currency: "MYR", text: `${routed}${b.text}` };
       });
     }
   }
