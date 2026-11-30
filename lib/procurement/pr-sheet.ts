@@ -24,7 +24,13 @@ export type PrSheetLine = {
 
 const num = (v: string | null | undefined) => parseFloat(String(v ?? "").replace(/,/g, "")) || 0;
 const money = (n: number) => Math.round(n * 100) / 100;
-const IMAGE_PX = 76;
+// the picture's box, the column and row around it, and how Excel measures them (Calibri 11 at 96 dpi)
+const IMAGE_PX = 152;
+const IMAGE_COL_WIDTH = 24; // characters
+const IMAGE_ROW_HEIGHT = 122; // points
+const COL_PX = IMAGE_COL_WIDTH * 7 + 5;
+const ROW_PX = (IMAGE_ROW_HEIGHT * 96) / 72;
+const EMU = 9525; // per pixel
 const THIN: Partial<ExcelJS.Borders> = {
   top: { style: "thin", color: { argb: "FFBFBFBF" } }, bottom: { style: "thin", color: { argb: "FFBFBFBF" } },
   left: { style: "thin", color: { argb: "FFBFBFBF" } }, right: { style: "thin", color: { argb: "FFBFBFBF" } },
@@ -36,7 +42,7 @@ type Column = { header: string; width: number; value: (l: PrSheetLine) => string
 const NO: Column = { header: "No", width: 6, value: (l) => l.no };
 const SHARED: Column[] = [
   { header: "Description", width: 52, value: (l) => l.description ?? "" },
-  { header: "Product Image", width: 14, value: () => "" },
+  { header: "Product Image", width: IMAGE_COL_WIDTH, value: () => "" },
   { header: "Qty", width: 8, value: (l) => num(l.qty) || 1 },
   { header: "UOM", width: 8, value: (l) => l.uom ?? "" },
   { header: "Est Unit Cost", width: 18, value: (l) => num(l.cost) },
@@ -85,7 +91,7 @@ function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], d
     totals[currency] = (totals[currency] ?? 0) + amount;
     row.eachCell({ includeEmpty: true }, (cell) => {
       cell.border = THIN;
-      cell.alignment = { vertical: "top", wrapText: true };
+      cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     });
     row.getCell(cost).numFmt = amountFormat(currency);
     row.getCell(total).numFmt = amountFormat(currency);
@@ -95,8 +101,11 @@ function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], d
       const scale = Math.min(IMAGE_PX / width, IMAGE_PX / height);
       // exceljs's Buffer type doesn't line up with Node's
       const id = workbook.addImage({ buffer: buffer as unknown as ExcelJS.Buffer, extension });
-      sheet.addImage(id, { tl: { col: picture - 1 + 0.1, row: row.number - 1 + 0.05 }, ext: { width: Math.round(width * scale), height: Math.round(height * scale) } });
-      row.height = 62;
+      const w = Math.round(width * scale), h = Math.round(height * scale);
+      // centred across and down: the corner is placed by its exact offset inside the cell
+      const corner = { nativeCol: picture - 1, nativeColOff: Math.round(((COL_PX - w) / 2) * EMU), nativeRow: row.number - 1, nativeRowOff: Math.round(((ROW_PX - h) / 2) * EMU) };
+      sheet.addImage(id, { tl: corner as unknown as ExcelJS.Anchor, ext: { width: w, height: h } });
+      row.height = IMAGE_ROW_HEIGHT;
     } else if (line.imageUrl) {
       row.getCell(picture).value = { text: "View image", hyperlink: line.imageUrl };
       row.getCell(picture).font = { color: { argb: "FF1D4ED8" }, underline: true };
