@@ -215,6 +215,8 @@ export const navConfig: NavGroup[] = [
       { title: "Team Reviews",   url: "/dashboard/human-resources/performance/team",     permission: "review:conduct", section: "Performance" },
       { title: "Review Periods", url: "/dashboard/human-resources/performance/periods",  permission: "review:manage", section: "Performance" },
       { title: "Review Templates", url: "/dashboard/human-resources/performance/templates", permission: "review:manage", section: "Performance" },
+      // owner only: no one is granted this key, so only "*" matches it
+      { title: "All Assessments", url: "/dashboard/human-resources/performance/all",      permission: "review:owner", section: "Performance" },
       { title: "My Travel Forms",  url: "/dashboard/human-resources/travel",             permission: "travel:read:own", section: "Travel" },
       { title: "Travel Approvals", url: "/dashboard/human-resources/travel/approvals",   permission: "travel:approve", section: "Travel" },
       { title: "All Travel Forms", url: "/dashboard/human-resources/travel/all",         permission: "travel:read:all", section: "Travel" },

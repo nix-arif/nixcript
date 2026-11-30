@@ -24,7 +24,6 @@ import { getProductByCode, getDesignCodeImageUploadUrl } from "@/server/products
 import { getProductImageUrl } from "@/helper/product-image";
 import { searchProductsByDesignCode } from "@/server/inventory";
 import { cn } from "@/lib/utils";
-import { nextRowNo, renumbered } from "@/lib/procurement/po-row-numbers";
 import { useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, DescriptionNotes } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { refOf } from "@/lib/sales-order/db-description";
@@ -581,28 +580,25 @@ export function useUpdateItem(setItems: Dispatch<SetStateAction<LineItem[]>>) {
   };
 }
 
-export function useAddLine(setItems: Dispatch<SetStateAction<LineItem[]>>, requisitionLastRow?: number | null) {
+export function useAddLine(setItems: Dispatch<SetStateAction<LineItem[]>>) {
   return function addLine() {
-    setItems((prev) => [...prev, newLine(nextRowNo(prev, requisitionLastRow), uid())]);
+    setItems((prev) => [...prev, newLine(prev.length + 1, uid())]);
   };
 }
 
 export function useRemoveLine({
   itemsRef,
   setItems,
-  requisitionLastRow,
 }: {
   itemsRef: MutableRefObject<LineItem[]>;
   setItems: Dispatch<SetStateAction<LineItem[]>>;
-  /** set for a PO made from a requisition: its lines keep their numbers (lib/procurement/po-row-numbers.ts) */
-  requisitionLastRow?: number | null;
 }) {
   return function removeLine(key: string) {
     const removed = itemsRef.current.find((i) => i._key === key);
     if (removed?.imageKey && !removed._imageInherited) deleteProcurementImages([removed.imageKey]).catch(() => {});
     setItems((prev) => {
       const next = prev.filter((i) => i._key !== key);
-      return renumbered(next, requisitionLastRow);
+      return next.map((i, idx) => ({ ...i, rowNo: idx + 1 }));
     });
   };
 }
@@ -847,7 +843,10 @@ export function PoItemsTable({
             <tbody className="divide-y divide-border/50">
               {items.map((item) => (
                 <tr key={item._key} className="group align-top">
-                  <td className="px-3 py-2.5 text-muted-foreground">{item.rowNo}</td>
+                  <td className="px-2 py-2.5 text-muted-foreground">
+                    {item.rowNo}
+                    {item.prRowNo != null && <span className="mt-0.5 block whitespace-nowrap text-[10px]" title="Line number on the requisition">PR #{item.prRowNo}</span>}
+                  </td>
 
                   {/* Code — editable until a value is set, then locked; further
                       per-item adjustments happen through Design Brand/Design
@@ -966,12 +965,9 @@ export function PoItemsTable({
                           disabled={item.sourcingType !== "oem"}
                           currentUserName={currentUserName}
                         />
-                        {/* Design Code is always a direct entry into this field
-                            (typed or picked from its own search dropdown) — unlike
-                            Design Brand Name, it's never silently filled as a side
-                            effect, so it's always attributed to the current user
-                            rather than tagged "from catalogue". */}
-                        {item.sourcingType === "oem" && item.designBrandCode?.trim() && (
+                        {/* tagged only when someone entered it here: a code carried
+                            from the requisition's sales order has no editor */}
+                        {item.sourcingType === "oem" && item.designBrandCode?.trim() && item.oemEditedBy && (
                           <span className="inline-flex items-center gap-1 mt-0.5 text-[9px] px-1.5 py-0.5 rounded-md border bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
                             <PencilIcon className="w-2.5 h-2.5 shrink-0" />{item.oemEditedBy ? `${item.oemEditedBy} edited SPO` : "edited SPO"}
                           </span>

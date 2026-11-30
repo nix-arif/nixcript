@@ -503,6 +503,13 @@ export function PurchaseOrderDetailClient({
                 </button>
               </div>
             )}
+            {!hidePricing && (
+              <Button asChild variant="outline" size="sm" className="gap-1.5">
+                <a href={`/api/purchase-order/${order.id}/spreadsheet`} download>
+                  <FileSpreadsheetIcon className="w-3.5 h-3.5" /> Spreadsheet
+                </a>
+              </Button>
+            )}
             {(isConfirmed || isFulfilled) && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={handleDownloadPackingList}>
                 <FileSpreadsheetIcon className="w-3.5 h-3.5" /> Packing List
@@ -636,7 +643,10 @@ export function PurchaseOrderDetailClient({
                               : acceptanceRowClass(pct),
                         )}
                       >
-                        <td className="py-2 pr-3 align-top text-muted-foreground">{item.rowNo}</td>
+                        <td className="py-2 pr-3 align-top text-muted-foreground">
+                          {item.rowNo}
+                          {item.prRowNo != null && <span className="mt-0.5 block whitespace-nowrap text-[10px]" title="Line number on the requisition">PR #{item.prRowNo}</span>}
+                        </td>
                         {showSourcing && (
                           <>
                             <td className="py-2 pr-3 align-top">

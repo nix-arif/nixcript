@@ -5,7 +5,7 @@ import { getCachedSession } from "@/lib/auth/cached-session";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import * as S from "@/lib/performance/service";
 
-export type { Result, TemplateInput, PeriodInput, AnswerInput, EligibleEmployee, ReviewView, ReviewListRow, PeriodSummary, PeriodDetail, TemplateWithCriteria, EmployeeResponse, ReviewerMarks } from "@/lib/performance/service";
+export type { Result, TemplateInput, PeriodInput, AnswerInput, EligibleEmployee, ReviewView, ReviewListRow, PeriodSummary, PeriodDetail, TemplateWithCriteria, AssessmentRow, EmployeeResponse, ReviewerMarks } from "@/lib/performance/service";
 
 async function ctx(): Promise<S.Ctx> {
   const session = await getCachedSession();
@@ -42,3 +42,7 @@ export async function getReviewPeriods() { return S.listPeriods(await ctx()); }
 export async function getReviewPeriod(id: string) { return S.getPeriod(await ctx(), id); }
 export async function remindReviewPeriod(id: string) { return S.remindPeriod(await ctx(), id); }
 export async function setReviewPeriodStatus(id: string, status: "open" | "closed") { return S.setPeriodStatus(await ctx(), id, status); }
+
+export async function getAllAssessments() { return S.listAllAssessments(await ctx()); }
+export async function ownerSetLeadReviewer(id: string, input: { userId: string | null; keepPrevious?: boolean }) { return S.ownerSetLead(await ctx(), id, input); }
+export async function ownerChangeCoReviewer(id: string, userId: string, replacementUserId: string | null) { return S.ownerChangeReviewer(await ctx(), id, userId, replacementUserId); }

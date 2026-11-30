@@ -79,10 +79,11 @@ interface Props {
   prData?: PrForPoConversion;
 }
 
-function prItemToLine(pi: PrForPoConversion["items"][number]): LineItem {
+function prItemToLine(pi: PrForPoConversion["items"][number], index: number): LineItem {
   return {
     _key: pi.id, // stable DB id — safe for SSR
-    rowNo: pi.rowNo,
+    rowNo: index + 1, // the PO's own numbering
+    prRowNo: pi.rowNo,
     productId: pi.productId ?? undefined,
     productCode: pi.productCode ?? "",
     description: pi.description ?? "",
@@ -101,6 +102,13 @@ function prItemToLine(pi: PrForPoConversion["items"][number]): LineItem {
     _cpoId: pi.cpoId ?? null,
     isAdditional: pi.isAdditional,
     editedBy: pi.editedBy ?? undefined,
+    // trading / OEM and the design details, as the sales order has them
+    sourcingType: pi.sourcing?.sourcingType,
+    designBrandName: pi.sourcing?.designBrandName ?? "",
+    designBrandCode: pi.sourcing?.designBrandCode ?? "",
+    privateLabelCode: pi.sourcing?.privateLabelCode ?? "",
+    designBrandSource: pi.sourcing?.designBrandSource ?? undefined,
+    privateLabelSource: pi.sourcing?.privateLabelSource ?? undefined,
   };
 }
 
@@ -173,16 +181,28 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       if (!initialSupplierId) return [];
       return prItemsRef.current
         .filter((pi) => !pi.preferredSupplierId || pi.preferredSupplierId === initialSupplierId)
-        .map((pi) => prItemToLine(pi));
+        .map(prItemToLine);
     }
     return [newLine(1)];
   });
   const [loadingSoItems, setLoadingSoItems] = useState(false);
 
+  // the draft the form is saving into
+  const draftRef = useRef<{ id: string; poNo: string | null; reused?: boolean; supplierId: string } | null>(null);
+  const [draft, setDraft] = useState<{ id: string; poNo: string | null } | null>(null);
+
   // Supplier change: in PR mode, re-filter items by the new supplier
   function handleSupplierChange(newId: string) {
     setSupplierId(newId);
     if (!isPrMode) return;
+    // each supplier of a requisition has its own draft: the one saved for the previous supplier stays as it
+    // is, and this supplier's is carried on (or started) at the next save
+    if (newId !== supplierId) {
+      draftRef.current = null;
+      setDraft(null);
+      setExpenses([]);
+      setRates(prData?.exchangeRates ?? {});
+    }
     if (!newId) {
       setItems([]);
       return;
@@ -190,7 +210,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
     const mine = prItemsRef.current.filter((pi) => !pi.preferredSupplierId || pi.preferredSupplierId === newId);
     // the PO is in the currency of this supplier's requisition lines
     if (mine.length > 0) setCurrency(detectCurrency(mine));
-    setItems(mine.map((pi) => prItemToLine(pi)));
+    setItems(mine.map(prItemToLine));
   }
 
   // ── Prices: what we last paid (lib/procurement/last-price.ts) ──────────────────────────────────
@@ -317,10 +337,8 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   }
 
   const updateItem = useUpdateItem(setItems);
-  // from a requisition, the lines keep its numbers
-  const requisitionLastRow = prData ? Math.max(0, ...prData.items.map((i) => i.rowNo)) : null;
-  const addLine = useAddLine(setItems, requisitionLastRow);
-  const removeLine = useRemoveLine({ itemsRef, setItems, requisitionLastRow });
+  const addLine = useAddLine(setItems);
+  const removeLine = useRemoveLine({ itemsRef, setItems });
   const handleProductCodeBlur = useHandleProductCodeBlur({ itemsRef, setItems });
   const { handleItemImage, removeItemImage } = useItemImageHandlers({ itemsRef, updateItem });
 
@@ -620,16 +638,15 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
 
 
   // ── Auto-save: a draft PO (no number yet) is created the first time the form can be saved ──
-  const draftRef = useRef<{ id: string; poNo: string | null; reused?: boolean } | null>(null);
-  const [draft, setDraft] = useState<{ id: string; poNo: string | null } | null>(null);
   async function saveDraft(input: Parameters<typeof createPurchaseOrder>[0]): Promise<{ id: string; poNo: string | null }> {
-    if (draftRef.current) {
+    // (a save for the previous supplier may finish after the switch: its draft isn't this supplier's)
+    if (draftRef.current && (!isPrMode || draftRef.current.supplierId === input.supplierId)) {
       await updatePurchaseOrder({ ...input, id: draftRef.current.id });
     } else {
       const po = await createPurchaseOrder({ ...input, asDraft: true, manualPoNo: undefined });
       // the server carried on with a draft already started for this PR and supplier (one per pair)
       const reused = Date.now() - new Date(po.createdAt).getTime() > 60_000;
-      draftRef.current = { id: po.id, poNo: po.poNo, reused };
+      draftRef.current = { id: po.id, poNo: po.poNo, reused, supplierId: input.supplierId };
       setDraft(draftRef.current);
       if (reused) {
         // show what that draft already holds, so the next save keeps it

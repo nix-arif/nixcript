@@ -1,5 +1,6 @@
 "use server";
 
+import { soLineFor } from "@/lib/procurement/so-oem";
 import { lastPurchasePrices, type LastPrice } from "@/lib/procurement/last-price";
 import { cpoCategories, mapCategoriesToOrg, prCategories, resolveCategories, soCategories } from "@/lib/document-category/inherit";
 import { fillPurchaseOrderItemCustomers } from "@/lib/trace/item-customer";
@@ -313,6 +314,7 @@ export type PurchaseOrderItemEnriched = PurchaseOrderItem & { imageUrl: string |
 
 export interface PurchaseOrderItemInput {
   rowNo: number;
+  prRowNo?: number | null; // from a requisition: the line's number there
   productId?: string;
   productCode?: string;
   description?: string;
@@ -434,6 +436,11 @@ export type PrForPoConversion = {
     customerOrganization: string | null;
     isAdditional: boolean;
     editedBy: string | null;
+    /** trading / OEM and its design details, from the sales order line */
+    sourcing: {
+      sourcingType: string; designBrandName: string | null; designBrandCode: string | null; privateLabelCode: string | null;
+      designBrandSource: string | null; privateLabelSource: string | null;
+    } | null;
   }>;
 };
 
@@ -464,6 +471,27 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
           .limit(1)
       : Promise.resolve([]),
   ]);
+
+  // a requisition line doesn't record trading / OEM: its sales order line does
+  const soItems = pr.salesOrderId
+    ? await db.select().from(salesOrderItem)
+        .innerJoin(salesOrder, eq(salesOrder.id, salesOrderItem.salesOrderId))
+        .where(and(eq(salesOrder.id, pr.salesOrderId), eq(salesOrder.organizationId, orgId)))
+        .then((rows) => rows.map((r) => r.sales_order_item))
+    : [];
+  const sourcingOf = (code: string | null, cpoNo: string | null) => {
+    const s = soLineFor(soItems, code, cpoNo);
+    if (!s?.sourcingType) return null;
+    const oem = s.sourcingType === "oem";
+    return {
+      sourcingType: s.sourcingType,
+      designBrandName: oem ? s.designBrandName : null,
+      designBrandCode: oem ? s.designBrandCode : null,
+      privateLabelCode: oem ? s.privateLabelCode : null,
+      designBrandSource: oem ? s.designBrandSource : null,
+      privateLabelSource: oem ? s.privateLabelSource : null,
+    };
+  };
 
   // Map cpoNo → cpoId for quick lookup
   const cpoIdByNo = new Map(cpos.map((c) => [c.customerPoNo, c.id]));
@@ -497,6 +525,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
         customerOrganization: i.customerOrganization ?? null,
         isAdditional: i.isAdditional ?? false,
         editedBy: i.editedBy ?? null,
+        sourcing: sourcingOf(i.productCode, i.cpoNo),
       };
     }),
   );
@@ -811,8 +840,6 @@ export type PurchaseOrderWithItems = PurchaseOrderRow & {
   goodsReceipts: GoodsReceiptSummary[];
   pendingReturnQty: number;
   pendingRepairQty: number;
-  /** made from a requisition: its highest line number (a line added to the PO is numbered after it) */
-  requisitionLastRow?: number | null;
 };
 export type PurchaseOrderListRow = PurchaseOrderRow & {
   createdByName: string | null;
@@ -1147,13 +1174,6 @@ export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
   }));
 }
 
-async function requisitionLastRow(prId: string | null): Promise<number | null> {
-  if (!prId) return null;
-  const rows = await db.select({ rowNo: purchaseRequisitionItem.rowNo }).from(purchaseRequisitionItem)
-    .where(eq(purchaseRequisitionItem.purchaseRequisitionId, prId));
-  return rows.length > 0 ? Math.max(...rows.map((r) => r.rowNo)) : null;
-}
-
 export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderWithItems | null> {
   const { orgId } = await requireAccess("purchase-order:read");
 
@@ -1200,7 +1220,6 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
-    requisitionLastRow: await requisitionLastRow(po.purchaseRequisitionId),
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
   };
@@ -1341,7 +1360,6 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
-    requisitionLastRow: await requisitionLastRow(po.purchaseRequisitionId),
     organizationName,
     canEdit,
     businessType: businessType ?? "trading",
@@ -1498,7 +1516,8 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
       .where(and(
         eq(purchaseOrder.organizationId, orgId),
         eq(purchaseOrder.purchaseRequisitionId, input.purchaseRequisitionId!),
-        inArray(purchaseOrder.supplierId, [...new Set([input.supplierId, supplierId])]),
+        eq(purchaseOrder.supplierId, supplierId),
+        forSupplier(route?.originalName ?? null),
         eq(purchaseOrder.status, "draft"),
         eq(purchaseOrder.createdBy, userId),
       ))
@@ -1578,6 +1597,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
         id: nanoid(),
         purchaseOrderId: row.id,
         rowNo: item.rowNo,
+        prRowNo: item.prRowNo ?? null,
         productId: item.productId ?? null,
         productCode: item.productCode ?? null,
         description: item.description ?? null,
@@ -1773,6 +1793,43 @@ export async function updatePurchaseOrderCentralized(input: UpdatePurchaseOrderI
   return applyPurchaseOrderUpdate(existing, input);
 }
 
+// A requisition has one draft per supplier per person. Orders for a supplier handled by a sister company go to
+// that company, but stay apart from its own order: the real supplier is part of what identifies a draft.
+const forSupplier = (originalName: string | null) =>
+  originalName ? eq(purchaseOrder.originalSupplierName, originalName) : isNull(purchaseOrder.originalSupplierName);
+
+/** The caller's other draft for the same requisition and supplier, if any. */
+async function otherPrDraft(po: PurchaseOrderRow, supplierId: string, originalName: string | null) {
+  if (po.status !== "draft" || !po.purchaseRequisitionId) return null;
+  const [other] = await db.select({ id: purchaseOrder.id, poNo: purchaseOrder.poNo }).from(purchaseOrder)
+    .where(and(
+      eq(purchaseOrder.organizationId, po.organizationId),
+      eq(purchaseOrder.purchaseRequisitionId, po.purchaseRequisitionId),
+      eq(purchaseOrder.supplierId, supplierId),
+      forSupplier(originalName),
+      eq(purchaseOrder.status, "draft"),
+      eq(purchaseOrder.createdBy, po.createdBy),
+      ne(purchaseOrder.id, po.id),
+    ))
+    .limit(1);
+  return other ?? null;
+}
+
+/** Before changing a draft's supplier: the draft that already exists for the one picked. */
+export async function getOtherPrDraft(poId: string, supplierId: string): Promise<{ id: string; poNo: string | null } | null> {
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  const [po] = await db.select().from(purchaseOrder).where(eq(purchaseOrder.id, poId));
+  if (!po || !(await getOwnerOrgIds(orgId)).includes(po.organizationId)) return null;
+  if (po.organizationId !== orgId) await requireAccess("purchase-order:read:centralized");
+  if (supplierId === po.supplierId) return null;
+  const [sup] = await db.select({ name: supplier.name }).from(supplier).where(eq(supplier.id, supplierId));
+  // a supplier handled by a sister company becomes that company's order
+  const route = await routeRestrictedSupplier(po.organizationId, sup?.name, userId, { dryRun: true, asOf: po.poDate ?? toBusinessDate(po.createdAt) });
+  const target = route?.supplierId || supplierId;
+  const originalName = route?.originalName ?? null;
+  return target === po.supplierId && originalName === po.originalSupplierName ? null : otherPrDraft(po, target, originalName);
+}
+
 async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: UpdatePurchaseOrderInput): Promise<PurchaseOrderRow> {
   if (
     input.supplierQuotationKey !== undefined &&
@@ -1798,6 +1855,10 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
       originalSupplierName = route.originalName;
       notes = joinNotes(input.notes, route.note) || null;
       [sup] = await db.select().from(supplier).where(eq(supplier.id, supplierId));
+    }
+    if (supplierId && (supplierId !== existing.supplierId || originalSupplierName !== existing.originalSupplierName)) {
+      const other = await otherPrDraft(existing, supplierId, originalSupplierName);
+      if (other) throw new Error(`${other.poNo} is already the draft for this requisition and ${sup?.name ?? "supplier"}. Open that one, or delete it first.`);
     }
     await assertSupplierAllowed(existing.organizationId, sup?.name, poAsOf);
     if (sup) {
@@ -1893,6 +1954,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
         id: nanoid(),
         purchaseOrderId: input.id,
         rowNo: item.rowNo,
+        prRowNo: item.prRowNo ?? null,
         productId: item.productId ?? null,
         productCode: item.productCode ?? null,
         description: item.description ?? null,

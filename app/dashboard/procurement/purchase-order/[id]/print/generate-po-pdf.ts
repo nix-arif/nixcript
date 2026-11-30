@@ -204,7 +204,8 @@ export async function generatePurchaseOrderPdf(data: Data, options: PoPdfOptions
   type RowInfo = { item: typeof items[number]; descLines: string[]; rowH: number };
   const rowInfos: RowInfo[] = items.map(item => {
     const descLines = wrap(item.description ?? "—", fontR, FS_DESC, C_DESC - TABLE_PAD * 2);
-    const rowH = Math.max(RH_MIN, descLines.length * LH + 10);
+    // a line from a requisition has its number there under the PO's own
+    const rowH = Math.max(RH_MIN, descLines.length * LH + 10, item.prRowNo != null ? 27 : 0);
     return { item, descLines, rowH };
   });
 
@@ -517,6 +518,10 @@ export async function generatePurchaseOrderPdf(data: Data, options: PoPdfOptions
       const noStr = String(item.rowNo);
       const noW   = fontB.widthOfTextAtSize(noStr, 7);
       page.drawText(noStr, { x: badgeX + (BADGE_SZ - noW) / 2, y: badgeY + 3, size: 7, font: fontB, color: C_WHITE });
+      if (item.prRowNo != null) {
+        const prRef = `PR ${item.prRowNo}`;
+        page.drawText(prRef, { x: X_NO + (C_NO - fontR.widthOfTextAtSize(prRef, 5.5)) / 2, y: badgeY - 8, size: 5.5, font: fontR, color: C_MID });
+      }
 
       if (isOem) {
         // ── OEM reference columns ──────────────────────────────────────────

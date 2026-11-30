@@ -1,4 +1,4 @@
-// The Excel download of a purchase requisition. Trading lines and OEM lines have their own columns, so a
+// The Excel download of a purchase requisition or a supplier PO. Trading lines and OEM lines have their own columns, so a
 // requisition with both gets a sheet for each; every sheet ends with its total cost. Pure: the route
 // (app/api/purchase-requisition/[id]/spreadsheet) fetches the data and the pictures.
 
@@ -10,6 +10,8 @@ export type PrSheetImage = { buffer: Uint8Array; extension: "jpeg" | "png" | "gi
 export type PrSheetLine = {
   /** the number in the "No" column */
   no: number;
+  /** a supplier PO line made from a requisition: its number there, in a "PR No" column */
+  prNo?: number | null;
   oem?: { brandName?: string | null; brandCode?: string | null; embossCode?: string | null } | null;
   productCode?: string | null;
   description?: string | null;
@@ -40,27 +42,33 @@ const amountFormat = (currency: string) => `"${currency.replace(/"/g, "")}" #,##
 type Column = { header: string; width: number; value: (l: PrSheetLine) => string | number };
 
 const NO: Column = { header: "No", width: 6, value: (l) => l.no };
-const SHARED: Column[] = [
+const shared = (cost: string): Column[] => [
   { header: "Description", width: 52, value: (l) => l.description ?? "" },
   { header: "Product Image", width: IMAGE_COL_WIDTH, value: () => "" },
   { header: "Qty", width: 8, value: (l) => num(l.qty) || 1 },
   { header: "UOM", width: 8, value: (l) => l.uom ?? "" },
-  { header: "Est Unit Cost", width: 18, value: (l) => num(l.cost) },
+  { header: cost, width: 18, value: (l) => num(l.cost) },
   { header: "Total Cost", width: 18, value: (l) => money((num(l.qty) || 1) * num(l.cost)) },
 ];
-const TRADING: Column[] = [NO, { header: "Code", width: 18, value: (l) => l.productCode ?? "" }, ...SHARED];
-const OEM: Column[] = [
+const tradingColumns = (cost: string): Column[] => [NO, { header: "Code", width: 18, value: (l) => l.productCode ?? "" }, ...shared(cost)];
+const oemColumns = (cost: string): Column[] => [
   NO,
   { header: "Design Brand Name", width: 20, value: (l) => l.oem?.brandName ?? "" },
   { header: "Design Brand Code", width: 20, value: (l) => l.oem?.brandCode ?? "" },
   { header: "Emboss Code", width: 18, value: (l) => l.oem?.embossCode || l.productCode || "" },
-  ...SHARED,
+  ...shared(cost),
 ];
 
-function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], details: [string, string][], lines: PrSheetLine[], notes?: string | null) {
+type Heading = { title: string; details: [string, string][]; costHeader: string; notes?: string | null; /** adds SST and a grand total under each sheet's total */ sstPct?: number };
+
+function addLines(workbook: ExcelJS.Workbook, name: string, base: Column[], heading: Heading, lines: PrSheetLine[]) {
+  const columns = lines.some((l) => l.prNo != null)
+    ? [base[0], { header: "PR No", width: 8, value: (l: PrSheetLine) => l.prNo ?? "" }, ...base.slice(1)]
+    : base;
+  const { details, notes } = heading;
   const sheet = workbook.addWorksheet(name, { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
   sheet.columns = columns.map((c) => ({ width: c.width }));
-  sheet.addRow(["PURCHASE REQUISITION"]).font = { bold: true, size: 14 };
+  sheet.addRow([heading.title]).font = { bold: true, size: 14 };
   for (const [label, value] of details) {
     const row = sheet.addRow([]);
     row.getCell(1).value = label;
@@ -82,7 +90,7 @@ function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], d
   sheet.views = [{ state: "frozen", ySplit: head.number }];
 
   const letter = (column: number) => sheet.getColumn(column).letter;
-  const qty = at("Qty"), cost = at("Est Unit Cost"), total = at("Total Cost"), picture = at("Product Image");
+  const qty = at("Qty"), cost = at(heading.costHeader), total = at("Total Cost"), picture = at("Product Image");
   const totals: Record<string, number> = {};
   lines.forEach((line) => {
     const row = sheet.addRow(columns.map((c) => c.value(line)));
@@ -128,6 +136,22 @@ function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], d
       row.getCell(c).border = THIN;
     }
   }
+  // a supplier PO's SST (one currency): worked out from the total above
+  if (heading.sstPct && heading.sstPct > 0 && currencies.length === 1) {
+    const [currency] = currencies;
+    const subtotal = sheet.rowCount;
+    const sst = money((totals[currency] * heading.sstPct) / 100);
+    const footer = (label: string, formula: string, result: number) => {
+      const row = sheet.addRow([]);
+      row.getCell(cost).value = label;
+      row.getCell(cost).alignment = { horizontal: "right" };
+      row.getCell(total).value = { formula, result };
+      row.getCell(total).numFmt = amountFormat(currency);
+      for (const c of [cost, total]) { row.getCell(c).font = { bold: true }; row.getCell(c).border = THIN; }
+    };
+    footer(`SST ${heading.sstPct}%`, `ROUND(${letter(total)}${subtotal}*${heading.sstPct}/100,2)`, sst);
+    footer("Grand Total", `${letter(total)}${subtotal}+${letter(total)}${subtotal + 1}`, money(totals[currency] + sst));
+  }
   if (notes?.trim()) {
     sheet.addRow([]);
     const row = sheet.addRow(["Notes"]);
@@ -137,6 +161,11 @@ function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], d
 }
 
 export function prWorkbook(input: {
+  /** the heading, its sheet's name and the unit cost column's header (a requisition's unless given) */
+  title?: string;
+  sheetName?: string;
+  costHeader?: string;
+  sstPct?: number;
   /** label and value pairs printed above the lines */
   details: [string, string][];
   lines: PrSheetLine[];
@@ -154,8 +183,10 @@ export function prWorkbook(input: {
   workbook.calcProperties.fullCalcOnLoad = true;
   const trading = input.lines.filter((l) => !l.oem);
   const oem = input.lines.filter((l) => l.oem);
-  if (trading.length > 0 || oem.length === 0) addLines(workbook, oem.length ? "Trading" : "Requisition", TRADING, input.details, trading, input.notes);
-  if (oem.length > 0) addLines(workbook, trading.length ? "OEM" : "Requisition", OEM, input.details, oem, input.notes);
+  const single = input.sheetName ?? "Requisition";
+  const layout: Heading = { title: input.title ?? "PURCHASE REQUISITION", details: input.details, costHeader: input.costHeader ?? "Est Unit Cost", notes: input.notes, sstPct: input.sstPct };
+  if (trading.length > 0 || oem.length === 0) addLines(workbook, oem.length ? "Trading" : single, tradingColumns(layout.costHeader), layout, trading);
+  if (oem.length > 0) addLines(workbook, trading.length ? "OEM" : single, oemColumns(layout.costHeader), layout, oem);
   if (!input.costs) return workbook;
 
   const { expenses, rates, profit } = input.costs;

@@ -3043,6 +3043,8 @@ export const purchaseOrderItem = pgTable(
       .references(() => purchaseOrder.id, { onDelete: "cascade" }),
 
     rowNo: integer("row_no").notNull(),
+    // a line made from a requisition: that line's number there (rowNo is the PO's own 1, 2, 3 …)
+    prRowNo: integer("pr_row_no"),
     productId: text("product_id"),
     productCode: text("product_code"),
     description: text("description"),

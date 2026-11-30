@@ -6,11 +6,11 @@ import { headers } from "next/headers";
 import { db } from "@/db";
 import { salesOrderItem } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { getProductImageUrl } from "@/helper/product-image";
 import { getPurchaseRequisitionDetail } from "@/server/purchase-requisition";
 import { getPrProfitContext, getPrSellingPrices } from "@/server/pr-pricing";
-import { prWorkbook, type PrSheetImage } from "@/lib/procurement/pr-sheet";
-import { readSheetImage } from "@/lib/procurement/sheet-image";
+import { prWorkbook } from "@/lib/procurement/pr-sheet";
+import { linePicture } from "@/lib/procurement/line-picture";
+import { sheetResponse } from "@/lib/procurement/sheet-response";
 import { NO_SUPPLIER, supplierKey } from "@/lib/procurement/pr-supplier";
 import { oemDetails } from "@/lib/procurement/so-oem";
 
@@ -19,28 +19,6 @@ const STATUS: Record<string, string> = {
   partially_ordered: "Partially Ordered", ordered: "Fully Ordered", cancelled: "Cancelled",
 };
 const date = (d: Date) => d.toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kuala_Lumpur" });
-
-async function fetchPicture(url: string): Promise<Uint8Array | null> {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The line's own uploaded picture, else the catalogue's picture of its product (an OEM item: of its design). */
-async function picture(uploaded: string | null, code: string): Promise<{ image: PrSheetImage | null; imageUrl: string | null }> {
-  const candidates = uploaded ? [uploaded] : code ? ["jpg", "jpeg", "png", "webp"].map((ext) => getProductImageUrl(code, ext)).filter(Boolean) : [];
-  for (const url of candidates) {
-    const bytes = await fetchPicture(url);
-    if (!bytes) continue;
-    const image = readSheetImage(bytes);
-    // a link to an upload would expire, so only a catalogue picture is linked
-    return { image, imageUrl: image || uploaded ? null : url };
-  }
-  return { image: null, imageUrl: null };
-}
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -65,10 +43,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const lines = await Promise.all(items.map(async (i) => {
     const oem = oemDetails(soItems, i.productCode, i.cpoNo);
     return {
-      // the requisition's own numbers, also in one supplier's file: they match its purchase order
+      // the requisition's own numbers, also in one supplier's file: its purchase order shows them as "PR No"
       no: i.rowNo,
       oem, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom, cost: i.estimatedUnitCost, currency: i.currency,
-      ...(await picture(i.imageUrl, (oem?.brandCode || i.productCode || "").trim())),
+      ...(await linePicture(i.imageUrl, (oem?.brandCode || i.productCode || "").trim())),
     };
   }));
 
@@ -95,13 +73,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
   // the notes are the requisition's internal justification, so a supplier's file leaves them out
   const workbook = prWorkbook({ details, lines, notes: supplierName ? null : pr.notes, costs });
-  const buffer = await workbook.xlsx.writeBuffer();
-  const name = ["Purchase Requisition", pr.prNo, supplierName].filter(Boolean).join(" - ").replace(/[\\/:*?"<>|\r\n]+/g, "-").replace(/[. ]+$/, "") + ".xlsx";
-  return new Response(buffer as unknown as ArrayBuffer, {
-    headers: {
-      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-      "Cache-Control": "no-store",
-    },
-  });
+  return sheetResponse(workbook, ["Purchase Requisition", pr.prNo, supplierName]);
 }

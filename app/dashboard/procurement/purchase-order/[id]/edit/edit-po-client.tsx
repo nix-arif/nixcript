@@ -13,6 +13,7 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { isDraftRef } from "@/lib/draft-ref";
 import {
   updatePurchaseOrder,
+  getOtherPrDraft,
   confirmPurchaseOrder,
   getSalesOrderItemsForPo,
   getPoSupplierQuotationUploadUrl,
@@ -82,6 +83,7 @@ function orderItemToLine(i: PurchaseOrderWithItems["items"][number]): LineItem {
   return {
     _key: i.id,
     rowNo: i.rowNo,
+    prRowNo: i.prRowNo,
     productId: i.productId ?? undefined,
     productCode: i.productCode ?? "",
     description: i.description ?? "",
@@ -208,9 +210,8 @@ export function EditPurchaseOrderClient({
   useCleanupOrphanedImages(itemsRef, committedRef);
 
   const updateItem = useUpdateItem(setItems);
-  // a PO from a requisition keeps its line numbers
-  const addLine = useAddLine(setItems, order.requisitionLastRow);
-  const removeLine = useRemoveLine({ itemsRef, setItems, requisitionLastRow: order.requisitionLastRow });
+  const addLine = useAddLine(setItems);
+  const removeLine = useRemoveLine({ itemsRef, setItems });
   const handleProductCodeBlur = useHandleProductCodeBlur({ itemsRef, setItems });
   const { handleItemImage, removeItemImage } = useItemImageHandlers({ itemsRef, updateItem });
 
@@ -318,9 +319,19 @@ export function EditPurchaseOrderClient({
   });
 
   // A draft saves itself a moment after each change (lib/use-auto-save.ts)
+  // one draft per requisition and supplier: a supplier that already has one can't be taken over from here
+  const [clash, setClash] = useState<{ supplierId: string; id: string; poNo: string | null } | null>(null);
+  useEffect(() => {
+    if (!order.purchaseRequisitionId || !supplierId || supplierId === order.supplierId) return;
+    let live = true;
+    getOtherPrDraft(order.id, supplierId).then((other) => { if (live) setClash(other ? { supplierId, ...other } : null); }).catch(() => {});
+    return () => { live = false; };
+  }, [supplierId, order.id, order.supplierId, order.purchaseRequisitionId]);
+  const otherDraft = clash?.supplierId === supplierId ? clash : null;
+
   const autoSave = useAutoSave({
     value: buildEditInput(),
-    enabled: !saving,
+    enabled: !saving && !otherDraft,
     save: async (input) => { await updateFn(input); committedRef.current = true; },
   });
   // a draft from the create form that was never issued: it can be issued from here
@@ -405,6 +416,11 @@ export function EditPurchaseOrderClient({
             value={pricing}
             onChange={setPricing}
           />
+          {otherDraft && (
+            <p role="alert" className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
+              <a href={`/dashboard/procurement/purchase-order/${otherDraft.id}/edit`} className="font-semibold underline">{otherDraft.poNo}</a>{" "}is already the draft for this requisition and supplier, so this one isn&apos;t saved with it. Open that draft, or choose another supplier.
+            </p>
+          )}
         </section>
 
         {/* ── Linked SO (single, optional) ── */}
@@ -658,11 +674,11 @@ export function EditPurchaseOrderClient({
         {/* ── Actions ── */}
         <div className="flex gap-3 pb-8">
           {unissued && (
-            <Button onClick={() => handleSave(true)} disabled={saving || pdfUploading || loadingSoItems} className="gap-2">
+            <Button onClick={() => handleSave(true)} disabled={saving || pdfUploading || loadingSoItems || !!otherDraft} className="gap-2">
               {saving ? "Creating…" : "Create Supplier PO"}
             </Button>
           )}
-          <Button variant={unissued ? "outline" : "default"} onClick={() => handleSave()} disabled={saving || pdfUploading || loadingSoItems} className="gap-2">
+          <Button variant={unissued ? "outline" : "default"} onClick={() => handleSave()} disabled={saving || pdfUploading || loadingSoItems || !!otherDraft} className="gap-2">
             {saving ? "Saving…" : unissued ? "Save draft" : "Save changes"}
           </Button>
           <Button variant="outline" onClick={() => router.push(backUrl)}>{unissued ? "Close" : "Cancel"}</Button>

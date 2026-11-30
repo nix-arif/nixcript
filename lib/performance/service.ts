@@ -609,7 +609,9 @@ async function loadReview(ctx: Ctx, id: string) {
     db.select({ organizationId: reviewPeriod.organizationId }).from(reviewPeriod).where(eq(reviewPeriod.id, r.periodId)),
     db.select().from(reviewReviewer).where(and(eq(reviewReviewer.reviewId, id), eq(reviewReviewer.userId, ctx.userId))),
   ]);
-  const role = roleOf(ctx, r, p?.organizationId ?? null, !!co);
+  let role = roleOf(ctx, r, p?.organizationId ?? null, !!co);
+  // the owner sees every assessment of every company of theirs, whichever company they are working in
+  if (!role && isOwner(ctx) && (await ownerOrgsOf(ctx.orgId)).some((o) => o.id === r.organizationId)) role = "hr";
   // the lead reviewer writes Section B and submits for sign-off; another reviewer ("co") only gives their own marks
   return role ? { r, role, co: role === "reviewer" && r.reviewerUserId !== ctx.userId ? co ?? null : null, isLead: role === "reviewer" && r.reviewerUserId === ctx.userId } : null;
 }
@@ -1139,5 +1141,125 @@ export async function cancelReview(ctx: Ctx, id: string): Promise<Result> {
   if (!found || found.role !== "hr") return NO_ACCESS;
   if (found.r.status === "completed") return fail("A completed review cannot be cancelled.");
   await db.update(review).set({ status: "cancelled" }).where(eq(review.id, id));
+  return ok(undefined);
+}
+
+// ── the owner's view: every assessment, and who reviews it ──────────────────
+const isOwner = (ctx: Ctx) => ctx.perms.includes("*");
+
+export async function listAllAssessments(ctx: Ctx) {
+  if (!isOwner(ctx)) return [];
+  const orgs = await ownerOrgsOf(ctx.orgId);
+  const rows = await db.select().from(review).where(inArray(review.organizationId, orgs.map((o) => o.id))).orderBy(desc(review.createdAt));
+  if (rows.length === 0) return [];
+  const [periods, cos] = await Promise.all([
+    db.select().from(reviewPeriod).where(inArray(reviewPeriod.id, [...new Set(rows.map((r) => r.periodId))])),
+    db.select().from(reviewReviewer).where(inArray(reviewReviewer.reviewId, rows.map((r) => r.id))).orderBy(asc(reviewReviewer.createdAt)),
+  ]);
+  const ids = [...new Set([...rows.flatMap((r) => [r.employeeUserId, r.reviewerUserId].filter((v): v is string => !!v)), ...cos.map((c) => c.userId)])];
+  const names = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, ids));
+  const nameOf = (u: string | null) => names.find((n) => n.id === u)?.name ?? null;
+  return rows.map((r) => {
+    const p = periods.find((x) => x.id === r.periodId);
+    const mine = cos.filter((c) => c.reviewId === r.id);
+    const weights = [r.leadWeight, ...mine.map((c) => c.weight)];
+    return {
+      id: r.id, status: r.status as ReviewStatus, organizationName: orgs.find((o) => o.id === r.organizationId)?.name ?? "",
+      periodName: p?.name ?? "", periodOpen: p?.status === "open",
+      employeeUserId: r.employeeUserId, employeeName: nameOf(r.employeeUserId) ?? "—",
+      lead: r.reviewerUserId ? { userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights) } : null,
+      coReviewers: mine.map((c) => ({ userId: c.userId, name: nameOf(c.userId) ?? "—", share: sharePercent(c.weight, weights), submitted: !!c.submittedAt })),
+      finalScore: r.finalScore, scaleMax: r.scaleMax,
+    };
+  });
+}
+export type AssessmentRow = Awaited<ReturnType<typeof listAllAssessments>>[number];
+
+// A review of one of the owner's companies whose reviewers may still be changed
+async function ownerChangeable(ctx: Ctx, id: string) {
+  if (!isOwner(ctx)) return { error: "Only the owner can do this." as const };
+  const [r] = await db.select().from(review).where(eq(review.id, id));
+  const owned = r ? (await ownerOrgsOf(ctx.orgId)).map((o) => o.id) : [];
+  if (!r || !owned.includes(r.organizationId)) return { error: "Review not found." as const };
+  if (r.status === "signoff") return { error: "This review is waiting for sign-off. Open it and send it back to the manager first." as const };
+  if (r.status !== "self" && r.status !== "manager") return { error: "The reviewers of a completed or cancelled review can't be changed." as const };
+  const [period] = await db.select({ status: reviewPeriod.status }).from(reviewPeriod).where(eq(reviewPeriod.id, r.periodId));
+  if (period?.status !== "open") return { error: "This review period is closed. Reopen the period first." as const };
+  return { r, owned };
+}
+
+async function reviewerCandidate(owned: string[], employeeUserId: string, userId: string): Promise<string | null> {
+  if (userId === employeeUserId) return "Nobody can be their own reviewer.";
+  const [m] = await db.select({ id: member.id }).from(member).where(and(inArray(member.organizationId, owned), eq(member.userId, userId), isNull(member.deletedAt)));
+  return m ? null : "A reviewer must be a member of one of your companies.";
+}
+
+async function tellReviewer(r: typeof review.$inferSelect, userId: string, body: string) {
+  if (r.status !== "manager") return; // before that, they are told when the self-assessment arrives
+  const [emp] = await db.select({ name: user.name }).from(user).where(eq(user.id, r.employeeUserId));
+  await notifyUser(r.organizationId, userId, { title: `Review to complete: ${emp?.name ?? "employee"}`, body, link: `${LINK}/review/${r.id}` });
+}
+
+const jobTitleOf = async (userId: string) => (await db.select({ jobTitle: profile.jobTitle }).from(profile).where(eq(profile.userId, userId)))[0]?.jobTitle ?? null;
+
+/**
+ * The owner replaces the lead reviewer (userId), or removes them (null). A reviewer's marks are their own: another
+ * reviewer made lead brings theirs; the previous lead takes theirs along when kept as a reviewer, and they are
+ * deleted otherwise. The lead's draft comments, outcome and action plan go with the lead.
+ */
+export async function ownerSetLead(ctx: Ctx, id: string, input: { userId: string | null; keepPrevious?: boolean }): Promise<Result> {
+  const found = await ownerChangeable(ctx, id);
+  if ("error" in found) return fail(found.error!);
+  const { r, owned } = found;
+  const next = input.userId;
+  if (next === r.reviewerUserId) return ok(undefined);
+  if (next) {
+    const bad = await reviewerCandidate(owned, r.employeeUserId, next);
+    if (bad) return fail(bad);
+  }
+  const cos = await coReviewersOf(id);
+  const promoted = cos.find((c) => c.userId === next) ?? null;
+  const keep = !!input.keepPrevious && !!next && !!r.reviewerUserId;
+  if (keep && !promoted && cos.length >= MAX_CO_REVIEWERS) return fail(`A review can have at most ${MAX_CO_REVIEWERS + 1} reviewers. Remove one first, or don't keep the previous lead.`);
+
+  const previousMarks = await leadMarksOf(id);
+  if (keep) {
+    const rowId = nanoid();
+    await db.insert(reviewReviewer).values({ id: rowId, reviewId: id, userId: r.reviewerUserId!, weight: r.leadWeight, designation: r.reviewerDesignation, summary: r.managerSummary });
+    const marks = Object.entries(previousMarks).filter(([, m]) => m.rating != null || m.na || m.comment);
+    if (marks.length) await upsertCoAnswers(rowId, marks.map(([criterionId, m]) => ({ criterionId, rating: m.rating, na: m.na, comment: m.comment ?? "" })));
+  }
+  // the lead's side of the form starts again, with the promoted reviewer's own marks if they had any
+  await db.update(reviewAnswer).set({ managerRating: null, managerNa: false, managerComment: null }).where(eq(reviewAnswer.reviewId, id));
+  if (promoted) {
+    const marks = Object.entries(promoted.marks);
+    if (marks.length) await upsertAnswers(id, "manager", marks.map(([criterionId, m]) => ({ criterionId, rating: m.rating, na: m.na, comment: m.comment ?? "" })));
+  }
+  await db.update(review).set({
+    reviewerUserId: next, reviewerDesignation: next ? await jobTitleOf(next) : null,
+    leadWeight: promoted ? promoted.weight : r.leadWeight,
+    managerSummary: promoted?.summary ?? null, outcome: null, nextReviewDate: null, actionPlan: [],
+  }).where(eq(review.id, id));
+  if (promoted) await db.delete(reviewReviewer).where(eq(reviewReviewer.id, promoted.id)); // their marks moved above
+  if (next) await tellReviewer(r, next, "You were assigned as the lead reviewer.");
+  return ok(undefined);
+}
+
+/** The owner swaps one of the other reviewers for someone else (their share is kept), or removes them (null). */
+export async function ownerChangeReviewer(ctx: Ctx, id: string, userId: string, replacementUserId: string | null): Promise<Result> {
+  const found = await ownerChangeable(ctx, id);
+  if ("error" in found) return fail(found.error!);
+  const { r, owned } = found;
+  const cos = await db.select().from(reviewReviewer).where(eq(reviewReviewer.reviewId, id));
+  const current = cos.find((c) => c.userId === userId);
+  if (!current) return fail("That person is no longer a reviewer of this review. Reload the page.");
+  if (replacementUserId) {
+    const bad = await reviewerCandidate(owned, r.employeeUserId, replacementUserId);
+    if (bad) return fail(bad);
+    if (replacementUserId === r.reviewerUserId || cos.some((c) => c.userId === replacementUserId)) return fail("That person is already a reviewer of this review.");
+    await db.insert(reviewReviewer).values({ id: nanoid(), reviewId: id, userId: replacementUserId, weight: current.weight, designation: await jobTitleOf(replacementUserId) });
+  }
+  await db.delete(reviewReviewer).where(eq(reviewReviewer.id, current.id)); // their marks go with them
+  if (replacementUserId) await tellReviewer(r, replacementUserId, "You were added as one of the reviewers. Please give your marks.");
   return ok(undefined);
 }

@@ -15,12 +15,17 @@
  *   2. Immediately swaps in the skeleton — no waiting on startTransition
  *   3. Resets when usePathname() reports the new route (navigation committed)
  *   4. Resets on a 10s safety timeout to recover from failed navigations
+ *
+ * Back and Forward never get the skeleton: the page usually comes from the
+ * router's cache at once, and can arrive before the skeleton is put up, which
+ * then had nothing left to clear it but the 10s timeout.
  */
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { DashboardLoadingSkeleton } from "./_loading-skeleton";
 import { useAppStore } from "@/lib/store/use-app-store";
+import type { HistoryBackEvent } from "@/components/back-button";
 
 export function NavigationLoader({
   children,
@@ -95,8 +100,11 @@ export function NavigationLoader({
       // full document navigation (slow, and back/forward reloads everything).
       // After the event finishes, defaultPrevented tells us Link handled it
       // as a client-side navigation — only then show the skeleton.
+      const from = window.location.pathname;
       setTimeout(() => {
         if (!e.defaultPrevented) return;
+        // a Back button (components/back-button.tsx), or a page already left: no skeleton
+        if ((e as HistoryBackEvent).historyBack || window.location.pathname !== from) return;
         setIsLoading(true);
 
         // Safety reset — if navigation never commits (error, network)
@@ -105,8 +113,16 @@ export function NavigationLoader({
       }, 0);
     };
 
+    // going back or forward ends any loading state (the pathname may not even change)
+    const handlePop = () => {
+      setIsLoading(false);
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+
     document.addEventListener("click", handleClick, true);
+    window.addEventListener("popstate", handlePop);
     return () => {
+      window.removeEventListener("popstate", handlePop);
       document.removeEventListener("click", handleClick, true);
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
     };
