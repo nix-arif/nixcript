@@ -4,28 +4,25 @@
 // and a dot for each candidate. Follows the page's filters.
 
 import { useEffect, useRef, useState } from "react";
-import { combineScores } from "@/lib/performance/core";
 import type { AssessmentRow } from "@/server/performance";
 
-type Measure = "reviewers" | "self";
+type Measure = "result" | "reviewers" | "self";
 export type Point = { id: string; name: string; company: string; period: string; value: number; scale: number; final: boolean };
 
-/** A candidate's score: the final one once completed; before that, what is entered so far, by share (provisional). */
+/** A candidate's score: the review's result, the reviewers' alone, or the self-assessment's; provisional until completed. */
 export function candidatePoint(r: AssessmentRow, measure: Measure): Point | null {
   if (r.status === "cancelled") return null;
   const base = { id: r.id, name: r.employeeName, company: r.organizationName, period: r.periodName, scale: r.scaleMax };
   if (measure === "self") return r.self.score == null ? null : { ...base, value: r.self.score, final: r.self.state === "submitted" };
-  if (r.status === "completed" && r.finalScore) return { ...base, value: Number(r.finalScore), final: true };
-  const reviewers = [...(r.lead ? [r.lead] : []), ...r.coReviewers];
-  const value = combineScores(reviewers.map((p) => ({ score: p.score, weight: p.share || 1 })));
-  return value == null ? null : { ...base, value, final: false };
+  if (measure === "reviewers") return r.reviewersScore == null ? null : { ...base, value: r.reviewersScore, final: r.status === "completed" };
+  return r.result && { ...base, value: r.result.score, final: r.result.state === "final" };
 }
 
 const H = 210, BASE = 168, TOP = 26, PAD = 18, R = 6;
 const fmt = (n: number) => n.toFixed(2);
 
 export function ScoreCurve({ rows }: { rows: AssessmentRow[] }) {
-  const [measure, setMeasure] = useState<Measure>("reviewers");
+  const [measure, setMeasure] = useState<Measure>("result");
   const [active, setActive] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
@@ -68,8 +65,8 @@ export function ScoreCurve({ rows }: { rows: AssessmentRow[] }) {
     <section aria-label="Score distribution" className="mb-4 rounded-xl border border-border bg-background p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold">Score distribution</h2>
-        <div role="radiogroup" aria-label="Which score" className="ml-auto flex rounded-md border border-border p-0.5 text-xs">
-          {([["reviewers", "Reviewers' score"], ["self", "Self-assessment"]] as const).map(([k, label]) => (
+        <div role="radiogroup" aria-label="Which score" className="ml-auto flex flex-wrap rounded-md border border-border p-0.5 text-xs">
+          {([["result", "Result score"], ["reviewers", "Reviewers' score"], ["self", "Self-assessment"]] as const).map(([k, label]) => (
             <button key={k} type="button" role="radio" aria-checked={measure === k} onClick={() => setMeasure(k)}
               className={`rounded px-2 py-1 ${measure === k ? "bg-muted font-semibold" : "text-muted-foreground"}`}>{label}</button>
           ))}
@@ -77,7 +74,7 @@ export function ScoreCurve({ rows }: { rows: AssessmentRow[] }) {
       </div>
       <p className="mt-1 text-xs text-muted-foreground" role="status">
         {points.length === 0
-          ? `No ${measure === "self" ? "self-assessment" : "reviewer"} scores yet for these assessments.`
+          ? `No ${{ result: "result", reviewers: "reviewer", self: "self-assessment" }[measure]} scores yet for these assessments.`
           : `${points.length} of ${live} candidates have a score · average ${percent ? `${Math.round(mean)}%` : fmt(mean)}${points.length < 5 ? " · too few scores for the curve to mean much" : ""}${percent ? " · different rating scales, so shown as a percentage" : ""}`}
       </p>
 

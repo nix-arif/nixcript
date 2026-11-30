@@ -1173,6 +1173,9 @@ const isOwner = (ctx: Ctx) => ctx.perms.includes("*");
 
 export type Progress = { state: "submitted" | "draft" | "not started"; score: number | null };
 
+// "final": completed; "submitted": waiting for sign-off; "draft": still being marked, saved drafts counted
+export type ResultScore = { score: number; state: "final" | "submitted" | "draft" };
+
 export async function listAllAssessments(ctx: Ctx) {
   if (!isOwner(ctx)) return [];
   const orgs = await ownerOrgsOf(ctx.orgId);
@@ -1202,20 +1205,31 @@ export async function listAllAssessments(ctx: Ctx) {
       };
     };
     const sheet = answers.filter((a) => a.reviewId === r.id);
+    const self = marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.selfRating, na: a.selfNa, comment: a.selfComment })), r.selfSubmittedAt, r.selfSummary);
+    const lead = marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.managerRating, na: a.managerNa, comment: a.managerComment })), r.managerSubmittedAt, r.managerSummary);
+    const co = mine.map((c) => ({
+      userId: c.userId, name: nameOf(c.userId) ?? "—", share: sharePercent(c.weight, weights),
+      ...marked(coAnswers.filter((a) => a.reviewerId === c.id), c.submittedAt, c.summary),
+    }));
+    // the reviewers' scores alone, by share
+    const reviewersScore = combineScores([{ score: lead.score, weight: mine.length ? r.leadWeight : 100 }, ...co.map((c, i) => ({ score: c.score, weight: mine[i].weight }))]);
+    // The review's score. Once submitted for sign-off it is the stored one; before that it is worked out the same
+    // way from what is entered so far. There is none until a reviewer has scored.
+    const result = (): ResultScore | null => {
+      if (own || r.status === "cancelled") return null;
+      if ((r.status === "completed" || r.status === "signoff") && r.finalScore != null) return { score: Number(r.finalScore), state: r.status === "completed" ? "final" : "submitted" };
+      if (reviewersScore == null) return null;
+      const score = r.selfShare > 0 ? combineScores([{ score: reviewersScore, weight: 100 - r.selfShare }, { score: self.score, weight: r.selfShare }]) : reviewersScore;
+      return score == null ? null : { score, state: "draft" };
+    };
     return {
-      self: marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.selfRating, na: a.selfNa, comment: a.selfComment })), r.selfSubmittedAt, r.selfSummary),
+      self, result: result(), reviewersScore, withheld: own,
       id: r.id, status: r.status as ReviewStatus, organizationName: orgs.find((o) => o.id === r.organizationId)?.name ?? "",
       periodName: p?.name ?? "", periodOpen: p?.status === "open",
       employeeUserId: r.employeeUserId, employeeName: nameOf(r.employeeUserId) ?? "—",
-      lead: r.reviewerUserId ? {
-        userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights),
-        ...marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.managerRating, na: a.managerNa, comment: a.managerComment })), r.managerSubmittedAt, r.managerSummary),
-      } : null,
-      coReviewers: mine.map((c) => ({
-        userId: c.userId, name: nameOf(c.userId) ?? "—", share: sharePercent(c.weight, weights),
-        ...marked(coAnswers.filter((a) => a.reviewerId === c.id), c.submittedAt, c.summary),
-      })),
-      finalScore: r.finalScore, scaleMax: r.scaleMax,
+      lead: r.reviewerUserId ? { userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights), ...lead } : null,
+      coReviewers: co,
+      scaleMax: r.scaleMax,
     };
   });
 }

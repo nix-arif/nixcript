@@ -80,10 +80,15 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
               <li key={r.id} className="rounded-xl border border-border bg-background px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold">{r.employeeName}</span>
+                  {r.result ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="text-sm font-semibold tabular-nums">{formatScore(r.result.score, r.scaleMax)}</span>
+                      <span className={`rounded-md border px-1.5 py-px text-[10px] ${STATE_STYLE[r.result.state === "draft" ? "draft" : "submitted"]}`}>{r.result.state}</span>
+                    </span>
+                  ) : r.status !== "cancelled" && <span className="text-xs text-muted-foreground">{r.withheld ? "Result shown once completed" : "No result yet"}</span>}
                   <span className="text-xs text-muted-foreground">{r.organizationName} · {r.periodName}</span>
                   <ReviewStatusBadge status={r.status} short />
                   {!r.periodOpen && <span className="rounded-md border border-border px-1.5 py-px text-[10px] text-muted-foreground">Period closed</span>}
-                  {r.status === "completed" && r.finalScore && <span className="text-xs tabular-nums text-muted-foreground">Score {formatScore(r.finalScore, r.scaleMax)}</span>}
                   <Button size="sm" variant="outline" className="ml-auto gap-1.5" onClick={() => setScoresOf(r)} aria-label={`Scores of ${r.employeeName}`}><TableIcon className="h-3.5 w-3.5" />Scores</Button>
                   <Button asChild size="sm" variant="outline" className="gap-1.5">
                     <Link href={`/dashboard/human-resources/performance/review/${r.id}`} aria-label={`Open the assessment of ${r.employeeName}`}>Open<ArrowRightIcon className="h-3.5 w-3.5" /></Link>
