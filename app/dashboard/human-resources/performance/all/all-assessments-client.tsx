@@ -82,7 +82,7 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
                   <span className="text-sm font-semibold">{r.employeeName}</span>
                   {r.result ? (
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="text-sm font-semibold tabular-nums">{formatScore(r.result.score, r.scaleMax)}</span>
+                      <span className={`text-sm font-semibold tabular-nums ${r.result.state === "draft" ? DIM : ""}`}>{formatScore(r.result.score, r.scaleMax)}</span>
                       <span className={`rounded-md border px-1.5 py-px text-[10px] ${STATE_STYLE[r.result.state === "draft" ? "draft" : "submitted"]}`}>{r.result.state}</span>
                     </span>
                   ) : r.status !== "cancelled" && <span className="text-xs text-muted-foreground">{r.withheld ? "Result shown once completed" : "No result yet"}</span>}
@@ -219,12 +219,15 @@ const STATE_STYLE = {
   "not started": "border-border text-muted-foreground",
 };
 
+// a score that is only a saved draft is dimmed
+const DIM = "text-muted-foreground/70";
+
 // a person's score so far, and whether it is submitted, a saved draft or not started
 function Marked({ of, max }: { of: { state: keyof typeof STATE_STYLE; score: number | null }; max: number }) {
   return (
     <>
       <span className={`rounded-md border px-1.5 py-px text-[10px] ${STATE_STYLE[of.state]}`}>{of.state}</span>
-      {of.score != null && <span className="font-semibold tabular-nums">{formatScore(of.score, max)}</span>}
+      {of.score != null && <span className={`font-semibold tabular-nums ${of.state === "draft" ? DIM : ""}`}>{formatScore(of.score, max)}</span>}
     </>
   );
 }
@@ -283,7 +286,7 @@ function ScoresDialog({ row, onClose }: { row: AssessmentRow; onClose: () => voi
                   ))}
                   <tr className="align-top">
                     <th scope="row" className="border-b border-border/50 py-2 pr-3 text-left font-semibold">Score so far</th>
-                    {data.columns.map((c) => <td key={c.key} className="border-b border-border/50 px-2 py-2 font-semibold tabular-nums">{formatScore(c.score, data.scaleMax)}</td>)}
+                    {data.columns.map((c) => <td key={c.key} className={`border-b border-border/50 px-2 py-2 font-semibold tabular-nums ${c.state === "draft" ? DIM : ""}`}>{formatScore(c.score, data.scaleMax)}</td>)}
                   </tr>
                   <tr className="align-top">
                     <th scope="row" className="py-2 pr-3 text-left font-normal">Comments</th>
