@@ -24,6 +24,7 @@ import { getProductByCode, getDesignCodeImageUploadUrl } from "@/server/products
 import { getProductImageUrl } from "@/helper/product-image";
 import { searchProductsByDesignCode } from "@/server/inventory";
 import { cn } from "@/lib/utils";
+import { nextRowNo, renumbered } from "@/lib/procurement/po-row-numbers";
 import { useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, DescriptionNotes } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { refOf } from "@/lib/sales-order/db-description";
@@ -580,25 +581,28 @@ export function useUpdateItem(setItems: Dispatch<SetStateAction<LineItem[]>>) {
   };
 }
 
-export function useAddLine(setItems: Dispatch<SetStateAction<LineItem[]>>) {
+export function useAddLine(setItems: Dispatch<SetStateAction<LineItem[]>>, requisitionLastRow?: number | null) {
   return function addLine() {
-    setItems((prev) => [...prev, newLine(prev.length + 1, uid())]);
+    setItems((prev) => [...prev, newLine(nextRowNo(prev, requisitionLastRow), uid())]);
   };
 }
 
 export function useRemoveLine({
   itemsRef,
   setItems,
+  requisitionLastRow,
 }: {
   itemsRef: MutableRefObject<LineItem[]>;
   setItems: Dispatch<SetStateAction<LineItem[]>>;
+  /** set for a PO made from a requisition: its lines keep their numbers (lib/procurement/po-row-numbers.ts) */
+  requisitionLastRow?: number | null;
 }) {
   return function removeLine(key: string) {
     const removed = itemsRef.current.find((i) => i._key === key);
     if (removed?.imageKey && !removed._imageInherited) deleteProcurementImages([removed.imageKey]).catch(() => {});
     setItems((prev) => {
       const next = prev.filter((i) => i._key !== key);
-      return next.map((i, idx) => ({ ...i, rowNo: idx + 1 }));
+      return renumbered(next, requisitionLastRow);
     });
   };
 }

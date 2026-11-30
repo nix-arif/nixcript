@@ -62,11 +62,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
   // whether a line is OEM, and its design details, are on the sales order
   const soItems = pr.salesOrderId ? await db.select().from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, pr.salesOrderId)) : [];
-  const lines = await Promise.all(items.map(async (i, at) => {
+  const lines = await Promise.all(items.map(async (i) => {
     const oem = oemDetails(soItems, i.productCode, i.cpoNo);
     return {
-      // the full file keeps the requisition's row numbers (the profit notes refer to them)
-      no: supplier === null ? i.rowNo : at + 1,
+      // the requisition's own numbers, also in one supplier's file: they match its purchase order
+      no: i.rowNo,
       oem, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom, cost: i.estimatedUnitCost, currency: i.currency,
       ...(await picture(i.imageUrl, (oem?.brandCode || i.productCode || "").trim())),
     };

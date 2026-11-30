@@ -811,6 +811,8 @@ export type PurchaseOrderWithItems = PurchaseOrderRow & {
   goodsReceipts: GoodsReceiptSummary[];
   pendingReturnQty: number;
   pendingRepairQty: number;
+  /** made from a requisition: its highest line number (a line added to the PO is numbered after it) */
+  requisitionLastRow?: number | null;
 };
 export type PurchaseOrderListRow = PurchaseOrderRow & {
   createdByName: string | null;
@@ -1145,6 +1147,13 @@ export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
   }));
 }
 
+async function requisitionLastRow(prId: string | null): Promise<number | null> {
+  if (!prId) return null;
+  const rows = await db.select({ rowNo: purchaseRequisitionItem.rowNo }).from(purchaseRequisitionItem)
+    .where(eq(purchaseRequisitionItem.purchaseRequisitionId, prId));
+  return rows.length > 0 ? Math.max(...rows.map((r) => r.rowNo)) : null;
+}
+
 export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderWithItems | null> {
   const { orgId } = await requireAccess("purchase-order:read");
 
@@ -1191,6 +1200,7 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
+    requisitionLastRow: await requisitionLastRow(po.purchaseRequisitionId),
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
   };
@@ -1331,6 +1341,7 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
+    requisitionLastRow: await requisitionLastRow(po.purchaseRequisitionId),
     organizationName,
     canEdit,
     businessType: businessType ?? "trading",

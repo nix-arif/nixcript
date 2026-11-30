@@ -208,8 +208,9 @@ export function EditPurchaseOrderClient({
   useCleanupOrphanedImages(itemsRef, committedRef);
 
   const updateItem = useUpdateItem(setItems);
-  const addLine = useAddLine(setItems);
-  const removeLine = useRemoveLine({ itemsRef, setItems });
+  // a PO from a requisition keeps its line numbers
+  const addLine = useAddLine(setItems, order.requisitionLastRow);
+  const removeLine = useRemoveLine({ itemsRef, setItems, requisitionLastRow: order.requisitionLastRow });
   const handleProductCodeBlur = useHandleProductCodeBlur({ itemsRef, setItems });
   const { handleItemImage, removeItemImage } = useItemImageHandlers({ itemsRef, updateItem });
 
