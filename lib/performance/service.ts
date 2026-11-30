@@ -1263,3 +1263,40 @@ export async function ownerChangeReviewer(ctx: Ctx, id: string, userId: string, 
   if (replacementUserId) await tellReviewer(r, replacementUserId, "You were added as one of the reviewers. Please give your marks.");
   return ok(undefined);
 }
+
+/**
+ * Every score on one review, for the owner: the self-assessment and each reviewer's, saved drafts included, also
+ * when the owner is one of the reviewers. Their own review is the exception: they see it once completed, like
+ * any employee.
+ */
+export async function ownerScores(ctx: Ctx, id: string) {
+  if (!isOwner(ctx)) return null;
+  const [r] = await db.select().from(review).where(eq(review.id, id));
+  if (!r || !(await ownerOrgsOf(ctx.orgId)).some((o) => o.id === r.organizationId)) return null;
+  if (r.employeeUserId === ctx.userId && r.status !== "completed") return null;
+  const [answers, cos] = await Promise.all([db.select().from(reviewAnswer).where(eq(reviewAnswer.reviewId, id)), coReviewersOf(id)]);
+  const ids = [...new Set([r.employeeUserId, r.reviewerUserId, ...cos.map((c) => c.userId)].filter((v): v is string => !!v))];
+  const names = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, ids));
+  const nameOf = (u: string | null) => names.find((n) => n.id === u)?.name ?? "—";
+  const column = (key: string, label: string, userId: string, marks: MarkMap, submittedAt: Date | null, summary: string | null) => {
+    const entered = Object.values(marks).some((m) => m.rating != null || m.na || m.comment) || !!summary;
+    return {
+      key, label, name: nameOf(userId), marks, summary,
+      state: submittedAt ? ("submitted" as const) : entered ? ("draft" as const) : ("not started" as const),
+      score: weightedScore(r.criteria, ratingsIn(marks)),
+    };
+  };
+  const self: MarkMap = Object.fromEntries(answers.map((a) => [a.criterionId, { rating: a.selfNa ? null : a.selfRating, na: a.selfNa, comment: a.selfComment }]));
+  return {
+    employeeName: nameOf(r.employeeUserId), status: r.status as ReviewStatus, scaleMax: r.scaleMax,
+    criteria: r.criteria.map((c) => ({ id: c.id, name: c.name, section: c.section })),
+    columns: [
+      column("self", "Self-assessment", r.employeeUserId, self, r.selfSubmittedAt, r.selfSummary),
+      ...(r.reviewerUserId ? [column("lead", "Lead reviewer", r.reviewerUserId, await leadMarksOf(id), r.managerSubmittedAt, r.managerSummary)] : []),
+      ...cos.map((c) => column(c.id, "Reviewer", c.userId, c.marks, c.submittedAt, c.summary)),
+    ],
+    outcome: isOutcome(r.outcome) ? r.outcome : null,
+    finalScore: r.finalScore,
+  };
+}
+export type OwnerScores = NonNullable<Awaited<ReturnType<typeof ownerScores>>>;

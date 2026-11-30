@@ -4,16 +4,16 @@
 // reviewer and the other reviewers until the review is submitted for sign-off.
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowRightIcon, ClipboardCheckIcon, RepeatIcon, SearchIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
+import { ArrowRightIcon, ClipboardCheckIcon, RepeatIcon, SearchIcon, TableIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatScore, STATUS_LABEL, type ReviewStatus } from "@/lib/performance/core";
-import { ownerChangeCoReviewer, ownerSetLeadReviewer, type AssessmentRow, type EligibleEmployee } from "@/server/performance";
+import { formatScore, OUTCOMES, ratingWord, STATUS_LABEL, type ReviewStatus } from "@/lib/performance/core";
+import { getOwnerScores, ownerChangeCoReviewer, ownerSetLeadReviewer, type AssessmentRow, type EligibleEmployee, type OwnerScores } from "@/server/performance";
 import { ReviewStatusBadge } from "../status-badge";
 
 type Change = { row: AssessmentRow; /** the reviewer being changed; null: assigning a lead where there is none */ person: { userId: string; name: string } | null; lead: boolean; action: "replace" | "remove" };
@@ -27,6 +27,7 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
   const [status, setStatus] = useState<ReviewStatus | "all" | "no-lead">("all");
   const [query, setQuery] = useState("");
   const [change, setChange] = useState<Change | null>(null);
+  const [scoresOf, setScoresOf] = useState<AssessmentRow | null>(null);
 
   const companies = [...new Set(rows.map((r) => r.organizationName))].sort();
   const periods = [...new Set(rows.map((r) => r.periodName))].sort().reverse();
@@ -80,7 +81,8 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
                   <ReviewStatusBadge status={r.status} short />
                   {!r.periodOpen && <span className="rounded-md border border-border px-1.5 py-px text-[10px] text-muted-foreground">Period closed</span>}
                   {r.status === "completed" && r.finalScore && <span className="text-xs tabular-nums text-muted-foreground">Score {formatScore(r.finalScore, r.scaleMax)}</span>}
-                  <Button asChild size="sm" variant="outline" className="ml-auto gap-1.5">
+                  <Button size="sm" variant="outline" className="ml-auto gap-1.5" onClick={() => setScoresOf(r)} aria-label={`Scores of ${r.employeeName}`}><TableIcon className="h-3.5 w-3.5" />Scores</Button>
+                  <Button asChild size="sm" variant="outline" className="gap-1.5">
                     <Link href={`/dashboard/human-resources/performance/review/${r.id}`} aria-label={`Open the assessment of ${r.employeeName}`}>Open<ArrowRightIcon className="h-3.5 w-3.5" /></Link>
                   </Button>
                 </div>
@@ -124,6 +126,7 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
         </ul>
       )}
 
+      {scoresOf && <ScoresDialog key={scoresOf.id} row={scoresOf} onClose={() => setScoresOf(null)} />}
       {change && <ChangeDialog key={`${change.row.id}-${change.person?.userId}-${change.action}`} change={change} people={people} onClose={() => setChange(null)} onDone={() => { setChange(null); router.refresh(); }} />}
     </div>
   );
@@ -192,6 +195,88 @@ function ChangeDialog({ change, people, onClose, onDone }: { change: Change; peo
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button variant={removing ? "destructive" : "default"} onClick={save} disabled={busy || (!removing && !picked)}>{busy ? "Saving…" : removing ? "Remove" : "Save"}</Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const STATE_STYLE = {
+  submitted: "border-green-300 text-green-800 dark:border-green-800 dark:text-green-300",
+  draft: "border-amber-300 text-amber-800 dark:border-amber-700 dark:text-amber-300",
+  "not started": "border-border text-muted-foreground",
+};
+
+// every score on one review side by side, saved drafts included
+function ScoresDialog({ row, onClose }: { row: AssessmentRow; onClose: () => void }) {
+  const [data, setData] = useState<OwnerScores | null | "failed">(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getOwnerScores(row.id).then((d) => { if (live) { setData(d); setLoaded(true); } }).catch(() => { if (live) { setData("failed"); setLoaded(true); } });
+    return () => { live = false; };
+  }, [row.id]);
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-5xl">
+        <DialogHeader>
+          <DialogTitle>Scores of {row.employeeName}</DialogTitle>
+          <DialogDescription>{row.periodName} ({row.organizationName}). Saved drafts are included; only you see this view.</DialogDescription>
+        </DialogHeader>
+        {!loaded ? <p className="py-8 text-center text-sm text-muted-foreground" role="status">Loading…</p>
+          : data === "failed" ? <p className="py-8 text-center text-sm text-destructive" role="alert">The scores could not be loaded. Close this and try again.</p>
+          : !data ? <p className="py-8 text-center text-sm text-muted-foreground">Your own review shows its scores once it is completed.</p>
+          : (
+            <div className="min-h-0 overflow-auto">
+              <table className="w-full border-separate border-spacing-0 text-xs">
+                <thead>
+                  <tr>
+                    <th className="sticky top-0 z-10 min-w-40 border-b border-border bg-background py-2 pr-3 text-left align-bottom font-medium">Criterion</th>
+                    {data.columns.map((c) => (
+                      <th key={c.key} className="sticky top-0 z-10 min-w-32 border-b border-border bg-background px-2 py-2 text-left align-bottom font-medium">
+                        <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">{c.label}</span>
+                        <span className="block">{c.name}</span>
+                        <span className={`mt-1 inline-block rounded-md border px-1.5 py-px text-[10px] font-normal ${STATE_STYLE[c.state]}`}>{c.state}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.criteria.map((k) => (
+                    <tr key={k.id} className="align-top">
+                      <th scope="row" className="border-b border-border/50 py-2 pr-3 text-left font-normal">{k.name}</th>
+                      {data.columns.map((c) => {
+                        const m = c.marks[k.id];
+                        return (
+                          <td key={c.key} className="border-b border-border/50 px-2 py-2">
+                            {m?.na ? <span className="text-muted-foreground">Not applicable</span>
+                              : m?.rating != null ? <><span className="font-semibold tabular-nums">{m.rating}</span> <span className="text-muted-foreground">{ratingWord(m.rating, data.scaleMax)}</span></>
+                              : <span className="text-muted-foreground">—</span>}
+                            {m?.comment && <span className="mt-0.5 block whitespace-pre-wrap text-[11px] text-muted-foreground">{m.comment}</span>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  <tr className="align-top">
+                    <th scope="row" className="border-b border-border/50 py-2 pr-3 text-left font-semibold">Score so far</th>
+                    {data.columns.map((c) => <td key={c.key} className="border-b border-border/50 px-2 py-2 font-semibold tabular-nums">{formatScore(c.score, data.scaleMax)}</td>)}
+                  </tr>
+                  <tr className="align-top">
+                    <th scope="row" className="py-2 pr-3 text-left font-normal">Comments</th>
+                    {data.columns.map((c) => <td key={c.key} className="whitespace-pre-wrap px-2 py-2 text-[11px] text-muted-foreground">{c.summary || "—"}</td>)}
+                  </tr>
+                </tbody>
+              </table>
+              {(data.outcome || data.finalScore) && (
+                <p className="mt-3 text-xs">
+                  {data.outcome && <>Outcome chosen by the lead: <span className="font-semibold">{OUTCOMES[data.outcome]}</span>. </>}
+                  {data.finalScore && <>Final score: <span className="font-semibold">{formatScore(data.finalScore, data.scaleMax)}</span></>}
+                </p>
+              )}
+            </div>
+          )}
+        <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );
