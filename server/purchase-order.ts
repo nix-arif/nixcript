@@ -413,6 +413,7 @@ export type PrForPoConversion = {
   soDeliveryAddress: string | null;
   notes: string | null;
   cpoNos: string[]; // all unique CPO numbers across items
+  exchangeRates: Record<string, string>; // the requisition's, carried onto its POs (its expenses are not: one PR may make several POs)
   items: Array<{
     id: string;
     rowNo: number;
@@ -511,6 +512,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
     soDeliveryAddress: soRow[0]?.deliveryAddress ?? null,
     notes: pr.notes,
     cpoNos,
+    exchangeRates: pr.exchangeRates ?? {},
     items: enrichedItems,
   };
 }
@@ -1491,7 +1493,12 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
       ))
       .orderBy(desc(purchaseOrder.updatedAt))
       .limit(1);
-    if (open) return applyPurchaseOrderUpdate(open, { ...input, id: open.id });
+    // a fresh form starts with no expenses and the requisition's rates: neither replaces what the draft has
+    if (open) return applyPurchaseOrderUpdate(open, {
+      ...input, id: open.id,
+      miscExpenses: input.miscExpenses?.length ? input.miscExpenses : undefined,
+      exchangeRates: { ...input.exchangeRates, ...open.exchangeRates },
+    });
   }
 
   // A PO is created confirmed, with its number. A draft (auto-saved from the create form) gets a

@@ -33,13 +33,15 @@ import { Input } from "@/components/ui/input";
 import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext } from "@/app/dashboard/procurement/requisition/_pricing";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
+import { prSheets } from "@/lib/procurement/pr-sheet";
+import { getPrSellingPrices, getPrProfitContext } from "@/server/pr-pricing";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
 import {
   ArrowLeftIcon, PencilIcon, TrashIcon, SendIcon, CheckIcon, XIcon, PlusIcon, LinkIcon, ImageIcon,
-  DatabaseIcon, ShoppingCartIcon, LayersIcon, Undo2Icon,
+  DatabaseIcon, ShoppingCartIcon, LayersIcon, Undo2Icon, FileSpreadsheetIcon,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useArrowFieldNav } from "@/hooks/use-arrow-field-nav";
@@ -519,6 +521,57 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
 
   const displayItems = editing ? lines : pr.items;
 
+  const [downloading, setDownloading] = useState(false);
+  // The saved requisition as a spreadsheet. Selling prices and profit are asked for afresh, so they follow
+  // what this user may see and are never missing because the page was still loading them.
+  async function handleDownloadSpreadsheet() {
+    setDownloading(true);
+    try {
+      const [sold, context, XLSX] = await Promise.all([
+        getPrSellingPrices(pr.salesOrderId, pr.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.cpoNo }))),
+        getPrProfitContext(pr.salesOrderId),
+        import("xlsx"),
+      ]);
+      const sheets = prSheets({
+        details: [
+          ["PR No", pr.prNo],
+          ["Date", fmtDate(pr.createdAt)],
+          ["Status", PR_STATUS[pr.status]?.label ?? pr.status],
+          ["Sales Order", pr.salesOrderNo ?? "—"],
+          ["Requested By", pr.requestedByName ?? "—"],
+          ["Approved By", pr.approvedByName ?? "—"],
+        ],
+        lines: pr.items.map((i) => ({
+          rowNo: i.rowNo, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom,
+          supplier: i.preferredSupplierName, customerPoNo: i.cpoNo, customer: i.customerOrganization || i.customerName,
+          currency: i.currency, cost: i.estimatedUnitCost, cpo: sold[i.id]?.cpo, so: sold[i.id]?.so,
+        })),
+        expenses: pr.miscExpenses ?? [],
+        rates: pr.exchangeRates ?? {},
+        notes: pr.notes,
+        profit: context.canSeeProfit && pr.salesOrderId ? {
+          discountShare: context.discountShare,
+          lines: pr.items.map((i) => ({ rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, currency: i.currency, selling: sold[i.id]?.so ? Number(sold[i.id].so!.price) : sold[i.id]?.onSo ? 0 : null })),
+        } : null,
+      });
+      const wb = XLSX.utils.book_new();
+      for (const sheet of sheets) {
+        const ws = XLSX.utils.aoa_to_sheet(sheet.rows);
+        ws["!cols"] = sheet.widths.map((wch) => ({ wch }));
+        for (const address of Object.keys(ws)) {
+          const cell = ws[address];
+          if (cell?.t === "n" && !sheet.counts.includes(XLSX.utils.decode_cell(address).c)) cell.z = "#,##0.00##";
+        }
+        XLSX.utils.book_append_sheet(wb, ws, sheet.name);
+      }
+      XLSX.writeFile(wb, `Purchase Requisition - ${pr.prNo.replace(/[\\/:*?"<>|]/g, "-")}.xlsx`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't make the spreadsheet");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <div className="p-6 space-y-6" ref={formRef} onKeyDown={handleFieldNavKeyDown}>
       <PageHeader
@@ -529,6 +582,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => navigateBack(router, "/dashboard/procurement/requisition")}>
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
+            {!editing && (
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={handleDownloadSpreadsheet} disabled={downloading}>
+                <FileSpreadsheetIcon className="w-3.5 h-3.5" /> {downloading ? "Preparing…" : "Spreadsheet"}
+              </Button>
+            )}
             {canEdit && !editing && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditing(true)}>
                 <PencilIcon className="w-3.5 h-3.5" /> Edit

@@ -33,6 +33,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useCatalogImageSrc } from "../_shared/po-item-fields";
+import { PoProfit } from "../_shared/po-profit";
 
 // lookupCode is the design code for an OEM item (falls back to productCode)
 // — see useCatalogImageSrc in the shared module, which also owns the
@@ -808,6 +809,18 @@ export function PurchaseOrderDetailClient({
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Notes</h2>
               <p className="text-sm text-muted-foreground whitespace-pre-wrap">{order.notes}</p>
             </section>
+          )}
+
+          {!hidePricing && (
+            <PoProfit
+              items={order.items.map((i) => ({ ...i, _key: i.id }))}
+              currency={order.currency}
+              salesOrderId={order.salesOrderId}
+              customerPoIds={order.customerPos.map((c) => c.customerPoId)}
+              organizationId={order.organizationId}
+              expenses={order.miscExpenses ?? []}
+              rates={order.exchangeRates ?? {}}
+            />
           )}
 
           <section className="border border-border rounded-xl p-4">

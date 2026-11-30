@@ -5,22 +5,36 @@
 import { useProfitContext, useSellingPrices } from "@/app/dashboard/procurement/requisition/_pricing";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
-import type { LineItem } from "./po-item-fields";
+
+type ProfitItem = {
+  _key: string;
+  rowNo: number;
+  productCode?: string | null;
+  description?: string | null;
+  qty?: string | null;
+  unitPrice?: string | null;
+  currency?: string | null;
+  customerPoNo?: string | null;
+};
 
 export function PoProfit({ items, currency, salesOrderId, customerPoIds, organizationId, expenses, rates, onExpenses, onRates }: {
-  items: LineItem[];
+  items: ProfitItem[];
   currency: string;
   salesOrderId?: string | null;
   customerPoIds: string[];
   organizationId?: string;
   expenses: Expense[];
   rates: Rates;
-  onExpenses: (expenses: Expense[]) => void;
-  onRates: (rates: Rates) => void;
+  /** absent: read only (a saved PO) */
+  onExpenses?: (expenses: Expense[]) => void;
+  onRates?: (rates: Rates) => void;
 }) {
   const context = useProfitContext(salesOrderId, customerPoIds, organizationId);
   const selling = useSellingPrices(salesOrderId, items.map((i) => ({ key: i._key, productCode: i.productCode, cpoNo: i.customerPoNo })), customerPoIds, organizationId);
   const fromCpo = !salesOrderId && customerPoIds.length > 0;
+
+  // nothing to show on a saved PO with no customer order behind it and no expenses
+  if (!onExpenses && !salesOrderId && !fromCpo && expenses.length === 0 && items.every((i) => (i.currency ?? currency) === "MYR")) return null;
 
   return (
     <PrProfit

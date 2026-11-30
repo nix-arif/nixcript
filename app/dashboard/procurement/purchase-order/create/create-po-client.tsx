@@ -123,7 +123,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   const today = todayKL();
   const [poDate, setPoDate] = useState(today);
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [rates, setRates] = useState<Rates>({});
+  const [rates, setRates] = useState<Rates>(prData?.exchangeRates ?? {});
   const [pricing, setPricing] = useState<PricingPick>({ method: "", marginPct: "" });
 
   // Linked SO (direct mode only)
@@ -650,6 +650,11 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       const reused = Date.now() - new Date(po.createdAt).getTime() > 60_000;
       draftRef.current = { id: po.id, poNo: po.poNo, reused };
       setDraft(draftRef.current);
+      if (reused) {
+        // show what that draft already holds, so the next save keeps it
+        if (po.miscExpenses?.length) setExpenses((prev) => (prev.length > 0 ? prev : po.miscExpenses!));
+        setRates((prev) => ({ ...prev, ...po.exchangeRates }));
+      }
       if (reused)
         toast.info(`Saved into your draft ${po.poNo ?? ""} for this PR and supplier, instead of starting another.`.replace("  ", " "), { duration: 8000 });
     }

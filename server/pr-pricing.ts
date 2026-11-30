@@ -18,8 +18,9 @@ import { lastPurchasePrices } from "@/lib/procurement/last-price";
 import type { LinePrice } from "@/lib/procurement/price-fill";
 
 /** Whoever works on a requisition or a supplier PO may look at these figures. */
-async function requireBuying() {
-  for (const permission of ["purchase-requisition:read", "purchase-order:create"]) {
+async function requireBuying(readers = false) {
+  // `readers`: for figures shown on a saved PO, which are further limited by what the caller may see
+  for (const permission of ["purchase-requisition:read", "purchase-order:create", ...(readers ? ["purchase-order:read"] : [])]) {
     try { return await requireAccess(permission); } catch { /* try the next */ }
   }
   return requireAccess("purchase-order:update");
@@ -29,9 +30,9 @@ async function requireBuying() {
  * The company being bought for: the active one, or (editing a supplier PO from the centralized view) another
  * of the owner's companies.
  */
-async function buyingFor(organizationId?: string | null) {
-  if (!organizationId) return { ...(await requireBuying()), buyerId: null };
-  const active = await requireBuying().catch(() => null);
+async function buyingFor(organizationId?: string | null, readers = false) {
+  if (!organizationId) return { ...(await requireBuying(readers)), buyerId: null };
+  const active = await requireBuying(readers).catch(() => null);
   if (active && active.orgId === organizationId) return { ...active, buyerId: organizationId };
   const central = await requireAccess("purchase-order:read:centralized");
   if (!(await getOwnerOrgIds(central.orgId)).includes(organizationId)) throw new Error("You don't have permission to do this");
@@ -119,7 +120,7 @@ export type PrSellingPrice = {
  * and on the sales order. Each side only for a user who may read that document.
  */
 export async function getPrSellingPrices(salesOrderId: string | null, lines: PrSellingLine[], linkedCpoIds: string[] = [], organizationId?: string | null): Promise<Record<string, PrSellingPrice>> {
-  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(organizationId);
+  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(organizationId, true);
   const orgId = buyerId ?? activeOrgId;
   // a supplier PO may have customer POs and no sales order
   if ((!salesOrderId && linkedCpoIds.length === 0) || lines.length === 0) return {};
@@ -181,7 +182,7 @@ export async function getPrSellingPrices(salesOrderId: string | null, lines: PrS
  * sales order's overall discount as a share of its subtotal.
  */
 export async function getPrProfitContext(salesOrderId: string | null, customerPoIds: string[] = [], organizationId?: string | null): Promise<{ canSeeProfit: boolean; discountShare: number }> {
-  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(organizationId);
+  const { orgId: activeOrgId, userId, buyerId } = await buyingFor(organizationId, true);
   const orgId = buyerId ?? activeOrgId;
   const perms = await getUserPermissions(userId, activeOrgId);
   // selling comes from the sales order, else (a supplier PO with none) from its customer POs

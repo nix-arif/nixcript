@@ -57,7 +57,7 @@ export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, ex
           )}
           <div>
             <h2 className="text-sm font-semibold mb-2">Miscellaneous expenses <span className="font-normal text-muted-foreground">(MYR)</span></h2>
-            {expenses.length === 0 && <p className="text-xs text-muted-foreground">None. For example freight, duty or handling.</p>}
+            {expenses.length === 0 && <p className="text-xs text-muted-foreground">{onExpenses ? "None. For example freight, duty or handling." : "None."}</p>}
             <ul className="space-y-2">
               {expenses.map((e, i) => (
                 <li key={i} className="flex items-center gap-2">
