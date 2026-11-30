@@ -53,6 +53,7 @@ export const KEY_GROUP: Record<string, string> = {
   "supplier-claim:read": "procurement", "supplier-claim:manage": "procurement", "supplier-claim:terms": "procurement",
   "sponsorship:read:own": "sales", "sponsorship:check": "sales", "sponsorship:approve": "sales", "sponsorship:manage": "sales",
   "review:read:own": "hr", "review:conduct": "hr", "review:manage": "hr", "review:template:delete": "hr",
+  "review:assessments:read": "hr", "review:assessments:reviewers": "hr",
 
   "member:read": "org", "member:invite": "org", "member:remove": "org",
   "department:read": "org", "department:create": "org", "department:delete": "org",

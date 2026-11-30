@@ -1,19 +1,20 @@
 "use client";
 
-// Owner only: every assessment of every company, and who reviews it. The owner can replace or remove the lead
+// Every assessment and who reviews it: for the owner (all their companies) and anyone granted it (their company).
+// With the permission to change reviewers (the owner has it) they can replace or remove the lead
 // reviewer and the other reviewers until the review is submitted for sign-off.
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowRightIcon, ClipboardCheckIcon, RepeatIcon, SearchIcon, TableIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
+import { ArrowRightIcon, ClipboardCheckIcon, RepeatIcon, RotateCcwIcon, SearchIcon, TableIcon, Trash2Icon, UserPlusIcon } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatScore, OUTCOMES, ratingWord, STATUS_LABEL, type ReviewStatus } from "@/lib/performance/core";
-import { getOwnerScores, ownerChangeCoReviewer, ownerSetLeadReviewer, type AssessmentRow, type EligibleEmployee, type OwnerScores } from "@/server/performance";
+import { getOwnerScores, ownerChangeCoReviewer, reopenReviewerSubmission, ownerSetLeadReviewer, type AssessmentRow, type EligibleEmployee, type OwnerScores } from "@/server/performance";
 import { ReviewStatusBadge } from "../status-badge";
 import { ScoreCurve } from "./score-curve";
 
@@ -30,6 +31,25 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
   const [change, setChange] = useState<Change | null>(null);
   const [scoresOf, setScoresOf] = useState<AssessmentRow | null>(null);
 
+  const [reopening, setReopening] = useState("");
+  async function reopen(row: AssessmentRow, person: { userId: string; name: string }) {
+    if (!confirm(`Reopen ${person.name}'s marks on ${row.employeeName}'s review? They can change them and must submit again.`)) return;
+    setReopening(`${row.id}-${person.userId}`);
+    try {
+      const result = await reopenReviewerSubmission(row.id, person.userId);
+      if (!result.ok) { toast.error(result.error, { duration: 8000 }); return; }
+      toast.success(`${person.name}'s marks are reopened`);
+      router.refresh();
+    } catch {
+      toast.error("The marks could not be reopened. Try again.");
+    } finally {
+      setReopening("");
+    }
+  }
+  const reopenButton = (row: AssessmentRow, person: { userId: string; name: string }) => (
+    <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" disabled={!!reopening} onClick={() => reopen(row, person)} aria-label={`Reopen ${person.name}'s marks`}><RotateCcwIcon className="h-3 w-3" />Reopen</Button>
+  );
+
   const companies = [...new Set(rows.map((r) => r.organizationName))].sort();
   const periods = [...new Set(rows.map((r) => r.periodName))].sort().reverse();
   const noLead = (r: AssessmentRow) => !r.lead && (r.status === "self" || r.status === "manager");
@@ -41,8 +61,8 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
     .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
 
   return (
-    <div className="p-4 sm:p-6 max-w-5xl">
-      <PageHeader title="All Assessments" description="Every performance review of your companies, and who reviews it" />
+    <div className="p-4 sm:p-6 max-w-5xl 2xl:max-w-[100rem]">
+      <PageHeader title="All Assessments" description="Every performance review you have access to, and who reviews it" />
 
       <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative">
@@ -63,81 +83,89 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
           <option value="no-lead">No lead reviewer</option>
         </select>
       </div>
-      {rows.length > 0 && <ScoreCurve rows={shown} />}
+      {/* on extra large screens the curve sits to the right of the list and stays in view while scrolling */}
+      <div className="2xl:grid 2xl:grid-cols-[minmax(0,1fr)_28rem] 2xl:items-start 2xl:gap-4">
+        {rows.length > 0 && <div className="2xl:sticky 2xl:top-16 2xl:col-start-2 2xl:row-start-1"><ScoreCurve rows={shown} /></div>}
+        <div className="min-w-0 2xl:col-start-1 2xl:row-start-1">
+          <p className="mb-2 text-xs text-muted-foreground" role="status">{shown.length} of {rows.length} assessments{rows.some(noLead) ? ` · ${rows.filter(noLead).length} without a lead reviewer` : ""}</p>
 
-      <p className="mb-2 text-xs text-muted-foreground" role="status">{shown.length} of {rows.length} assessments{rows.some(noLead) ? ` · ${rows.filter(noLead).length} without a lead reviewer` : ""}</p>
-
-      {shown.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border py-16 text-center text-muted-foreground">
-          <ClipboardCheckIcon className="mx-auto mb-3 h-8 w-8 opacity-30" />
-          <p className="text-sm font-medium">{rows.length === 0 ? "No assessments yet" : "Nothing matches these filters"}</p>
-        </div>
-      ) : (
-        <ul className="space-y-2">
-          {shown.map((r) => {
-            const open = r.periodOpen && (r.status === "self" || r.status === "manager");
-            return (
-              <li key={r.id} className="rounded-xl border border-border bg-background px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold">{r.employeeName}</span>
-                  {r.result ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className={`text-sm font-semibold tabular-nums ${r.result.state === "draft" ? DIM : ""}`}>{formatScore(r.result.score, r.scaleMax)}</span>
-                      <span className={`rounded-md border px-1.5 py-px text-[10px] ${STATE_STYLE[r.result.state === "draft" ? "draft" : "submitted"]}`}>{r.result.state}</span>
-                    </span>
-                  ) : r.status !== "cancelled" && <span className="text-xs text-muted-foreground">{r.withheld ? "Result shown once completed" : "No result yet"}</span>}
-                  <span className="text-xs text-muted-foreground">{r.organizationName} · {r.periodName}</span>
-                  <ReviewStatusBadge status={r.status} short />
-                  {!r.periodOpen && <span className="rounded-md border border-border px-1.5 py-px text-[10px] text-muted-foreground">Period closed</span>}
-                  <Button size="sm" variant="outline" className="ml-auto gap-1.5" onClick={() => setScoresOf(r)} aria-label={`Scores of ${r.employeeName}`}><TableIcon className="h-3.5 w-3.5" />Scores</Button>
-                  <Button asChild size="sm" variant="outline" className="gap-1.5">
-                    <Link href={`/dashboard/human-resources/performance/review/${r.id}`} aria-label={`Open the assessment of ${r.employeeName}`}>Open<ArrowRightIcon className="h-3.5 w-3.5" /></Link>
-                  </Button>
-                </div>
-                <ul className="mt-2 divide-y divide-border/50 border-t border-border/50">
-                  <li className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
-                    <span className="w-16 shrink-0 text-muted-foreground">Candidate</span>
-                    <span>{r.employeeName}</span>
-                    <Marked of={r.self} max={r.scaleMax} />
-                  </li>
-                  <li className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
-                    <span className="w-16 shrink-0 font-medium text-muted-foreground">Lead</span>
-                    {r.lead
-                      ? <><span className="font-medium">{r.lead.name}</span>{r.coReviewers.length > 0 && <span className="text-muted-foreground">{r.lead.share}%</span>}<Marked of={r.lead} max={r.scaleMax} /></>
-                      : <span className={noLead(r) ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>No lead reviewer</span>}
-                    {open && (
-                      <span className="ml-auto flex gap-1">
-                        {r.lead ? (
-                          <>
-                            <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: r.lead, lead: true, action: "replace" })}><RepeatIcon className="h-3 w-3" />Exchange</Button>
-                            <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive hover:text-destructive" onClick={() => setChange({ row: r, person: r.lead, lead: true, action: "remove" })}><Trash2Icon className="h-3 w-3" />Remove</Button>
-                          </>
-                        ) : (
-                          <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: null, lead: true, action: "replace" })}><UserPlusIcon className="h-3 w-3" />Assign</Button>
-                        )}
-                      </span>
-                    )}
-                  </li>
-                  {r.coReviewers.map((c) => (
-                    <li key={c.userId} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
-                      <span className="w-16 shrink-0 text-muted-foreground">Reviewer</span>
-                      <span>{c.name}</span><span className="text-muted-foreground">{c.share}%</span>
-                      <Marked of={c} max={r.scaleMax} />
-                      {open && (
-                        <span className="ml-auto flex gap-1">
-                          <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: c, lead: false, action: "replace" })}><RepeatIcon className="h-3 w-3" />Exchange</Button>
-                          <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive hover:text-destructive" onClick={() => setChange({ row: r, person: c, lead: false, action: "remove" })}><Trash2Icon className="h-3 w-3" />Remove</Button>
+          {shown.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border py-16 text-center text-muted-foreground">
+              <ClipboardCheckIcon className="mx-auto mb-3 h-8 w-8 opacity-30" />
+              <p className="text-sm font-medium">{rows.length === 0 ? "No assessments yet" : "Nothing matches these filters"}</p>
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {shown.map((r) => {
+                const open = r.canChange && r.periodOpen && (r.status === "self" || r.status === "manager");
+                return (
+                  <li key={r.id} className="rounded-xl border border-border bg-background px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">{r.employeeName}</span>
+                      {r.result ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className={`text-sm font-semibold tabular-nums ${r.result.state === "draft" ? DIM : ""}`}>{formatScore(r.result.score, r.scaleMax)}</span>
+                          <span className={`rounded-md border px-1.5 py-px text-[10px] ${STATE_STYLE[r.result.state === "draft" ? "draft" : "submitted"]}`}>{r.result.state}</span>
                         </span>
+                      ) : r.status !== "cancelled" && <span className="text-xs text-muted-foreground">{r.withheld === "own" ? "Result shown once completed" : r.withheld === "marking" ? "You are a reviewer: result shown once it goes to HR" : "No result yet"}</span>}
+                      <span className="text-xs text-muted-foreground">{r.organizationName} · {r.periodName}</span>
+                      <ReviewStatusBadge status={r.status} short />
+                      {!r.periodOpen && <span className="rounded-md border border-border px-1.5 py-px text-[10px] text-muted-foreground">Period closed</span>}
+                      <Button size="sm" variant="outline" className="ml-auto gap-1.5" onClick={() => setScoresOf(r)} aria-label={`Scores of ${r.employeeName}`}><TableIcon className="h-3.5 w-3.5" />Scores</Button>
+                      {r.canOpen && (
+                        <Button asChild size="sm" variant="outline" className="gap-1.5">
+                          <Link href={`/dashboard/human-resources/performance/review/${r.id}`} aria-label={`Open the assessment of ${r.employeeName}`}>Open<ArrowRightIcon className="h-3.5 w-3.5" /></Link>
+                        </Button>
                       )}
-                    </li>
-                  ))}
-                </ul>
-                {r.status === "signoff" && <p className="mt-1 text-[11px] text-muted-foreground">Submitted for sign-off: to change reviewers, open it and send it back to the manager.</p>}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                    </div>
+                    <ul className="mt-2 divide-y divide-border/50 border-t border-border/50">
+                      <li className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
+                        <span className="w-16 shrink-0 text-muted-foreground">Candidate</span>
+                        <span>{r.employeeName}</span>
+                        <Marked of={r.self} max={r.scaleMax} />
+                      </li>
+                      <li className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
+                        <span className="w-16 shrink-0 font-medium text-muted-foreground">Lead</span>
+                        {r.lead
+                          ? <><span className="font-medium">{r.lead.name}</span>{r.coReviewers.length > 0 && <span className="text-muted-foreground">{r.lead.share}%</span>}<Marked of={r.lead} max={r.scaleMax} /></>
+                          : <span className={noLead(r) ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>No lead reviewer</span>}
+                        {open && (
+                          <span className="ml-auto flex gap-1">
+                            {r.lead ? (
+                              <>
+                                {r.lead.canReopen && reopenButton(r, r.lead)}
+                                <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: r.lead, lead: true, action: "replace" })}><RepeatIcon className="h-3 w-3" />Exchange</Button>
+                                <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive hover:text-destructive" onClick={() => setChange({ row: r, person: r.lead, lead: true, action: "remove" })}><Trash2Icon className="h-3 w-3" />Remove</Button>
+                              </>
+                            ) : (
+                              <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: null, lead: true, action: "replace" })}><UserPlusIcon className="h-3 w-3" />Assign</Button>
+                            )}
+                          </span>
+                        )}
+                      </li>
+                      {r.coReviewers.map((c) => (
+                        <li key={c.userId} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
+                          <span className="w-16 shrink-0 text-muted-foreground">Reviewer</span>
+                          <span>{c.name}</span><span className="text-muted-foreground">{c.share}%</span>
+                          <Marked of={c} max={r.scaleMax} />
+                          {open && (
+                            <span className="ml-auto flex gap-1">
+                              {c.canReopen && reopenButton(r, c)}
+                              <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: c, lead: false, action: "replace" })}><RepeatIcon className="h-3 w-3" />Exchange</Button>
+                              <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive hover:text-destructive" onClick={() => setChange({ row: r, person: c, lead: false, action: "remove" })}><Trash2Icon className="h-3 w-3" />Remove</Button>
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    {r.status === "signoff" && r.canChange && <p className="mt-1 text-[11px] text-muted-foreground">Submitted for sign-off: to change reviewers, open it and send it back to the manager.</p>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
 
       {scoresOf && <ScoresDialog key={scoresOf.id} row={scoresOf} onClose={() => setScoresOf(null)} />}
       {change && <ChangeDialog key={`${change.row.id}-${change.person?.userId}-${change.action}`} change={change} people={people} onClose={() => setChange(null)} onDone={() => { setChange(null); router.refresh(); }} />}
@@ -196,13 +224,14 @@ function ChangeDialog({ change, people, onClose, onDone }: { change: Change; peo
           </label>
         )}
         <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-          {lead && person && !(keep && !removing) && <>{person.name}&apos;s draft marks and comments on this review are deleted. </>}
+          {lead && person && !(keep && !removing) && <>{person.name}&apos;s marks and comments on this review are deleted{row.lead?.state === "submitted" ? ", including what they submitted" : ""}. </>}
           {lead && person && <>The outcome, next review date and action plan drafted by the lead are cleared. </>}
           {lead && removing && <>The review can&apos;t be submitted for sign-off until a new lead is assigned. </>}
           {promoting && <>The new lead keeps the marks they have given. </>}
           {!lead && <>{person!.name}&apos;s marks on this review are deleted{submitted ? ", including what they submitted" : ""}. {!removing && "The new reviewer takes the same share and starts blank."}</>}
           {!lead && removing && <>The shares of the remaining reviewers are worked out again.</>}
           {lead && !person && <>The person assigned can give their marks once the self-assessment is in.</>}
+          {!lead && removing && row.lead?.state === "submitted" && row.coReviewers.every((c) => c.userId === person!.userId || c.state === "submitted") && <> Everyone else has submitted, so the review goes to HR for sign-off.</>}
         </p>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
@@ -247,7 +276,7 @@ function ScoresDialog({ row, onClose }: { row: AssessmentRow; onClose: () => voi
       <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Scores of {row.employeeName}</DialogTitle>
-          <DialogDescription>{row.periodName} ({row.organizationName}). Saved drafts are included; only you see this view.</DialogDescription>
+          <DialogDescription>{row.periodName} ({row.organizationName}). Saved drafts are included.{data && data !== "failed" && data.columns.some((c) => c.hidden) ? " You are a reviewer here: other marks stay hidden until the review goes to HR." : ""}</DialogDescription>
         </DialogHeader>
         {!loaded ? <p className="py-8 text-center text-sm text-muted-foreground" role="status">Loading…</p>
           : data === "failed" ? <p className="py-8 text-center text-sm text-destructive" role="alert">The scores could not be loaded. Close this and try again.</p>
@@ -277,7 +306,7 @@ function ScoresDialog({ row, onClose }: { row: AssessmentRow; onClose: () => voi
                           <td key={c.key} className="border-b border-border/50 px-2 py-2">
                             {m?.na ? <span className="text-muted-foreground">Not applicable</span>
                               : m?.rating != null ? <><span className="font-semibold tabular-nums">{m.rating}</span> <span className="text-muted-foreground">{ratingWord(m.rating, data.scaleMax)}</span></>
-                              : <span className="text-muted-foreground">—</span>}
+                              : <span className="text-muted-foreground">{c.hidden ? "Hidden" : "—"}</span>}
                             {m?.comment && <span className="mt-0.5 block whitespace-pre-wrap text-[11px] text-muted-foreground">{m.comment}</span>}
                           </td>
                         );

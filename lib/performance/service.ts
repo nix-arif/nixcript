@@ -6,7 +6,7 @@ import {
   member, memberDepartment, department, user, notification, userPermission, profile, organization,
   type ReviewQuestionSnapshot, type ReviewRound,
 } from "@/db/schema";
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { hasAccess } from "@/lib/permissions/has-access";
 import {
@@ -184,7 +184,7 @@ export type EligibleEmployee = {
 
 // everyone who can be reviewed, in every company of this owner, with the manager of their own department as the default reviewer
 export async function listEligibleEmployees(ctx: Ctx): Promise<EligibleEmployee[]> {
-  if (!can(ctx, "review:manage")) return [];
+  if (!can(ctx, "review:manage") && !canChangeReviewers(ctx)) return [];
   const orgs = await ownerOrgsOf(ctx.orgId);
   const orgIds = orgs.map((o) => o.id);
   const members = await db
@@ -457,7 +457,7 @@ export async function remindPeriod(ctx: Ctx, periodId: string): Promise<Result<{
     const link = `${LINK}/review/${r.id}`;
     if (r.status === "manager") for (const c of cos.filter((x) => x.reviewId === r.id)) await send(r.organizationId, c.userId, `Reminder: review of ${nameOf(r.employeeUserId)}`, `Your marks for ${nameOf(r.employeeUserId)} (${p.name}) are still waiting.`, link);
     if (r.status === "self") await send(r.organizationId, r.employeeUserId, `Reminder: ${p.name}`, "Your self-assessment is still waiting. Please complete it.", link);
-    else if (r.status === "manager") await send(r.organizationId, r.reviewerUserId, `Reminder: review of ${nameOf(r.employeeUserId)}`, `Your review of ${nameOf(r.employeeUserId)} for ${p.name} is still waiting.`, link);
+    else if (r.status === "manager" && !r.managerSubmittedAt) await send(r.organizationId, r.reviewerUserId, `Reminder: review of ${nameOf(r.employeeUserId)}`, `Your review of ${nameOf(r.employeeUserId)} for ${p.name} is still waiting.`, link);
     else if (r.status === "signoff") {
       for (const hr of await reviewManagerIds(p.organizationId)) await send(p.organizationId, hr, `Reminder: sign off ${nameOf(r.employeeUserId)}`, `The review of ${nameOf(r.employeeUserId)} (${p.name}) is waiting for sign-off.`, link);
     }
@@ -486,7 +486,8 @@ async function withContext(rows: (typeof review.$inferSelect)[]) {
     };
   });
 }
-export type ReviewListRow = Awaited<ReturnType<typeof withContext>>[number];
+// submittedMine (team list): this reviewer's own marks are in
+export type ReviewListRow = Awaited<ReturnType<typeof withContext>>[number] & { submittedMine?: boolean };
 
 // Being named on a review is what gives access to it: the employee to their own review, the assigned manager to the
 // reviews waiting for them. No permission has to be granted separately (HR opening a review is the grant), so the
@@ -497,12 +498,14 @@ export async function listMyReviews(ctx: Ctx): Promise<ReviewListRow[]> {
 }
 
 export async function listTeamReviews(ctx: Ctx): Promise<ReviewListRow[]> {
-  const asCo = await db.select({ reviewId: reviewReviewer.reviewId }).from(reviewReviewer).where(eq(reviewReviewer.userId, ctx.userId));
+  const asCo = await db.select({ reviewId: reviewReviewer.reviewId, submittedAt: reviewReviewer.submittedAt }).from(reviewReviewer).where(eq(reviewReviewer.userId, ctx.userId));
   const rows = await db.select().from(review)
     .where(asCo.length ? or(eq(review.reviewerUserId, ctx.userId), inArray(review.id, asCo.map((x) => x.reviewId))) : eq(review.reviewerUserId, ctx.userId))
     .orderBy(desc(review.createdAt));
   const live = rows.filter((r) => r.status !== "cancelled");
-  const list = await withContext(live);
+  const list: ReviewListRow[] = (await withContext(live)).map((row, i) => ({
+    ...row, submittedMine: live[i].reviewerUserId === ctx.userId ? !!live[i].managerSubmittedAt : !!asCo.find((x) => x.reviewId === row.id)?.submittedAt,
+  }));
   if (live.length === 0 || can(ctx, "review:manage")) return list;
   // a score combined from several reviewers is not shown to one of them where HR keeps their marks apart
   const [shared, open] = await Promise.all([
@@ -569,11 +572,11 @@ export type ReviewView = {
   reviewers: ReviewerMarks[];
   // per criterion, the reviewers' ratings combined by share (null with a single reviewer, or when not visible)
   combined: Record<string, number | null> | null;
-  waitingFor: string[]; // lead / HR: the other reviewers who have not submitted yet
+  waitingFor: string[]; // lead: the other reviewers who have not submitted yet; HR: every reviewer who has not
   showReviewerMarks: boolean; // the period's setting: employees see each reviewer's marks by name
   ownOnly: boolean; // this reviewer sees only their own marks and comments (the period doesn't let reviewers see each other)
   // HR: who reviews and their shares, to change them
-  reviewerSetup: { leadWeight: number; coReviewers: { userId: string; name: string; weight: number; submitted: boolean }[] } | null;
+  reviewerSetup: { leadUserId: string | null; leadWeight: number; coReviewers: { userId: string; name: string; weight: number; submitted: boolean }[] } | null;
   canAcknowledge: boolean;
   canEdit: boolean;
   canSignOff: boolean;
@@ -600,6 +603,7 @@ export type ReviewerMarks = {
   summary: string | null;
   score: number | null; // this reviewer's own criterion-weighted score
   answers: Record<string, { rating: number | null; na: boolean; comment: string | null }>;
+  draftHidden?: boolean; // not submitted, and the caller may not read the draft
 };
 
 // who the caller is on this review. Your own review never gives you reviewer or HR powers over it.
@@ -656,12 +660,17 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
   const combinedOnly = role === "employee" && multi && !byName;
   // whose marks one by one: HR and the lead always; another reviewer once they have submitted their own; the employee
   // once the review is completed, if the period shows marks by name
-  const seeEach = multi && !ownOnly && (role === "hr" || isLead || (!!myCo && !!myCo.submittedAt) || (role === "employee" && status === "completed" && byName));
+  // a reviewer, the lead too, sees the others only after submitting their own, so that each marks independently
+  const submittedOwn = isLead ? !!r.managerSubmittedAt : !!myCo?.submittedAt;
+  const seeEach = multi && !ownOnly && (role === "hr" || (role === "reviewer" && submittedOwn) || (role === "employee" && status === "completed" && byName));
+  // the lead's draft is as private from the other reviewers as theirs are from each other
+  const leadDraftHidden = !!myCo && !r.managerSubmittedAt;
   const leadMarks: MarkMap = Object.fromEntries(answers.map((a) => [a.criterionId, { rating: a.managerNa ? null : a.managerRating, na: a.managerNa, comment: a.managerComment }]));
   const weights = [r.leadWeight, ...cos.map((c) => c.weight)];
   const reviewers: ReviewerMarks[] = !seeEach ? [] : [
-    { key: "lead", name: nameOf(r.reviewerUserId) ?? "Lead reviewer", designation: r.reviewerDesignation, isLead: true, share: sharePercent(r.leadWeight, weights), submittedAt: r.managerSubmittedAt, summary: r.managerSummary, score: weightedScore(r.criteria, ratingsIn(leadMarks)), answers: leadMarks },
+    { key: "lead", name: nameOf(r.reviewerUserId) ?? "Lead reviewer", designation: r.reviewerDesignation, isLead: true, share: sharePercent(r.leadWeight, weights), submittedAt: r.managerSubmittedAt, summary: leadDraftHidden ? null : r.managerSummary, score: leadDraftHidden ? null : weightedScore(r.criteria, ratingsIn(leadMarks)), answers: leadDraftHidden ? {} : leadMarks, draftHidden: leadDraftHidden },
     ...cos.map((c) => ({
+      draftHidden: !c.submittedAt && c.userId !== ctx.userId,
       key: c.id, name: nameOf(c.userId) ?? "Reviewer", designation: c.designation, isLead: false, share: sharePercent(c.weight, weights), submittedAt: c.submittedAt,
       // drafts are private: only what was submitted (and your own) is shown
       summary: c.submittedAt || c.userId === ctx.userId ? c.summary : null,
@@ -669,8 +678,8 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
       answers: c.submittedAt || c.userId === ctx.userId ? c.marks : {},
     })),
   ];
-  const combined = multi && !ownOnly && showManager && (role !== "reviewer" || isLead || !!myCo?.submittedAt)
-    ? combinedByCriterion(r.criteria, [{ weight: r.leadWeight, marks: leadMarks }, ...cos.filter((c) => c.submittedAt).map((c) => ({ weight: c.weight, marks: c.marks }))])
+  const combined = multi && !ownOnly && showManager && (role !== "reviewer" || submittedOwn)
+    ? combinedByCriterion(r.criteria, [...(leadDraftHidden ? [] : [{ weight: r.leadWeight, marks: leadMarks }]), ...cos.filter((c) => c.submittedAt).map((c) => ({ weight: c.weight, marks: c.marks }))])
     : null;
   const answerMap: ReviewView["answers"] = {};
   for (const c of r.criteria) {
@@ -697,9 +706,9 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
     questionAnswers: showSelf || role === "employee" ? r.questionAnswers ?? {} : {},
     previousGoals: showSelf || role === "employee" ? r.previousGoals ?? [] : [],
     // the lead's outcome, next review date and action plan are the lead's work: kept from the others when apart
-    outcome: showManager && !(apart && myCo) && isOutcome(r.outcome) ? r.outcome : null,
-    nextReviewDate: showManager && !(apart && myCo) ? r.nextReviewDate : null,
-    actionPlan: showManager && !(apart && myCo) ? r.actionPlan ?? [] : [],
+    outcome: showManager && !(apart && myCo) && !leadDraftHidden && isOutcome(r.outcome) ? r.outcome : null,
+    nextReviewDate: showManager && !(apart && myCo) && !leadDraftHidden ? r.nextReviewDate : null,
+    actionPlan: showManager && !(apart && myCo) && !leadDraftHidden ? r.actionPlan ?? [] : [],
     requireNextReviewDate: r.requireNextReviewDate,
     requireActionPlan: r.requireActionPlan,
     selfShare: r.selfShare,
@@ -732,12 +741,16 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
     multipleReviewers: multi,
     reviewers,
     combined,
-    waitingFor: isLead || role === "hr" ? cos.filter((c) => !c.submittedAt).map((c) => nameOf(c.userId) ?? "a reviewer") : [],
+    // the other reviewers still to submit; for HR, the lead too
+    waitingFor: isLead || role === "hr" ? [
+      ...(role === "hr" && r.reviewerUserId && !r.managerSubmittedAt ? [nameOf(r.reviewerUserId) ?? "the lead reviewer"] : []),
+      ...cos.filter((c) => !c.submittedAt).map((c) => nameOf(c.userId) ?? "a reviewer"),
+    ] : [],
     showReviewerMarks: byName,
     ownOnly,
-    reviewerSetup: role === "hr" ? { leadWeight: r.leadWeight, coReviewers: cos.map((c) => ({ userId: c.userId, name: nameOf(c.userId) ?? "—", weight: c.weight, submitted: !!c.submittedAt })) } : null,
+    reviewerSetup: role === "hr" ? { leadUserId: r.reviewerUserId, leadWeight: r.leadWeight, coReviewers: cos.map((c) => ({ userId: c.userId, name: nameOf(c.userId) ?? "—", weight: c.weight, submitted: !!c.submittedAt })) } : null,
     canAcknowledge: role === "employee" && r.status === "completed" && !r.acknowledgedAt,
-    canEdit: periodOpen && (myCo ? status === "manager" && !myCoRow?.submittedAt : canEditNow(role, status)),
+    canEdit: periodOpen && (myCo ? status === "manager" && !myCoRow?.submittedAt : canEditNow(role, status) && !(role === "reviewer" && r.managerSubmittedAt)),
     canSignOff: periodOpen && role === "hr" && r.status === "signoff",
     canReassign: periodOpen && role === "hr" && (r.status === "self" || r.status === "manager"),
     returnNote: role === "employee" ? null : r.returnNote,
@@ -912,7 +925,27 @@ export async function saveSelf(ctx: Ctx, id: string, input: { answers: AnswerInp
   return ok({ status: "manager" });
 }
 
-// Saves the manager's review; submit sends it to HR for sign-off
+// Sends the review to HR once the lead and every other reviewer have submitted, whichever of them was last. Called
+// after a submission, and after a change of reviewers that may leave nobody to wait for. True when it was sent.
+async function sendForSignOffIfAllIn(ctx: Ctx, id: string): Promise<boolean> {
+  const [r] = await db.select().from(review).where(eq(review.id, id));
+  if (!r || r.status !== "manager" || !r.reviewerUserId || !r.managerSubmittedAt) return false;
+  if ((await coReviewersOf(id)).some((c) => !c.submittedAt)) return false;
+  const score = await finalScoreOf(r);
+  // the guard makes two last submissions at the same moment send it once
+  const done = await db.update(review).set({ status: "signoff", finalScore: score == null ? null : String(score), returnNote: null })
+    .where(and(eq(review.id, id), eq(review.status, "manager"), isNotNull(review.managerSubmittedAt))).returning({ id: review.id });
+  if (done.length === 0) return false;
+  const [[period], [emp]] = await Promise.all([
+    db.select().from(reviewPeriod).where(eq(reviewPeriod.id, r.periodId)),
+    db.select({ name: user.name }).from(user).where(eq(user.id, r.employeeUserId)),
+  ]);
+  await notifyManagers(period.organizationId, { title: `Review to sign off: ${emp?.name ?? "employee"}`, body: `The manager review of ${emp?.name ?? "an employee"} (${period.name}) is ready for sign-off.`, link: `${LINK}/review/${id}` }, ctx.userId);
+  return true;
+}
+
+// Saves a reviewer's marks (the lead's with outcome and action plan). Reviewers submit in any order; the review goes
+// to HR for sign-off once all of them have.
 export async function saveManager(ctx: Ctx, id: string, input: { answers: AnswerInput[]; summary?: string; submit: boolean; outcome?: string | null; nextReviewDate?: string | null; actionPlan?: ActionPlanRow[] }): Promise<Result<{ status: ReviewStatus }>> {
   const found = await loadReview(ctx, id);
   if (!found || found.role !== "reviewer") return NO_ACCESS;
@@ -936,6 +969,7 @@ export async function saveManager(ctx: Ctx, id: string, input: { answers: Answer
     const why = extremeCommentError(r, mine.marks);
     if (why) return fail(why);
     await db.update(reviewReviewer).set({ submittedAt: new Date() }).where(and(eq(reviewReviewer.id, co.id), isNull(reviewReviewer.submittedAt)));
+    const sent = await sendForSignOffIfAllIn(ctx, id);
     const left = (await coReviewersOf(id)).filter((x) => !x.submittedAt).length;
     const [[me], [emp]] = await Promise.all([
       db.select({ name: user.name }).from(user).where(eq(user.id, ctx.userId)),
@@ -943,12 +977,13 @@ export async function saveManager(ctx: Ctx, id: string, input: { answers: Answer
     ]);
     await notifyUser(r.organizationId, r.reviewerUserId, {
       title: `Marks in: ${emp?.name ?? "employee"}`,
-      body: `${me?.name ?? "A reviewer"} submitted their marks for ${emp?.name ?? "the employee"}.${left === 0 ? " Every other reviewer is done: you can submit the review for sign-off." : ` ${left} more to come.`}`,
+      body: `${me?.name ?? "A reviewer"} submitted their marks for ${emp?.name ?? "the employee"}.${sent ? " Everyone is done: the review has gone to HR for sign-off." : left > 0 ? ` ${left} more to come.` : " Every other reviewer is done: yours is the one still needed."}`,
       link: `${LINK}/review/${id}`,
     });
-    return ok({ status: "manager" });
+    return ok({ status: sent ? "signoff" : "manager" });
   }
 
+  if (r.managerSubmittedAt) return fail("You have already submitted your marks.");
   const parts = checkReviewerParts(input);
   if (parts.error) return fail(parts.error);
   await upsertAnswers(id, "manager", input.answers);
@@ -964,16 +999,41 @@ export async function saveManager(ctx: Ctx, id: string, input: { answers: Answer
   if (why) return fail(why);
   if (r.requireNextReviewDate && !parts.nextReviewDate) return fail("Enter the next review date before submitting.");
   if (r.requireActionPlan && parts.actionPlan.length === 0) return fail("Add at least one goal to the action plan before submitting.");
-  const waiting = (await coReviewersOf(id)).filter((c) => !c.submittedAt);
-  if (waiting.length > 0) {
-    const names = await db.select({ name: user.name }).from(user).where(inArray(user.id, waiting.map((w) => w.userId)));
-    return fail(`Waiting for ${names.map((n) => n.name).join(", ")} to submit their marks. Your draft is saved.`);
+  await db.update(review).set({ managerSubmittedAt: new Date() }).where(and(eq(review.id, id), eq(review.status, "manager")));
+  if (await sendForSignOffIfAllIn(ctx, id)) return ok({ status: "signoff" });
+  const [[me], [emp]] = await Promise.all([
+    db.select({ name: user.name }).from(user).where(eq(user.id, ctx.userId)),
+    db.select({ name: user.name }).from(user).where(eq(user.id, r.employeeUserId)),
+  ]);
+  for (const c of (await coReviewersOf(id)).filter((x) => !x.submittedAt)) {
+    await notifyUser(r.organizationId, c.userId, { title: `Marks needed: ${emp?.name ?? "employee"}`, body: `${me?.name ?? "The lead reviewer"} has submitted. The review of ${emp?.name ?? "the employee"} goes to HR once your marks are in.`, link: `${LINK}/review/${id}` });
   }
-  const score = await finalScoreOf(r);
-  await db.update(review).set({ status: "signoff", managerSubmittedAt: new Date(), finalScore: score == null ? null : String(score), returnNote: null }).where(eq(review.id, id));
+  return ok({ status: "manager" });
+}
+
+/**
+ * Unlocks one reviewer's submitted marks while the review is still in manager review, so they can change them and
+ * submit again. The others' submissions stand. For HR, and whoever may change reviewers on All Assessments.
+ */
+export async function reopenSubmission(ctx: Ctx, id: string, userId: string): Promise<Result> {
+  const found = await loadReview(ctx, id);
+  let r = found?.role === "hr" ? found.r : null;
+  if (!r) {
+    const changeable = await ownerChangeable(ctx, id);
+    if ("error" in changeable) return fail(changeable.error!);
+    r = changeable.r;
+  }
+  if (userId === ctx.userId && !isOwner(ctx)) return fail("You can't reopen your own marks. Ask HR.");
+  if (r.status !== "manager") return fail("Marks can be reopened only during manager review. After that, send the review back to the manager.");
+  const [period] = await db.select({ status: reviewPeriod.status }).from(reviewPeriod).where(eq(reviewPeriod.id, r.periodId));
+  if (period?.status !== "open") return fail("This review period is closed.");
+  const reopened = userId === r.reviewerUserId
+    ? await db.update(review).set({ managerSubmittedAt: null }).where(and(eq(review.id, id), eq(review.status, "manager"), isNotNull(review.managerSubmittedAt))).returning({ id: review.id })
+    : await db.update(reviewReviewer).set({ submittedAt: null }).where(and(eq(reviewReviewer.reviewId, id), eq(reviewReviewer.userId, userId), isNotNull(reviewReviewer.submittedAt))).returning({ id: reviewReviewer.id });
+  if (reopened.length === 0) return fail("There are no submitted marks to reopen. Reload the page.");
   const [emp] = await db.select({ name: user.name }).from(user).where(eq(user.id, r.employeeUserId));
-  await notifyManagers(period.organizationId, { title: `Review to sign off: ${emp?.name ?? "employee"}`, body: `The manager review of ${emp?.name ?? "an employee"} (${period.name}) is ready for sign-off.`, link: `${LINK}/review/${id}` }, ctx.userId);
-  return ok({ status: "signoff" });
+  await notifyUser(r.organizationId, userId, { title: `Marks reopened: ${emp?.name ?? "employee"}`, body: "Your submitted marks were reopened. You can change them; submit again when you are done.", link: `${LINK}/review/${id}` });
+  return ok(undefined);
 }
 
 export async function signOff(ctx: Ctx, id: string, comment?: string): Promise<Result> {
@@ -1107,7 +1167,8 @@ export async function reassignReviewer(ctx: Ctx, id: string, reviewerUserId: str
   const [asCo] = await db.select({ id: reviewReviewer.id }).from(reviewReviewer).where(and(eq(reviewReviewer.reviewId, id), eq(reviewReviewer.userId, reviewerUserId)));
   if (asCo) return fail("That person is already one of the other reviewers. Remove them there first to make them the lead.");
   const [rp] = await db.select({ jobTitle: profile.jobTitle }).from(profile).where(eq(profile.userId, reviewerUserId));
-  await db.update(review).set({ reviewerUserId, reviewerDesignation: rp?.jobTitle ?? null }).where(eq(review.id, id));
+  // a new lead has not submitted anything
+  await db.update(review).set({ reviewerUserId, reviewerDesignation: rp?.jobTitle ?? null, ...(reviewerUserId === r.reviewerUserId ? {} : { managerSubmittedAt: null }) }).where(eq(review.id, id));
   if (r.status === "manager") {
     const [emp] = await db.select({ name: user.name }).from(user).where(eq(user.id, r.employeeUserId));
     await notifyUser(r.organizationId, reviewerUserId, { title: `Review to complete: ${emp?.name ?? "employee"}`, body: "You were assigned as the reviewer.", link: `${LINK}/review/${id}` });
@@ -1145,6 +1206,7 @@ export async function setReviewers(ctx: Ctx, id: string, input: { leadWeight: nu
     const [emp] = await db.select({ name: user.name }).from(user).where(eq(user.id, r.employeeUserId));
     for (const u of fresh) await notifyUser(r.organizationId, u, { title: `Review to complete: ${emp?.name ?? "employee"}`, body: "You were added as one of the reviewers. Please give your marks.", link: `${LINK}/review/${id}` });
   }
+  await sendForSignOffIfAllIn(ctx, id);
   return ok(undefined);
 }
 
@@ -1170,6 +1232,16 @@ export async function cancelReview(ctx: Ctx, id: string): Promise<Result> {
 
 // ── the owner's view: every assessment, and who reviews it ──────────────────
 const isOwner = (ctx: Ctx) => ctx.perms.includes("*");
+// All Assessments: the owner, for every company of theirs; anyone granted it, for the company they are working in
+const canSeeAll = (ctx: Ctx) => can(ctx, "review:assessments:read");
+const canChangeReviewers = (ctx: Ctx) => canSeeAll(ctx) && can(ctx, "review:assessments:reviewers");
+// Someone granted All Assessments who is also marking a review keeps independent of the others: their marks, and the
+// result, stay hidden from them there until the review goes to HR. The owner sees everything.
+const isMarkingIt = (ctx: Ctx, status: string, reviewerIds: (string | null)[]) => !isOwner(ctx) && (status === "self" || status === "manager") && reviewerIds.includes(ctx.userId);
+const assessmentOrgs = async (ctx: Ctx) => {
+  const orgs = await ownerOrgsOf(ctx.orgId);
+  return isOwner(ctx) ? orgs : orgs.filter((o) => o.id === ctx.orgId);
+};
 
 export type Progress = { state: "submitted" | "draft" | "not started"; score: number | null };
 
@@ -1177,8 +1249,8 @@ export type Progress = { state: "submitted" | "draft" | "not started"; score: nu
 export type ResultScore = { score: number; state: "final" | "submitted" | "draft" };
 
 export async function listAllAssessments(ctx: Ctx) {
-  if (!isOwner(ctx)) return [];
-  const orgs = await ownerOrgsOf(ctx.orgId);
+  if (!canSeeAll(ctx)) return [];
+  const orgs = await assessmentOrgs(ctx);
   const rows = await db.select().from(review).where(inArray(review.organizationId, orgs.map((o) => o.id))).orderBy(desc(review.createdAt));
   if (rows.length === 0) return [];
   const [periods, cos, answers] = await Promise.all([
@@ -1197,50 +1269,61 @@ export async function listAllAssessments(ctx: Ctx) {
     // each person's score so far and how far they are, saved drafts included. The owner's own review keeps its
     // scores back until it is completed, as for any employee.
     const own = r.employeeUserId === ctx.userId && r.status !== "completed";
-    const marked = (list: { criterionId: string; rating: number | null; na: boolean; comment: string | null }[], submittedAt: Date | null, summary: string | null): Progress => {
+    const marking = isMarkingIt(ctx, r.status, [r.reviewerUserId, ...mine.map((c) => c.userId)]);
+    const marked = (list: { criterionId: string; rating: number | null; na: boolean; comment: string | null }[], submittedAt: Date | null, summary: string | null, hide = false): Progress => {
       const entered = !!summary || list.some((m) => m.rating != null || m.na || m.comment);
       return {
         state: submittedAt ? "submitted" : entered ? "draft" : "not started",
-        score: own ? null : weightedScore(r.criteria, Object.fromEntries(list.map((m) => [m.criterionId, m.na ? null : m.rating]))),
+        score: own || hide ? null : weightedScore(r.criteria, Object.fromEntries(list.map((m) => [m.criterionId, m.na ? null : m.rating]))),
       };
     };
     const sheet = answers.filter((a) => a.reviewId === r.id);
-    const self = marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.selfRating, na: a.selfNa, comment: a.selfComment })), r.selfSubmittedAt, r.selfSummary);
-    const lead = marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.managerRating, na: a.managerNa, comment: a.managerComment })), r.managerSubmittedAt, r.managerSummary);
+    const self = marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.selfRating, na: a.selfNa, comment: a.selfComment })), r.selfSubmittedAt, r.selfSummary, marking && r.status === "self");
+    const lead = marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.managerRating, na: a.managerNa, comment: a.managerComment })), r.managerSubmittedAt, r.managerSummary, marking && r.reviewerUserId !== ctx.userId);
     const co = mine.map((c) => ({
       userId: c.userId, name: nameOf(c.userId) ?? "—", share: sharePercent(c.weight, weights),
-      ...marked(coAnswers.filter((a) => a.reviewerId === c.id), c.submittedAt, c.summary),
+      ...marked(coAnswers.filter((a) => a.reviewerId === c.id), c.submittedAt, c.summary, marking && c.userId !== ctx.userId),
     }));
     // the reviewers' scores alone, by share
-    const reviewersScore = combineScores([{ score: lead.score, weight: mine.length ? r.leadWeight : 100 }, ...co.map((c, i) => ({ score: c.score, weight: mine[i].weight }))]);
+    const reviewersScore = marking ? null : combineScores([{ score: lead.score, weight: mine.length ? r.leadWeight : 100 }, ...co.map((c, i) => ({ score: c.score, weight: mine[i].weight }))]);
     // The review's score. Once submitted for sign-off it is the stored one; before that it is worked out the same
     // way from what is entered so far. There is none until a reviewer has scored.
     const result = (): ResultScore | null => {
-      if (own || r.status === "cancelled") return null;
+      if (own || marking || r.status === "cancelled") return null;
       if ((r.status === "completed" || r.status === "signoff") && r.finalScore != null) return { score: Number(r.finalScore), state: r.status === "completed" ? "final" : "submitted" };
       if (reviewersScore == null) return null;
       const score = r.selfShare > 0 ? combineScores([{ score: reviewersScore, weight: 100 - r.selfShare }, { score: self.score, weight: r.selfShare }]) : reviewersScore;
       return score == null ? null : { score, state: "draft" };
     };
+    const reopenable = (userId: string, of: Progress) => canChangeReviewers(ctx) && of.state === "submitted" && r.status === "manager" && p?.status === "open"
+      && (isOwner(ctx) || (userId !== ctx.userId && r.employeeUserId !== ctx.userId));
     return {
-      self, result: result(), reviewersScore, withheld: own,
+      self, result: result(), reviewersScore,
+      // why there is no score to see here
+      withheld: own ? "own" as const : marking ? "marking" as const : null,
+      // nobody but the owner changes who reviews their own review
+      canChange: canChangeReviewers(ctx) && (isOwner(ctx) || r.employeeUserId !== ctx.userId),
+      // the review itself opens for the owner, HR and the people on it
+      canOpen: isOwner(ctx) || can(ctx, "review:manage") || [r.employeeUserId, r.reviewerUserId, ...mine.map((c) => c.userId)].includes(ctx.userId),
       id: r.id, status: r.status as ReviewStatus, organizationName: orgs.find((o) => o.id === r.organizationId)?.name ?? "",
       periodName: p?.name ?? "", periodOpen: p?.status === "open",
       employeeUserId: r.employeeUserId, employeeName: nameOf(r.employeeUserId) ?? "—",
-      lead: r.reviewerUserId ? { userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights), ...lead } : null,
-      coReviewers: co,
+      lead: r.reviewerUserId ? { userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights), ...lead, canReopen: reopenable(r.reviewerUserId, lead) } : null,
+      coReviewers: co.map((c) => ({ ...c, canReopen: reopenable(c.userId, c) })),
       scaleMax: r.scaleMax,
     };
   });
 }
 export type AssessmentRow = Awaited<ReturnType<typeof listAllAssessments>>[number];
 
-// A review of one of the owner's companies whose reviewers may still be changed
+// A review the caller may change the reviewers of, and the companies a new reviewer may come from
 async function ownerChangeable(ctx: Ctx, id: string) {
-  if (!isOwner(ctx)) return { error: "Only the owner can do this." as const };
+  if (!canChangeReviewers(ctx)) return { error: "You don't have permission to change reviewers." as const };
   const [r] = await db.select().from(review).where(eq(review.id, id));
-  const owned = r ? (await ownerOrgsOf(ctx.orgId)).map((o) => o.id) : [];
-  if (!r || !owned.includes(r.organizationId)) return { error: "Review not found." as const };
+  const reach = r ? (await assessmentOrgs(ctx)).map((o) => o.id) : [];
+  if (!r || !reach.includes(r.organizationId)) return { error: "Review not found." as const };
+  if (!isOwner(ctx) && r.employeeUserId === ctx.userId) return { error: "You can't change the reviewers of your own review." as const };
+  const owned = (await ownerOrgsOf(ctx.orgId)).map((o) => o.id);
   if (r.status === "signoff") return { error: "This review is waiting for sign-off. Open it and send it back to the manager first." as const };
   if (r.status !== "self" && r.status !== "manager") return { error: "The reviewers of a completed or cancelled review can't be changed." as const };
   const [period] = await db.select({ status: reviewPeriod.status }).from(reviewPeriod).where(eq(reviewPeriod.id, r.periodId));
@@ -1285,7 +1368,7 @@ export async function ownerSetLead(ctx: Ctx, id: string, input: { userId: string
   const previousMarks = await leadMarksOf(id);
   if (keep) {
     const rowId = nanoid();
-    await db.insert(reviewReviewer).values({ id: rowId, reviewId: id, userId: r.reviewerUserId!, weight: r.leadWeight, designation: r.reviewerDesignation, summary: r.managerSummary });
+    await db.insert(reviewReviewer).values({ id: rowId, reviewId: id, userId: r.reviewerUserId!, weight: r.leadWeight, designation: r.reviewerDesignation, summary: r.managerSummary, submittedAt: r.managerSubmittedAt });
     const marks = Object.entries(previousMarks).filter(([, m]) => m.rating != null || m.na || m.comment);
     if (marks.length) await upsertCoAnswers(rowId, marks.map(([criterionId, m]) => ({ criterionId, rating: m.rating, na: m.na, comment: m.comment ?? "" })));
   }
@@ -1298,7 +1381,7 @@ export async function ownerSetLead(ctx: Ctx, id: string, input: { userId: string
   await db.update(review).set({
     reviewerUserId: next, reviewerDesignation: next ? await jobTitleOf(next) : null,
     leadWeight: promoted ? promoted.weight : r.leadWeight,
-    managerSummary: promoted?.summary ?? null, outcome: null, nextReviewDate: null, actionPlan: [],
+    managerSummary: promoted?.summary ?? null, outcome: null, nextReviewDate: null, actionPlan: [], managerSubmittedAt: null,
   }).where(eq(review.id, id));
   if (promoted) await db.delete(reviewReviewer).where(eq(reviewReviewer.id, promoted.id)); // their marks moved above
   if (next) await tellReviewer(r, next, "You were assigned as the lead reviewer.");
@@ -1321,6 +1404,7 @@ export async function ownerChangeReviewer(ctx: Ctx, id: string, userId: string, 
   }
   await db.delete(reviewReviewer).where(eq(reviewReviewer.id, current.id)); // their marks go with them
   if (replacementUserId) await tellReviewer(r, replacementUserId, "You were added as one of the reviewers. Please give your marks.");
+  await sendForSignOffIfAllIn(ctx, id);
   return ok(undefined);
 }
 
@@ -1330,20 +1414,23 @@ export async function ownerChangeReviewer(ctx: Ctx, id: string, userId: string, 
  * any employee.
  */
 export async function ownerScores(ctx: Ctx, id: string) {
-  if (!isOwner(ctx)) return null;
+  if (!canSeeAll(ctx)) return null;
   const [r] = await db.select().from(review).where(eq(review.id, id));
-  if (!r || !(await ownerOrgsOf(ctx.orgId)).some((o) => o.id === r.organizationId)) return null;
+  if (!r || !(await assessmentOrgs(ctx)).some((o) => o.id === r.organizationId)) return null;
   if (r.employeeUserId === ctx.userId && r.status !== "completed") return null;
   const [answers, cos] = await Promise.all([db.select().from(reviewAnswer).where(eq(reviewAnswer.reviewId, id)), coReviewersOf(id)]);
   const ids = [...new Set([r.employeeUserId, r.reviewerUserId, ...cos.map((c) => c.userId)].filter((v): v is string => !!v))];
   const names = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, ids));
   const nameOf = (u: string | null) => names.find((n) => n.id === u)?.name ?? "—";
+  const marking = isMarkingIt(ctx, r.status, [r.reviewerUserId, ...cos.map((c) => c.userId)]);
   const column = (key: string, label: string, userId: string, marks: MarkMap, submittedAt: Date | null, summary: string | null) => {
+    // a reviewer reads the self-assessment once it is submitted, and their own marks
+    const hidden = marking && (key === "self" ? r.status === "self" : userId !== ctx.userId);
     const entered = Object.values(marks).some((m) => m.rating != null || m.na || m.comment) || !!summary;
     return {
-      key, label, name: nameOf(userId), marks, summary,
+      key, label, name: nameOf(userId), marks: hidden ? {} as MarkMap : marks, summary: hidden ? null : summary, hidden,
       state: submittedAt ? ("submitted" as const) : entered ? ("draft" as const) : ("not started" as const),
-      score: weightedScore(r.criteria, ratingsIn(marks)),
+      score: hidden ? null : weightedScore(r.criteria, ratingsIn(marks)),
     };
   };
   const self: MarkMap = Object.fromEntries(answers.map((a) => [a.criterionId, { rating: a.selfNa ? null : a.selfRating, na: a.selfNa, comment: a.selfComment }]));
@@ -1355,8 +1442,8 @@ export async function ownerScores(ctx: Ctx, id: string) {
       ...(r.reviewerUserId ? [column("lead", "Lead reviewer", r.reviewerUserId, await leadMarksOf(id), r.managerSubmittedAt, r.managerSummary)] : []),
       ...cos.map((c) => column(c.id, "Reviewer", c.userId, c.marks, c.submittedAt, c.summary)),
     ],
-    outcome: isOutcome(r.outcome) ? r.outcome : null,
-    finalScore: r.finalScore,
+    outcome: !(marking && r.reviewerUserId !== ctx.userId) && isOutcome(r.outcome) ? r.outcome : null,
+    finalScore: marking ? null : r.finalScore,
   };
 }
 export type OwnerScores = NonNullable<Awaited<ReturnType<typeof ownerScores>>>;

@@ -23,6 +23,7 @@ export async function saveManagerReview(id: string, input: Parameters<typeof S.s
 export async function acknowledgeReview(id: string, input: { response: S.EmployeeResponse; comment?: string }) { return S.acknowledgeReview(await ctx(), id, input); }
 export async function resolveReviewDispute(id: string, note: string) { return S.resolveDispute(await ctx(), id, note); }
 export async function reopenDisputedReview(id: string, note: string) { return S.reopenReview(await ctx(), id, note); }
+export async function reopenReviewerSubmission(id: string, userId: string) { return S.reopenSubmission(await ctx(), id, userId); }
 export async function signOffReview(id: string, comment?: string) { return S.signOff(await ctx(), id, comment); }
 export async function returnReviewToManager(id: string, note: string) { return S.returnToManager(await ctx(), id, note); }
 export async function reassignReviewer(id: string, reviewerUserId: string) { return S.reassignReviewer(await ctx(), id, reviewerUserId); }

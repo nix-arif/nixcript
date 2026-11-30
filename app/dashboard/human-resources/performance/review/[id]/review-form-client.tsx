@@ -4,7 +4,7 @@ import { BackButton } from "@/components/back-button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { saveSelfReview, saveManagerReview, signOffReview, acknowledgeReview, returnReviewToManager, reassignReviewer, resolveReviewDispute, reopenDisputedReview, setReviewReviewers, type EligibleEmployee, type EmployeeResponse, type ReviewView } from "@/server/performance";
+import { saveSelfReview, saveManagerReview, signOffReview, acknowledgeReview, returnReviewToManager, reassignReviewer, reopenReviewerSubmission, resolveReviewDispute, reopenDisputedReview, setReviewReviewers, type EligibleEmployee, type EmployeeResponse, type ReviewView } from "@/server/performance";
 import { formatScore, isExtreme, isOutcome, missingAnswers, missingExtremeComments, naAllowed, sharePercent, OUTCOMES, PURPOSES, RATING_WORDS, ratingWord, weightedScore, type ActionPlanRow, type PreviousGoal, type ReviewOutcome, type ReviewStatus } from "@/lib/performance/core";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ArrowLeftIcon, CheckIcon, DownloadIcon, Loader2Icon, PlusIcon, TrashIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, DownloadIcon, Loader2Icon, PlusIcon, RotateCcwIcon, TrashIcon, XIcon } from "lucide-react";
 import { ReviewStatusBadge } from "../../status-badge";
 
 const fmtDate = (d: Date | string | null) => (d ? new Date(d).toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -78,8 +78,15 @@ function CombinedRating({ value, max, label = "Combined" }: { value: number | nu
 }
 
 // HR: the reviewers besides the lead, and everyone's share of the score
-function ReviewersEditor({ view, people, busy, onSave }: { view: ReviewView; people: EligibleEmployee[]; busy: boolean; onSave: (v: { leadWeight: number; coReviewers: { userId: string; weight: number }[] }) => void }) {
+function ReviewersEditor({ view, people, busy, onSave, onReopen }: { view: ReviewView; people: EligibleEmployee[]; busy: boolean; onSave: (v: { leadWeight: number; coReviewers: { userId: string; weight: number }[] }) => void; onReopen: (userId: string, name: string) => void }) {
   const setup = view.reviewerSetup!;
+  // a submitted reviewer's marks can be unlocked while the review is still being marked
+  const submittedMark = (userId: string | null, name: string) => (
+    <>
+      <span className="text-[10px] text-green-700 dark:text-green-400">submitted</span>
+      {view.status === "manager" && userId && <Button type="button" size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]" disabled={busy} onClick={() => onReopen(userId, name)} aria-label={`Reopen ${name}'s marks`}><RotateCcwIcon className="h-3 w-3" />Reopen</Button>}
+    </>
+  );
   const [leadWeight, setLeadWeight] = useState(setup.leadWeight);
   const [co, setCo] = useState(setup.coReviewers.map((c) => ({ userId: c.userId, weight: c.weight })));
   const weights = [leadWeight, ...co.map((c) => c.weight)];
@@ -94,6 +101,7 @@ function ReviewersEditor({ view, people, busy, onSave }: { view: ReviewView; peo
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="min-w-40 font-medium">{view.reviewerName ?? "Lead reviewer"} <span className="font-normal text-muted-foreground">(lead)</span></span>
         <input type="number" min={1} max={100} className="h-7 w-16 rounded-md border border-input bg-background px-1.5 text-xs" value={leadWeight} onChange={(e) => setLeadWeight(num(e.target.value))} aria-label="Lead reviewer's share" />{share(leadWeight)}
+        {view.managerSubmittedAt && submittedMark(setup.leadUserId, view.reviewerName ?? "the lead reviewer")}
       </div>
       {co.map((c, i) => {
         const was = setup.coReviewers.find((x) => x.userId === c.userId);
@@ -103,7 +111,7 @@ function ReviewersEditor({ view, people, busy, onSave }: { view: ReviewView; peo
               {pool.filter((p) => p.userId === c.userId || !taken.has(p.userId)).map((p) => <option key={p.userId} value={p.userId}>{p.name}</option>)}
             </select>
             <input type="number" min={1} max={100} className="h-7 w-16 rounded-md border border-input bg-background px-1.5 text-xs" value={c.weight} onChange={(e) => setCo((l) => l.map((x, j) => (j === i ? { ...x, weight: num(e.target.value) } : x)))} aria-label={`Share of reviewer ${i + 2}`} />{share(c.weight)}
-            {was?.submitted && <span className="text-[10px] text-green-700 dark:text-green-400">submitted</span>}
+            {was?.submitted && was.userId === c.userId && submittedMark(was.userId, was.name)}
             <button type="button" className="text-muted-foreground hover:text-destructive" onClick={() => (!was?.submitted || confirm(`${was ? "Remove this reviewer? Their submitted marks are deleted." : ""}`)) && setCo((l) => l.filter((_, j) => j !== i))} aria-label="Remove reviewer"><XIcon className="h-3.5 w-3.5" /></button>
           </div>
         );
@@ -237,8 +245,7 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
         else goToFirstMissing([]);
         return;
       }
-      if (editB && view.waitingFor.length > 0) { toast.error(`Waiting for ${view.waitingFor.join(", ")} to submit their marks first. Save your draft meanwhile.`, { duration: 8000 }); return; }
-      if (!confirm(side === "self" ? "Submit your self-assessment to your manager? You can't change it afterwards." : isCo ? "Submit your marks? You can't change them unless HR sends the review back." : "Submit your review for HR sign-off? You can't change it unless HR sends it back.")) return;
+      if (!confirm(side === "self" ? "Submit your self-assessment to your manager? You can't change it afterwards." : isCo ? "Submit your marks? You can't change them unless HR sends the review back." : view.waitingFor.length > 0 ? `Submit your review? You can't change it unless HR sends it back. It goes to HR for sign-off once ${view.waitingFor.join(", ")} ${view.waitingFor.length === 1 ? "has" : "have"} also submitted.` : "Submit your review for HR sign-off? You can't change it unless HR sends it back.")) return;
     }
     const sentSnapshot = snapshot;
     run(() => callSave(submit), submit ? "Submitted" : "Draft saved").then((okay) => {
@@ -347,8 +354,8 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
         })()}
         {view.returnNote && view.status === "manager" && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"><span className="font-semibold">Sent back by HR:</span> {view.returnNote}</div>}
         {view.role === "employee" && view.status === "manager" && <p className="text-xs text-muted-foreground">{view.rounds.length > 0 ? "HR has sent your review back to your manager after your disagreement. You will be notified when it is signed off again." : "Your self-assessment was submitted. It is with your manager now."}</p>}
-        {isCo && view.status === "manager" && <p className="text-xs text-muted-foreground">You are one of the reviewers; {view.reviewerName ?? "the lead reviewer"} is the lead. {view.canEdit ? "Give your own marks: they are combined with the other reviewers' by share. The others' marks show once you have submitted yours." : "Your marks are submitted. The lead reviewer finishes the review."}</p>}
-        {(view.isLead || view.role === "hr") && view.status === "manager" && view.waitingFor.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">Waiting for marks from {view.waitingFor.join(", ")}.{view.isLead ? " You can submit for sign-off once they are in." : ""}</p>}
+        {isCo && view.status === "manager" && <p className="text-xs text-muted-foreground">You are one of the reviewers; {view.reviewerName ?? "the lead reviewer"} is the lead. {view.canEdit ? "Give your own marks: they are combined with the other reviewers' by share. The others' marks show once you have submitted yours." : "Your marks are submitted. The review goes to HR for sign-off once every reviewer has submitted."}</p>}
+        {(view.isLead || view.role === "hr") && view.status === "manager" && view.waitingFor.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">Waiting for marks from {view.waitingFor.join(", ")}.{!view.isLead ? "" : view.managerSubmittedAt ? " Yours are submitted; the review goes to HR for sign-off once theirs are in." : " You don't have to wait: submit yours when ready."}</p>}
         {view.role === "employee" && view.status === "signoff" && <p className="text-xs text-muted-foreground">Your manager has finished. HR is signing it off; you can read the result once it is completed.</p>}
       </div>
 
@@ -458,7 +465,7 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
                     {(showSelf || view.role === "employee") && <ReadRating label={view.role === "employee" ? "My rating" : "Self-assessment"} rating={a.selfRating} na={a.selfNa} comment={a.selfComment} max={view.scaleMax} />}
                     {showManager && (!view.multipleReviewers || view.ownOnly) && <ReadRating label={view.ownOnly ? "Your rating" : "Manager"} rating={a.managerRating} na={a.managerNa} comment={a.managerComment} max={view.scaleMax} />}
                     {showManager && eachReviewer && view.reviewers.map((x) => (
-                      x.isLead || x.submittedAt
+                      !x.draftHidden && (x.isLead || x.submittedAt)
                         ? <ReadRating key={x.key} label={`${x.name}${x.isLead ? " (lead)" : ""} · ${x.share}%`} rating={x.answers[c.id]?.rating ?? null} na={x.answers[c.id]?.na} comment={x.answers[c.id]?.comment ?? null} max={view.scaleMax} />
                         : <div key={x.key} className="rounded-lg bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{x.name}: not submitted yet</div>
                     ))}
@@ -485,7 +492,7 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
           <div className="grid gap-3 sm:grid-cols-2">
             {(showSelf || view.role === "employee") && <div className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{view.role === "employee" ? "My summary" : "Self-assessment"}</div><p className="mt-1 whitespace-pre-wrap text-sm">{view.selfSummary || <span className="text-muted-foreground">None</span>}</p></div>}
             {showManager && !eachReviewer && <div className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{view.ownOnly ? "Your comments" : view.multipleReviewers ? "Lead reviewer" : "Manager"}</div><p className="mt-1 whitespace-pre-wrap text-sm">{view.managerSummary || <span className="text-muted-foreground">None</span>}</p></div>}
-            {showManager && eachReviewer && view.reviewers.filter((x) => x.isLead || x.submittedAt).map((x) => <div key={x.key} className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{x.name}{x.isLead ? " (lead)" : ""}</div><p className="mt-1 whitespace-pre-wrap text-sm">{x.summary || <span className="text-muted-foreground">None</span>}</p></div>)}
+            {showManager && eachReviewer && view.reviewers.filter((x) => !x.draftHidden && (x.isLead || x.submittedAt)).map((x) => <div key={x.key} className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{x.name}{x.isLead ? " (lead)" : ""}</div><p className="mt-1 whitespace-pre-wrap text-sm">{x.summary || <span className="text-muted-foreground">None</span>}</p></div>)}
           </div>
         )}
       </section>
@@ -655,7 +662,7 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
           </div>
           <div className="ml-auto flex gap-2">
             <Button variant="outline" disabled={busy} onClick={() => save(false)}>Save draft</Button>
-            <Button disabled={busy} onClick={() => save(true)} title={editB && view.waitingFor.length > 0 ? `Waiting for ${view.waitingFor.join(", ")}` : undefined}>{side === "self" ? "Submit to manager" : isCo ? "Submit my marks" : "Submit for sign-off"}</Button>
+            <Button disabled={busy} onClick={() => save(true)}>{side === "self" ? "Submit to manager" : isCo || (editB && view.waitingFor.length > 0) ? "Submit my marks" : "Submit for sign-off"}</Button>
           </div>
         </div>
       )}
@@ -683,7 +690,8 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
       )}
 
       {view.canReassign && view.reviewerSetup && (
-        <ReviewersEditor key={JSON.stringify(view.reviewerSetup)} view={view} people={people} busy={busy} onSave={(v) => run(() => setReviewReviewers(view.id, v), "Reviewers saved")} />
+        <ReviewersEditor key={JSON.stringify(view.reviewerSetup)} view={view} people={people} busy={busy} onSave={(v) => run(() => setReviewReviewers(view.id, v), "Reviewers saved")}
+          onReopen={(userId, name) => confirm(`Reopen ${name}'s marks? They can change them and must submit again.`) && run(() => reopenReviewerSubmission(view.id, userId), "Marks reopened")} />
       )}
 
       <Dialog open={disputeAction !== null} onOpenChange={(o) => !o && setDisputeAction(null)}>

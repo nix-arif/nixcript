@@ -187,6 +187,8 @@ export const ALL_PERMISSIONS = [
   { key: "review:conduct",  label: "Review Team Members (manager review of assigned employees)" },
   { key: "review:manage",   label: "Manage Performance Reviews (templates, review periods, assign reviewers, sign-off, view all)" },
   { key: "review:template:delete", label: "Delete Performance Review Templates (only ones no review period uses)" },
+  { key: "review:assessments:read", label: "View All Assessments of the Company (every score and comment, unsubmitted drafts included)" },
+  { key: "review:assessments:reviewers", label: "Change Reviewers on All Assessments (exchange or remove; also needs View All Assessments)" },
 
   // Problems found after delivery to the customer, and the claims raised against suppliers because of them
   { key: "customer-issue:read",   label: "View Customer Issues (problems reported after delivery)" },
@@ -658,6 +660,18 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
     label: "Performance Review: HR",
     description: "Set up and delete templates, open review periods, assign reviewers, sign off and see every review.",
     permissions: ["review:read:own", "review:conduct", "review:manage", "review:template:delete"],
+  },
+  {
+    id: "performance-assessments-viewer",
+    label: "Performance Assessments: View All",
+    description: "Open All Assessments for this company: every score and comment, including drafts not yet submitted (on reviews they are marking, only once those go to HR). Cannot change anything.",
+    permissions: ["review:read:own", "review:assessments:read"],
+  },
+  {
+    id: "performance-assessments-reviewers",
+    label: "Performance Assessments: View All & Change Reviewers",
+    description: "Open All Assessments for this company, drafts included, and exchange or remove reviewers (never on one's own review).",
+    permissions: ["review:read:own", "review:assessments:read", "review:assessments:reviewers"],
   },
   {
     id: "intercompany-viewer",

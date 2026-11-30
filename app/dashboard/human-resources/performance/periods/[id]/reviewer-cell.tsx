@@ -38,6 +38,9 @@ export function ReviewerCell({ review: r, employees, editable, several, onChange
   return (
     <div className="w-52 space-y-1">
       <div className="flex items-center gap-1.5">
+        {r.status === "manager" && r.reviewerUserId && (r.managerSubmittedAt
+          ? <CheckIcon className="h-3 w-3 shrink-0 text-green-600" aria-label="Submitted" />
+          : <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-label="Not submitted yet" />)}
         {r.reviewerUserId ? (
           <span className="min-w-0 flex-1 truncate text-xs font-medium" title={r.reviewerName ?? undefined}>{r.reviewerName}</span>
         ) : (

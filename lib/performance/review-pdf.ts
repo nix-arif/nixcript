@@ -327,7 +327,7 @@ export async function generateReviewPdf(view: ReviewView, lh: Letterhead, genera
   heading(ctx, "Core competencies", `Rating scale: ${(RATING_WORDS[v.scaleMax] ?? []).map((w, i) => `${i + 1} = ${w}`).join(" · ")} · N/A = Not applicable`);
   const showWeight = v.criteria.some((c) => c.weight !== 1);
   // several reviewers: a column each (when their marks may be shown) and the combined mark; else one Manager column
-  const each = seeManager ? v.reviewers.filter((x) => x.isLead || x.submittedAt) : [];
+  const each = seeManager ? v.reviewers.filter((x) => !x.draftHidden && (x.isLead || x.submittedAt)) : [];
   const showCombined = seeManager && v.multipleReviewers && !!v.combined;
   // one column for the reviewer: when there is only one, or this reader sees only their own marks
   const single = !v.multipleReviewers || v.ownOnly;

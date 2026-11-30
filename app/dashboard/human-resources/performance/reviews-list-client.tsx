@@ -13,7 +13,7 @@ const fmtDate = (d: string) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString
 export function ReviewsListClient({ rows, variant }: { rows: ReviewListRow[]; variant: "mine" | "team" }) {
   const mine = variant === "mine";
   // what is waiting for this person comes first
-  const waiting = (r: ReviewListRow) => (mine ? r.status === "self" : r.status === "manager");
+  const waiting = (r: ReviewListRow) => (mine ? r.status === "self" : r.status === "manager" && !r.submittedMine);
   const sorted = [...rows].sort((a, b) => Number(waiting(b)) - Number(waiting(a)));
   const todo = rows.filter(waiting).length;
 
@@ -39,6 +39,7 @@ export function ReviewsListClient({ rows, variant }: { rows: ReviewListRow[]; va
                   <span className="text-sm font-semibold">{mine ? r.periodName : r.employeeName}</span>
                   {!mine && <span className="text-xs text-muted-foreground">{r.periodName}</span>}
                   <ReviewStatusBadge status={r.status} short />
+                  {!mine && r.status === "manager" && r.submittedMine && <span className="rounded-md border border-green-300 px-1.5 py-px text-[10px] text-green-800 dark:border-green-800 dark:text-green-300">Your marks are in</span>}
                   {r.periodStatus === "closed" && <span className="rounded-md border border-border px-1.5 py-px text-[10px] text-muted-foreground">Period closed</span>}
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
