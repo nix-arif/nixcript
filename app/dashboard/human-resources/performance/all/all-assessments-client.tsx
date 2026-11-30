@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { formatScore, OUTCOMES, ratingWord, STATUS_LABEL, type ReviewStatus } from "@/lib/performance/core";
 import { getOwnerScores, ownerChangeCoReviewer, ownerSetLeadReviewer, type AssessmentRow, type EligibleEmployee, type OwnerScores } from "@/server/performance";
 import { ReviewStatusBadge } from "../status-badge";
+import { ScoreCurve } from "./score-curve";
 
 type Change = { row: AssessmentRow; /** the reviewer being changed; null: assigning a lead where there is none */ person: { userId: string; name: string } | null; lead: boolean; action: "replace" | "remove" };
 
@@ -62,6 +63,8 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
           <option value="no-lead">No lead reviewer</option>
         </select>
       </div>
+      {rows.length > 0 && <ScoreCurve rows={shown} />}
+
       <p className="mb-2 text-xs text-muted-foreground" role="status">{shown.length} of {rows.length} assessments{rows.some(noLead) ? ` · ${rows.filter(noLead).length} without a lead reviewer` : ""}</p>
 
       {shown.length === 0 ? (
@@ -88,9 +91,14 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
                 </div>
                 <ul className="mt-2 divide-y divide-border/50 border-t border-border/50">
                   <li className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
-                    <span className="w-14 shrink-0 font-medium text-muted-foreground">Lead</span>
+                    <span className="w-16 shrink-0 text-muted-foreground">Candidate</span>
+                    <span>{r.employeeName}</span>
+                    <Marked of={r.self} max={r.scaleMax} />
+                  </li>
+                  <li className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
+                    <span className="w-16 shrink-0 font-medium text-muted-foreground">Lead</span>
                     {r.lead
-                      ? <><span className="font-medium">{r.lead.name}</span>{r.coReviewers.length > 0 && <span className="text-muted-foreground">{r.lead.share}%</span>}</>
+                      ? <><span className="font-medium">{r.lead.name}</span>{r.coReviewers.length > 0 && <span className="text-muted-foreground">{r.lead.share}%</span>}<Marked of={r.lead} max={r.scaleMax} /></>
                       : <span className={noLead(r) ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>No lead reviewer</span>}
                     {open && (
                       <span className="ml-auto flex gap-1">
@@ -107,9 +115,9 @@ export function AllAssessmentsClient({ rows, people }: { rows: AssessmentRow[]; 
                   </li>
                   {r.coReviewers.map((c) => (
                     <li key={c.userId} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
-                      <span className="w-14 shrink-0 text-muted-foreground">Also</span>
+                      <span className="w-16 shrink-0 text-muted-foreground">Reviewer</span>
                       <span>{c.name}</span><span className="text-muted-foreground">{c.share}%</span>
-                      {c.submitted && <span className="text-[10px] text-green-700 dark:text-green-400">submitted</span>}
+                      <Marked of={c} max={r.scaleMax} />
                       {open && (
                         <span className="ml-auto flex gap-1">
                           <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setChange({ row: r, person: c, lead: false, action: "replace" })}><RepeatIcon className="h-3 w-3" />Exchange</Button>
@@ -142,7 +150,7 @@ function ChangeDialog({ change, people, onClose, onDone }: { change: Change; peo
   // not the employee, not the person being changed; another reviewer can't take a second seat (but can be made lead)
   const pool = people.filter((p) => p.userId !== row.employeeUserId && p.userId !== person?.userId && (lead || (p.userId !== row.lead?.userId && !others.has(p.userId))));
   const promoting = lead && others.has(picked);
-  const submitted = !lead && row.coReviewers.find((c) => c.userId === person?.userId)?.submitted;
+  const submitted = !lead && row.coReviewers.find((c) => c.userId === person?.userId)?.state === "submitted";
 
   async function save() {
     setBusy(true);
@@ -205,6 +213,16 @@ const STATE_STYLE = {
   draft: "border-amber-300 text-amber-800 dark:border-amber-700 dark:text-amber-300",
   "not started": "border-border text-muted-foreground",
 };
+
+// a person's score so far, and whether it is submitted, a saved draft or not started
+function Marked({ of, max }: { of: { state: keyof typeof STATE_STYLE; score: number | null }; max: number }) {
+  return (
+    <>
+      <span className={`rounded-md border px-1.5 py-px text-[10px] ${STATE_STYLE[of.state]}`}>{of.state}</span>
+      {of.score != null && <span className="font-semibold tabular-nums">{formatScore(of.score, max)}</span>}
+    </>
+  );
+}
 
 // every score on one review side by side, saved drafts included
 function ScoresDialog({ row, onClose }: { row: AssessmentRow; onClose: () => void }) {

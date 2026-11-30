@@ -300,7 +300,7 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
 
   const showSelf = view.criteria.some((c) => view.answers[c.id].selfRating != null || view.answers[c.id].selfNa) || view.selfSummary != null || view.previousGoals.length > 0 || Object.values(view.questionAnswers).some(Boolean);
   const showManager = view.status === "completed" || (view.role !== "employee" && (view.criteria.some((c) => view.answers[c.id].managerRating != null || view.answers[c.id].managerNa) || view.managerSummary != null || view.outcome != null));
-  const showB = editB || showManager; // Section B of the form
+  const showB = editB || (showManager && !(view.ownOnly && !view.isLead)); // Section B of the form: the lead's
   const seeEmployeeParts = side === "self" || view.role === "employee" || showSelf;
   const fmtRange = view.periodStart ? `${fmtDate(view.periodStart)} to ${fmtDate(view.periodEnd)}` : "";
   const patchGoal = (i: number, p: Partial<PreviousGoal>) => setGoals((g) => g.map((x, j) => (j === i ? { ...x, ...p } : x)));
@@ -330,13 +330,14 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
           {!view.periodOpen && <span className="rounded-md border border-border px-1.5 py-px text-[10px] text-muted-foreground">Period closed</span>}
         </div>
         <Stepper status={view.status} />
+        {view.ownOnly && <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">HR has set this review period so that each reviewer sees only their own scores and comments.</p>}
         {view.status === "completed" && (
           <div className="flex flex-wrap items-center gap-4 rounded-lg bg-green-50 px-4 py-3 dark:bg-green-900/10">
-            <div><div className="text-[10px] font-semibold uppercase tracking-wide text-green-800 dark:text-green-300">Final score</div><div className="text-2xl font-semibold tabular-nums">{formatScore(view.finalScore, view.scaleMax)}</div></div>
+            {!view.ownOnly && <div><div className="text-[10px] font-semibold uppercase tracking-wide text-green-800 dark:text-green-300">Final score</div><div className="text-2xl font-semibold tabular-nums">{formatScore(view.finalScore, view.scaleMax)}</div></div>}
             <div className="text-xs text-muted-foreground">Signed off{view.signedOffByName ? ` by ${view.signedOffByName}` : ""} on {fmtDate(view.signedOffAt)}{view.signoffComment ? <><br />&ldquo;{view.signoffComment}&rdquo;</> : null}</div>
             {view.scoreParts && <div className="w-full text-xs text-muted-foreground">Reviewers {formatScore(view.scoreParts.reviewers, view.scaleMax)} × {100 - view.selfShare}% + self-assessment {formatScore(view.scoreParts.self, view.scaleMax)} × {view.selfShare}%</div>}
             {eachReviewer && <div className="w-full text-xs text-muted-foreground">{view.reviewers.map((x) => `${x.name}${x.isLead ? " (lead)" : ""} ${formatScore(x.score, view.scaleMax)} × ${x.share}%`).join(" · ")}</div>}
-            {!eachReviewer && view.multipleReviewers && <div className="w-full text-xs text-muted-foreground">Combined from the marks of {view.reviewers.length || "several"} reviewers.</div>}
+            {!eachReviewer && !view.ownOnly && view.multipleReviewers && <div className="w-full text-xs text-muted-foreground">Combined from the marks of {view.reviewers.length || "several"} reviewers.</div>}
           </div>
         )}
         {side === "self" && <p className="text-xs text-muted-foreground">{view.selfShare > 0 ? `Your own ratings count for ${view.selfShare}% of the final score; your reviewers' ratings count for ${100 - view.selfShare}%.` : "Your own ratings are not part of the final score: your reviewer sees them next to theirs, so explain them well."}</p>}
@@ -455,14 +456,14 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {(showSelf || view.role === "employee") && <ReadRating label={view.role === "employee" ? "My rating" : "Self-assessment"} rating={a.selfRating} na={a.selfNa} comment={a.selfComment} max={view.scaleMax} />}
-                    {showManager && !view.multipleReviewers && <ReadRating label="Manager" rating={a.managerRating} na={a.managerNa} comment={a.managerComment} max={view.scaleMax} />}
+                    {showManager && (!view.multipleReviewers || view.ownOnly) && <ReadRating label={view.ownOnly ? "Your rating" : "Manager"} rating={a.managerRating} na={a.managerNa} comment={a.managerComment} max={view.scaleMax} />}
                     {showManager && eachReviewer && view.reviewers.map((x) => (
                       x.isLead || x.submittedAt
                         ? <ReadRating key={x.key} label={`${x.name}${x.isLead ? " (lead)" : ""} · ${x.share}%`} rating={x.answers[c.id]?.rating ?? null} na={x.answers[c.id]?.na} comment={x.answers[c.id]?.comment ?? null} max={view.scaleMax} />
                         : <div key={x.key} className="rounded-lg bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{x.name}: not submitted yet</div>
                     ))}
                     {showManager && view.multipleReviewers && view.combined && <CombinedRating value={view.combined[c.id] ?? null} max={view.scaleMax} label={eachReviewer ? "Combined" : "Reviewers (combined)"} />}
-                    {showManager && view.multipleReviewers && !eachReviewer && a.managerComment && <div className="rounded-lg bg-muted/30 px-3 py-2 text-xs text-muted-foreground sm:col-span-2"><span className="font-semibold uppercase tracking-wide text-[10px]">Lead reviewer</span><p className="mt-0.5 whitespace-pre-wrap">{a.managerComment}</p></div>}
+                    {showManager && view.multipleReviewers && !eachReviewer && !view.ownOnly && a.managerComment && <div className="rounded-lg bg-muted/30 px-3 py-2 text-xs text-muted-foreground sm:col-span-2"><span className="font-semibold uppercase tracking-wide text-[10px]">Lead reviewer</span><p className="mt-0.5 whitespace-pre-wrap">{a.managerComment}</p></div>}
                   </div>
                 )}
               </div>
@@ -483,7 +484,7 @@ export function ReviewFormClient({ view, people }: { view: ReviewView; people: E
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {(showSelf || view.role === "employee") && <div className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{view.role === "employee" ? "My summary" : "Self-assessment"}</div><p className="mt-1 whitespace-pre-wrap text-sm">{view.selfSummary || <span className="text-muted-foreground">None</span>}</p></div>}
-            {showManager && !eachReviewer && <div className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{view.multipleReviewers ? "Lead reviewer" : "Manager"}</div><p className="mt-1 whitespace-pre-wrap text-sm">{view.managerSummary || <span className="text-muted-foreground">None</span>}</p></div>}
+            {showManager && !eachReviewer && <div className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{view.ownOnly ? "Your comments" : view.multipleReviewers ? "Lead reviewer" : "Manager"}</div><p className="mt-1 whitespace-pre-wrap text-sm">{view.managerSummary || <span className="text-muted-foreground">None</span>}</p></div>}
             {showManager && eachReviewer && view.reviewers.filter((x) => x.isLead || x.submittedAt).map((x) => <div key={x.key} className="rounded-lg bg-muted/30 px-3 py-2"><div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{x.name}{x.isLead ? " (lead)" : ""}</div><p className="mt-1 whitespace-pre-wrap text-sm">{x.summary || <span className="text-muted-foreground">None</span>}</p></div>)}
           </div>
         )}

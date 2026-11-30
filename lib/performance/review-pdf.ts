@@ -290,7 +290,7 @@ export async function generateReviewPdf(view: ReviewView, lh: Letterhead, genera
   // not final yet, or cancelled: said at the top so a printed copy is never taken for the signed-off one
   if (v.status === "cancelled") banner(ctx, "This review was cancelled. It is not a valid performance review.", RED_BG, RED);
   else if (v.status !== "completed") banner(ctx, `Not final: ${STATUS_LABEL[v.status]}. This copy shows the review as it stands on ${fmtDate(generatedAt)}; ratings and comments may still change.`, AMBER_BG, AMBER);
-  if (v.status === "completed" && seeManager) scoreCard(ctx);
+  if (v.status === "completed" && seeManager && !v.ownOnly) scoreCard(ctx);
 
   heading(ctx, "Review details");
   const range = v.periodStart ? `${fmtDate(v.periodStart)} to ${fmtDate(v.periodEnd)}` : "";
@@ -329,12 +329,15 @@ export async function generateReviewPdf(view: ReviewView, lh: Letterhead, genera
   // several reviewers: a column each (when their marks may be shown) and the combined mark; else one Manager column
   const each = seeManager ? v.reviewers.filter((x) => x.isLead || x.submittedAt) : [];
   const showCombined = seeManager && v.multipleReviewers && !!v.combined;
-  const markCols = (seeSelf ? 1 : 0) + (v.multipleReviewers ? each.length + (showCombined ? 1 : 0) : seeManager ? 1 : 0);
+  // one column for the reviewer: when there is only one, or this reader sees only their own marks
+  const single = !v.multipleReviewers || v.ownOnly;
+  const singleLabel = v.ownOnly ? "Yours" : "Manager";
+  const markCols = (seeSelf ? 1 : 0) + (!single ? each.length + (showCombined ? 1 : 0) : seeManager ? 1 : 0);
   const rw = markCols > 4 ? 46 : 62;
   const firstName = (n: string) => n.split(/\s+/)[0];
   const ratingCols: Col[] = [
     ...(seeSelf ? [{ label: "Self", width: rw, align: "center" as const }] : []),
-    ...(seeManager && !v.multipleReviewers ? [{ label: "Manager", width: rw, align: "center" as const }] : []),
+    ...(seeManager && single ? [{ label: singleLabel, width: rw, align: "center" as const }] : []),
     ...each.map((x) => ({ label: `${firstName(x.name)} ${x.share}%`, width: rw, align: "center" as const })),
     ...(showCombined ? [{ label: "Combined", width: rw, align: "center" as const }] : []),
   ];
@@ -358,14 +361,14 @@ export async function generateReviewPdf(view: ReviewView, lh: Letterhead, genera
         { text: c.name, bold: true, size: 8.5 },
         ...points.map((p) => ({ text: points.length > 1 ? `•  ${p}` : p, muted: true, size: 7 })),
         ...(seeSelf && a.selfComment ? [{ text: `Employee: ${a.selfComment}`, size: 7.5 }] : []),
-        ...(seeManager && a.managerComment && !each.length ? [{ text: `${v.multipleReviewers ? "Lead reviewer" : "Manager"}: ${a.managerComment}`, size: 7.5 }] : []),
+        ...(seeManager && a.managerComment && !each.length ? [{ text: `${v.ownOnly ? "Your comment" : v.multipleReviewers ? "Lead reviewer" : "Manager"}: ${a.managerComment}`, size: 7.5 }] : []),
         ...each.filter((x) => x.answers[c.id]?.comment).map((x) => ({ text: `${x.name}: ${x.answers[c.id]!.comment}`, size: 7.5 })),
       ];
       return [
         String(n), crit,
         ...(showWeight ? [String(c.weight)] : []),
         ...(seeSelf ? [rating(a.selfRating, a.selfNa, v.scaleMax)] : []),
-        ...(seeManager && !v.multipleReviewers ? [rating(a.managerRating, a.managerNa, v.scaleMax)] : []),
+        ...(seeManager && single ? [rating(a.managerRating, a.managerNa, v.scaleMax)] : []),
         ...each.map((x) => rating(x.answers[c.id]?.rating ?? null, !!x.answers[c.id]?.na, v.scaleMax)),
         ...(showCombined ? [v.combined![c.id] == null ? [{ text: "—", muted: true }] : [{ text: v.combined![c.id]!.toFixed(2), bold: true, size: 9 }]] as Run[][] : []),
       ];
@@ -374,11 +377,11 @@ export async function generateReviewPdf(view: ReviewView, lh: Letterhead, genera
 
   // ── comments ──
   if (seeSelf) { heading(ctx, "Employee's other comments"); answerBox(ctx, v.selfSummary, "None"); }
-  if (seeManager && !each.length) { heading(ctx, v.multipleReviewers ? "Lead reviewer's comments" : "Reviewer's comments"); answerBox(ctx, v.managerSummary, "None"); }
+  if (seeManager && !each.length) { heading(ctx, v.ownOnly ? "Your comments" : v.multipleReviewers ? "Lead reviewer's comments" : "Reviewer's comments"); answerBox(ctx, v.managerSummary, "None"); }
   for (const x of each) { heading(ctx, `${x.name}'s comments${x.isLead ? " (lead reviewer)" : ""}`, `Share of the score: ${x.share}% · own score ${formatScore(x.score, v.scaleMax)}`); answerBox(ctx, x.summary, "None"); }
 
   // ── Section B: completed by the reviewer ──
-  if (seeManager) {
+  if (seeManager && !(v.ownOnly && !v.isLead)) {
     heading(ctx, "Section B: Overall review outcome", "Completed by the reviewer.");
     details(ctx, [
       ["Outcome", v.outcome ? OUTCOMES[v.outcome] : null],

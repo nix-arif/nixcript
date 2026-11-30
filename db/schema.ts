@@ -1953,6 +1953,8 @@ export const reviewPeriod = pgTable(
     status: text("status").notNull().default("open"), // open | closed
     // HR's choice: the employee sees each reviewer's marks by name (true), or only the combined marks (false)
     showReviewerMarks: boolean("show_reviewer_marks").notNull().default(true),
+    // HR's choice: may the reviewers of a review see each other's scores and comments? Off: each only their own.
+    reviewersSeeEachOther: boolean("reviewers_see_each_other").notNull().default(false),
     createdBy: text("created_by").notNull().references(() => user.id),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     closedAt: timestamp("closed_at"),

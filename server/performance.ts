@@ -27,6 +27,7 @@ export async function signOffReview(id: string, comment?: string) { return S.sig
 export async function returnReviewToManager(id: string, note: string) { return S.returnToManager(await ctx(), id, note); }
 export async function reassignReviewer(id: string, reviewerUserId: string) { return S.reassignReviewer(await ctx(), id, reviewerUserId); }
 export async function setReviewReviewers(id: string, input: { leadWeight: number; coReviewers: { userId: string; weight: number }[] }) { return S.setReviewers(await ctx(), id, input); }
+export async function setReviewPeriodReviewersSeeEachOther(id: string, value: boolean) { return S.setPeriodReviewersSeeEachOther(await ctx(), id, value); }
 export async function setReviewPeriodShowReviewerMarks(id: string, value: boolean) { return S.setPeriodShowReviewerMarks(await ctx(), id, value); }
 export async function cancelReview(id: string) { return S.cancelReview(await ctx(), id); }
 

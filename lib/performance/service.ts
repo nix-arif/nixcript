@@ -238,6 +238,8 @@ export type PeriodInput = {
   }[];
   // whether the employee sees each reviewer's marks by name once completed (default), or only the combined marks
   showReviewerMarks?: boolean;
+  // whether the reviewers see each other's marks and comments (default: no, each sees only their own)
+  reviewersSeeEachOther?: boolean;
 };
 
 // The form every review of a period is filled in on: the template's name, scale, criteria and questions, copied into
@@ -358,7 +360,7 @@ export async function createPeriod(ctx: Ctx, input: PeriodInput): Promise<Result
   if (!form.ok) return form;
 
   const id = nanoid();
-  await db.insert(reviewPeriod).values({ id, organizationId: ctx.orgId, name, startDate: input.startDate, endDate: input.endDate, templateId: input.templateId, showReviewerMarks: input.showReviewerMarks ?? true, createdBy: ctx.userId });
+  await db.insert(reviewPeriod).values({ id, organizationId: ctx.orgId, name, startDate: input.startDate, endDate: input.endDate, templateId: input.templateId, showReviewerMarks: input.showReviewerMarks ?? true, reviewersSeeEachOther: input.reviewersSeeEachOther ?? false, createdBy: ctx.userId });
   const r = await openReviews(ctx, id, name, form.value, input.employees);
   if (!r.ok) { await db.delete(reviewPeriod).where(eq(reviewPeriod.id, id)); return r; } // nothing is left half-made
   return ok(id);
@@ -499,7 +501,16 @@ export async function listTeamReviews(ctx: Ctx): Promise<ReviewListRow[]> {
   const rows = await db.select().from(review)
     .where(asCo.length ? or(eq(review.reviewerUserId, ctx.userId), inArray(review.id, asCo.map((x) => x.reviewId))) : eq(review.reviewerUserId, ctx.userId))
     .orderBy(desc(review.createdAt));
-  return withContext(rows.filter((r) => r.status !== "cancelled"));
+  const live = rows.filter((r) => r.status !== "cancelled");
+  const list = await withContext(live);
+  if (live.length === 0 || can(ctx, "review:manage")) return list;
+  // a score combined from several reviewers is not shown to one of them where HR keeps their marks apart
+  const [shared, open] = await Promise.all([
+    db.select({ reviewId: reviewReviewer.reviewId }).from(reviewReviewer).where(inArray(reviewReviewer.reviewId, live.map((r) => r.id))),
+    db.select({ id: reviewPeriod.id }).from(reviewPeriod).where(and(inArray(reviewPeriod.id, live.map((r) => r.periodId)), eq(reviewPeriod.reviewersSeeEachOther, true))),
+  ]);
+  const hidden = new Set(live.filter((r) => !open.some((p) => p.id === r.periodId) && shared.some((c) => c.reviewId === r.id)).map((r) => r.id));
+  return list.map((r) => (hidden.has(r.id) ? { ...r, finalScore: null } : r));
 }
 
 // ── one review ──────────────────────────────────────────────────────────────
@@ -560,6 +571,7 @@ export type ReviewView = {
   combined: Record<string, number | null> | null;
   waitingFor: string[]; // lead / HR: the other reviewers who have not submitted yet
   showReviewerMarks: boolean; // the period's setting: employees see each reviewer's marks by name
+  ownOnly: boolean; // this reviewer sees only their own marks and comments (the period doesn't let reviewers see each other)
   // HR: who reviews and their shares, to change them
   reviewerSetup: { leadWeight: number; coReviewers: { userId: string; name: string; weight: number; submitted: boolean }[] } | null;
   canAcknowledge: boolean;
@@ -637,11 +649,14 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
   const status = r.status as ReviewStatus;
   const multi = cos.length > 0;
   const byName = period?.showReviewerMarks ?? true;
+  // a reviewer (the lead too) of a review with several, in a period where HR keeps their marks apart; HR sees all
+  const apart = role === "reviewer" && !period?.reviewersSeeEachOther && (multi || (r.history ?? []).some((h) => (h.coReviewers ?? []).length > 0));
+  const ownOnly = apart && multi;
   // the employee in a "combined marks only" period sees no reviewer's own ratings
   const combinedOnly = role === "employee" && multi && !byName;
   // whose marks one by one: HR and the lead always; another reviewer once they have submitted their own; the employee
   // once the review is completed, if the period shows marks by name
-  const seeEach = multi && (role === "hr" || isLead || (!!myCo && !!myCo.submittedAt) || (role === "employee" && status === "completed" && byName));
+  const seeEach = multi && !ownOnly && (role === "hr" || isLead || (!!myCo && !!myCo.submittedAt) || (role === "employee" && status === "completed" && byName));
   const leadMarks: MarkMap = Object.fromEntries(answers.map((a) => [a.criterionId, { rating: a.managerNa ? null : a.managerRating, na: a.managerNa, comment: a.managerComment }]));
   const weights = [r.leadWeight, ...cos.map((c) => c.weight)];
   const reviewers: ReviewerMarks[] = !seeEach ? [] : [
@@ -654,7 +669,7 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
       answers: c.submittedAt || c.userId === ctx.userId ? c.marks : {},
     })),
   ];
-  const combined = multi && showManager && (role !== "reviewer" || isLead || !!myCo?.submittedAt)
+  const combined = multi && !ownOnly && showManager && (role !== "reviewer" || isLead || !!myCo?.submittedAt)
     ? combinedByCriterion(r.criteria, [{ weight: r.leadWeight, marks: leadMarks }, ...cos.filter((c) => c.submittedAt).map((c) => ({ weight: c.weight, marks: c.marks }))])
     : null;
   const answerMap: ReviewView["answers"] = {};
@@ -681,13 +696,14 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
     questions: r.questions ?? [],
     questionAnswers: showSelf || role === "employee" ? r.questionAnswers ?? {} : {},
     previousGoals: showSelf || role === "employee" ? r.previousGoals ?? [] : [],
-    outcome: showManager && isOutcome(r.outcome) ? r.outcome : null,
-    nextReviewDate: showManager ? r.nextReviewDate : null,
-    actionPlan: showManager ? r.actionPlan ?? [] : [],
+    // the lead's outcome, next review date and action plan are the lead's work: kept from the others when apart
+    outcome: showManager && !(apart && myCo) && isOutcome(r.outcome) ? r.outcome : null,
+    nextReviewDate: showManager && !(apart && myCo) ? r.nextReviewDate : null,
+    actionPlan: showManager && !(apart && myCo) ? r.actionPlan ?? [] : [],
     requireNextReviewDate: r.requireNextReviewDate,
     requireActionPlan: r.requireActionPlan,
     selfShare: r.selfShare,
-    scoreParts: r.selfShare > 0 && showManager && r.finalScore != null ? { reviewers: await reviewersScoreOf(r), self: await selfScoreOf(r) } : null,
+    scoreParts: r.selfShare > 0 && showManager && !ownOnly && r.finalScore != null ? { reviewers: await reviewersScoreOf(r), self: await selfScoreOf(r) } : null,
     acknowledgedAt: r.acknowledgedAt,
     employeeResponse: r.employeeResponse === "agree" || r.employeeResponse === "disagree" ? r.employeeResponse : null,
     employeeComment: r.employeeComment,
@@ -696,7 +712,8 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
     disputeResolvedByName: nameOf(r.disputeResolvedBy),
     canResolveDispute: role === "hr" && isOpenDispute(r),
     // every round in the history was signed off and shown to the employee, so everyone on the review may read it
-    rounds: (r.history ?? []).map(({ signedOffBy, reopenedBy, coReviewers, ...h }) => {
+    // earlier rounds hold everyone's marks
+    rounds: (apart ? [] : r.history ?? []).map(({ signedOffBy, reopenedBy, coReviewers, ...h }) => {
       const co = coReviewers ?? [];
       const w = [h.leadWeight ?? 100, ...co.map((c) => c.weight)];
       // in a "combined marks only" period the employee sees the combined marks of earlier rounds too
@@ -717,6 +734,7 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
     combined,
     waitingFor: isLead || role === "hr" ? cos.filter((c) => !c.submittedAt).map((c) => nameOf(c.userId) ?? "a reviewer") : [],
     showReviewerMarks: byName,
+    ownOnly,
     reviewerSetup: role === "hr" ? { leadWeight: r.leadWeight, coReviewers: cos.map((c) => ({ userId: c.userId, name: nameOf(c.userId) ?? "—", weight: c.weight, submitted: !!c.submittedAt })) } : null,
     canAcknowledge: role === "employee" && r.status === "completed" && !r.acknowledgedAt,
     canEdit: periodOpen && (myCo ? status === "manager" && !myCoRow?.submittedAt : canEditNow(role, status)),
@@ -726,7 +744,7 @@ export async function getReview(ctx: Ctx, id: string): Promise<ReviewView | null
     selfSummary: showSelf || role === "employee" ? r.selfSummary : null,
     managerSummary: myCo ? myCoRow?.summary ?? null : showManager ? r.managerSummary : null,
     signoffComment: showManager ? r.signoffComment : null,
-    finalScore: showManager ? r.finalScore : null,
+    finalScore: showManager && !ownOnly ? r.finalScore : null,
     selfSubmittedAt: showSelf || role === "employee" ? r.selfSubmittedAt : null,
     managerSubmittedAt: showManager ? r.managerSubmittedAt : null,
     signedOffAt: showManager ? r.signedOffAt : null,
@@ -1136,6 +1154,12 @@ export async function setPeriodShowReviewerMarks(ctx: Ctx, id: string, value: bo
   return ok(undefined);
 }
 
+export async function setPeriodReviewersSeeEachOther(ctx: Ctx, id: string, value: boolean): Promise<Result> {
+  if (!can(ctx, "review:manage")) return NO_ACCESS;
+  await db.update(reviewPeriod).set({ reviewersSeeEachOther: !!value }).where(and(eq(reviewPeriod.id, id), eq(reviewPeriod.organizationId, ctx.orgId)));
+  return ok(undefined);
+}
+
 export async function cancelReview(ctx: Ctx, id: string): Promise<Result> {
   const found = await loadReview(ctx, id);
   if (!found || found.role !== "hr") return NO_ACCESS;
@@ -1147,15 +1171,19 @@ export async function cancelReview(ctx: Ctx, id: string): Promise<Result> {
 // ── the owner's view: every assessment, and who reviews it ──────────────────
 const isOwner = (ctx: Ctx) => ctx.perms.includes("*");
 
+export type Progress = { state: "submitted" | "draft" | "not started"; score: number | null };
+
 export async function listAllAssessments(ctx: Ctx) {
   if (!isOwner(ctx)) return [];
   const orgs = await ownerOrgsOf(ctx.orgId);
   const rows = await db.select().from(review).where(inArray(review.organizationId, orgs.map((o) => o.id))).orderBy(desc(review.createdAt));
   if (rows.length === 0) return [];
-  const [periods, cos] = await Promise.all([
+  const [periods, cos, answers] = await Promise.all([
     db.select().from(reviewPeriod).where(inArray(reviewPeriod.id, [...new Set(rows.map((r) => r.periodId))])),
     db.select().from(reviewReviewer).where(inArray(reviewReviewer.reviewId, rows.map((r) => r.id))).orderBy(asc(reviewReviewer.createdAt)),
+    db.select().from(reviewAnswer).where(inArray(reviewAnswer.reviewId, rows.map((r) => r.id))),
   ]);
+  const coAnswers = cos.length ? await db.select().from(reviewReviewerAnswer).where(inArray(reviewReviewerAnswer.reviewerId, cos.map((c) => c.id))) : [];
   const ids = [...new Set([...rows.flatMap((r) => [r.employeeUserId, r.reviewerUserId].filter((v): v is string => !!v)), ...cos.map((c) => c.userId)])];
   const names = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, ids));
   const nameOf = (u: string | null) => names.find((n) => n.id === u)?.name ?? null;
@@ -1163,12 +1191,30 @@ export async function listAllAssessments(ctx: Ctx) {
     const p = periods.find((x) => x.id === r.periodId);
     const mine = cos.filter((c) => c.reviewId === r.id);
     const weights = [r.leadWeight, ...mine.map((c) => c.weight)];
+    // each person's score so far and how far they are, saved drafts included. The owner's own review keeps its
+    // scores back until it is completed, as for any employee.
+    const own = r.employeeUserId === ctx.userId && r.status !== "completed";
+    const marked = (list: { criterionId: string; rating: number | null; na: boolean; comment: string | null }[], submittedAt: Date | null, summary: string | null): Progress => {
+      const entered = !!summary || list.some((m) => m.rating != null || m.na || m.comment);
+      return {
+        state: submittedAt ? "submitted" : entered ? "draft" : "not started",
+        score: own ? null : weightedScore(r.criteria, Object.fromEntries(list.map((m) => [m.criterionId, m.na ? null : m.rating]))),
+      };
+    };
+    const sheet = answers.filter((a) => a.reviewId === r.id);
     return {
+      self: marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.selfRating, na: a.selfNa, comment: a.selfComment })), r.selfSubmittedAt, r.selfSummary),
       id: r.id, status: r.status as ReviewStatus, organizationName: orgs.find((o) => o.id === r.organizationId)?.name ?? "",
       periodName: p?.name ?? "", periodOpen: p?.status === "open",
       employeeUserId: r.employeeUserId, employeeName: nameOf(r.employeeUserId) ?? "—",
-      lead: r.reviewerUserId ? { userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights) } : null,
-      coReviewers: mine.map((c) => ({ userId: c.userId, name: nameOf(c.userId) ?? "—", share: sharePercent(c.weight, weights), submitted: !!c.submittedAt })),
+      lead: r.reviewerUserId ? {
+        userId: r.reviewerUserId, name: nameOf(r.reviewerUserId) ?? "—", share: sharePercent(r.leadWeight, weights),
+        ...marked(sheet.map((a) => ({ criterionId: a.criterionId, rating: a.managerRating, na: a.managerNa, comment: a.managerComment })), r.managerSubmittedAt, r.managerSummary),
+      } : null,
+      coReviewers: mine.map((c) => ({
+        userId: c.userId, name: nameOf(c.userId) ?? "—", share: sharePercent(c.weight, weights),
+        ...marked(coAnswers.filter((a) => a.reviewerId === c.id), c.submittedAt, c.summary),
+      })),
       finalScore: r.finalScore, scaleMax: r.scaleMax,
     };
   });

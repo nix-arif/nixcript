@@ -27,6 +27,7 @@ export function PeriodsClient({ initialPeriods, templates, employees }: { initia
   const [picked, setPicked] = useState<Picked>({});
   const [saving, setSaving] = useState(false);
   const [showReviewerMarks, setShowReviewerMarks] = useState(true); // with several reviewers: marks by name, or combined only
+  const [reviewersSeeEachOther, setReviewersSeeEachOther] = useState(false);
   const chosenTemplate = templates.find((t) => t.id === templateId);
   const companyNames = [...new Set(templates.map((t) => t.organizationName))];
   const pickedList = Object.keys(picked);
@@ -36,7 +37,7 @@ export function PeriodsClient({ initialPeriods, templates, employees }: { initia
   async function create() {
     setSaving(true);
     try {
-      const r = await createReviewPeriod({ name, startDate, endDate, templateId, showReviewerMarks, employees: Object.entries(picked).map(([userId, v]) => ({ userId, reviewerUserId: v.reviewerUserId, purpose: v.purpose, organizationId: v.organizationId, leadWeight: v.leadWeight, coReviewers: v.coReviewers })) });
+      const r = await createReviewPeriod({ name, startDate, endDate, templateId, showReviewerMarks, reviewersSeeEachOther, employees: Object.entries(picked).map(([userId, v]) => ({ userId, reviewerUserId: v.reviewerUserId, purpose: v.purpose, organizationId: v.organizationId, leadWeight: v.leadWeight, coReviewers: v.coReviewers })) });
       if (!r.ok) { toast.error(r.error); return; }
       toast.success("Review period opened. Employees were notified.");
       setPeriods(await getReviewPeriods()); setOpen(false); router.push(`/dashboard/human-resources/performance/periods/${r.value}`);
@@ -121,6 +122,10 @@ export function PeriodsClient({ initialPeriods, templates, employees }: { initia
               <Label>Employees <span className="text-destructive">*</span></Label>
               <EmployeePicker employees={employees} value={picked} onChange={setPicked} />
             </div>
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border px-3 py-2 text-xs">
+              <input type="checkbox" className="mt-0.5 h-3.5 w-3.5" checked={reviewersSeeEachOther} onChange={(e) => setReviewersSeeEachOther(e.target.checked)} />
+              <span><span className="font-medium">Reviewers see each other&apos;s scores and comments</span><br /><span className="text-muted-foreground">For reviews with more than one reviewer. Off: each reviewer, the lead too, sees only their own. HR always sees everything.</span></span>
+            </label>
             <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border px-3 py-2 text-xs">
               <input type="checkbox" className="mt-0.5 h-3.5 w-3.5" checked={showReviewerMarks} onChange={(e) => setShowReviewerMarks(e.target.checked)} />
               <span><span className="font-medium">Employees see each reviewer&apos;s marks by name</span><br /><span className="text-muted-foreground">For reviews with more than one reviewer, once completed. Off: employees see only the combined marks and the lead reviewer&apos;s comments. HR always sees everything.</span></span>
