@@ -81,9 +81,10 @@ export async function GET(req: Request, { params }: Props) {
           } catch { /* fall through to catalog */ }
         }
 
-        // Fallback to public catalog image
-        if (!imgUrl && item.productCode) {
-          imgUrl = getProductImageUrl(item.productCode);
+        // Fallback to public catalog image (an OEM item's: the product of its design brand code)
+        const catalogCode = (item.sourcingType === "oem" && item.designBrandCode?.trim()) || item.productCode;
+        if (!imgUrl && catalogCode) {
+          imgUrl = getProductImageUrl(catalogCode);
         }
 
         if (imgUrl) {

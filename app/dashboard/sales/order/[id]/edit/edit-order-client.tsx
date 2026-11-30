@@ -1643,7 +1643,6 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
               <thead className="sticky top-0 z-10 bg-background">
                 <tr className="border-b border-border text-muted-foreground tracking-wider">
                   <th className="text-left align-bottom pb-2 pr-2 w-8 uppercase">#</th>
-                  <th className="text-left align-bottom pb-2 pr-2 w-11 uppercase">Image</th>
                   <th className="text-left align-bottom pb-2 pr-2 w-24 uppercase">Code</th>
                   {showSourcing && (
                     <>
@@ -1653,6 +1652,7 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                     </>
                   )}
                   <th className="text-left align-bottom pb-2 pr-2 uppercase">Description</th>
+                  <th className="text-left align-bottom pb-2 pr-2 w-11 uppercase">Image</th>
                   <th className="text-right align-bottom pb-2 pr-2 w-16 uppercase">Qty</th>
                   <th className="text-left align-bottom pb-2 pr-2 w-14 uppercase">UOM</th>
                   <th className="text-right align-bottom pb-2 pr-2 w-24 uppercase">Unit price</th>
@@ -1861,9 +1861,6 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                     className={`border-b border-border/50 last:border-0 ${isDragging ? "" : "transition-colors"} ${dragOverKey === item._key ? "border-t-2 border-t-primary" : ""} ${color ? color.row : "bg-background"} ${isDragging && dragKey.current === item._key ? "outline-2 outline-primary/40 -outline-offset-1" : ""} ${item._isAdditional ? "text-red-500 dark:text-red-400" : ""}`}
                   >
                     <td className={`py-1.5 pr-2 align-top ${item._isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"} ${color?.border ?? ""}`}><div className="h-7 flex items-center">{item.rowNo}</div></td>
-                    <td className="py-1.5 pr-2 align-top">
-                      <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
-                    </td>
                     <td className="py-1.5 pr-2 align-top">
                       {item._isAdditional ? (
                         // a row added on the SO: its code is typed in and looked up in the product list
@@ -2115,6 +2112,9 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                           {item.cpoDescription}
                         </div>
                       )}
+                    </td>
+                    <td className="py-1.5 pr-2 align-top">
+                      <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
                     </td>
                     <td className="py-1.5 pr-2 align-top">
                       <Input data-row={rowIdx} data-col={qtyCol} value={item.qty} onChange={(e) => updateItem(item._key, {

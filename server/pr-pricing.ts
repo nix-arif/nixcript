@@ -5,6 +5,7 @@
 // was last paid, to that supplier first (lib/procurement/last-price.ts).
 
 import { db } from "@/db";
+import { oemDetails } from "@/lib/procurement/so-oem";
 import { customerPurchaseOrder, organization, salesOrder, salesOrderItem, supplier } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/auth/require-access";
@@ -250,4 +251,21 @@ export async function getPoIntercompanyPreview(input: PoPreviewInput): Promise<P
       return [l.key, { price: b.priced ? priced.lines[i].unitPrice ?? null : null, text: b.text }];
     })),
   };
+}
+
+/** The design brand code of each OEM line (from the sales order), whose product the picture is taken from. */
+export async function getPrDesignCodes(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, string>> {
+  const { orgId } = await requireBuying(true);
+  if (!salesOrderId || lines.length === 0) return {};
+  const soLines = await db.select({
+    productCode: salesOrderItem.productCode, sourceCustomerPoNo: salesOrderItem.sourceCustomerPoNo, sourcingType: salesOrderItem.sourcingType, designBrandCode: salesOrderItem.designBrandCode,
+  }).from(salesOrderItem)
+    .innerJoin(salesOrder, eq(salesOrder.id, salesOrderItem.salesOrderId))
+    .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
+  const out: Record<string, string> = {};
+  for (const l of lines) {
+    const code = oemDetails(soLines, l.productCode, l.cpoNo)?.brandCode;
+    if (code) out[l.key] = code;
+  }
+  return out;
 }

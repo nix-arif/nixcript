@@ -505,7 +505,6 @@ export function SalesOrderDetailClient({
                   <thead>
                     <tr className="bg-muted/50 border-y border-border/60 text-muted-foreground">
                       <th className="text-left align-middle py-1.5 pl-4 pr-3 w-6 text-[10px] tracking-wider font-medium uppercase">#</th>
-                      <th className="text-left align-middle py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">Image</th>
                       <th className="text-left align-middle py-1.5 pr-3 w-20 text-[10px] tracking-wider font-medium uppercase">Code</th>
                       {showSourcing && (
                         <>
@@ -515,6 +514,7 @@ export function SalesOrderDetailClient({
                         </>
                       )}
                       <th className="text-left align-middle py-1.5 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
+                      <th className="text-left align-middle py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">Image</th>
                       <th className="text-right align-middle py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                       <th className="text-left align-middle py-1.5 pr-3 w-12 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                       {(status === "confirmed" || status === "fulfilled") && Object.keys(itemDeliveredQtys).length > 0 && (
@@ -718,9 +718,6 @@ export function SalesOrderDetailClient({
                         rows.push(
                           <tr key={item.id} data-flagged={flagged || undefined} className={cn("border-b border-border/40 last:border-0 transition-colors hover:brightness-[0.97] dark:hover:brightness-110", isApprovalRejected && "opacity-50", color ? color.row : "bg-background", isAdditional ? "text-red-500 dark:text-red-400" : "", flagged && "bg-destructive/15 dark:bg-destructive/25")}>
                             <td className={`py-2 pl-4 pr-3 align-top ${arCls} ${isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"}`}>{item.rowNo}</td>
-                            <td className="py-2 pr-3 align-top">
-                              <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
-                            </td>
                             <td className={`py-2 pr-3 align-top ${arCls}`}>
                               <div className={`font-mono ${isAdditional ? "text-red-500 dark:text-red-400" : "text-muted-foreground"}`}>{item.productCode || "—"}</div>
                               {item.substitutedFromCode && (
@@ -898,6 +895,9 @@ export function SalesOrderDetailClient({
                                   )}
                                 </div>
                               </div>
+                            </td>
+                            <td className="py-2 pr-3 align-top">
+                              <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
                             </td>
                             <td className="py-2 pr-3 align-top">
                               <div className="text-right tabular-nums">{item.qty}</div>

@@ -6,7 +6,7 @@
 // changed with Apply.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
+import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, getPrDesignCodes, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
 import { AccountingInput } from "@/components/ui/accounting-input";
@@ -145,6 +145,24 @@ export function PrPriceNote({ price, cost, currency, onApply, undo, align }: {
 }
 
 /** What each line sells for on its customer PO and sales order, per unit. */
+/** The design brand code of each OEM line, by key: its picture is that product's. */
+export function useDesignCodes(salesOrderId: string | null | undefined, lines: PrSellingLine[]) {
+  const [codes, setCodes] = useState<Record<string, string>>({});
+  const query = JSON.stringify(lines.map((l) => [l.key, l.productCode ?? "", l.cpoNo ?? ""]));
+  const latest = useRef(lines);
+  useEffect(() => { latest.current = lines; });
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      getPrDesignCodes(salesOrderId ?? null, latest.current.map(({ key, productCode, cpoNo }) => ({ key, productCode, cpoNo })))
+        .then((c) => { if (live) setCodes(c); })
+        .catch(() => {});
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [query, salesOrderId]);
+  return codes;
+}
+
 export function useSellingPrices(salesOrderId: string | null | undefined, lines: PrSellingLine[], customerPoIds: string[] = [], organizationId?: string) {
   const [prices, setPrices] = useState<Record<string, PrSellingPrice>>({});
   const latest = useRef(lines);

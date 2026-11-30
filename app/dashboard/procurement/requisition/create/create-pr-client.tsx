@@ -23,10 +23,10 @@ import { useAutoSave, useUserInteracted } from "@/lib/use-auto-save";
 import { AutoSaveStatus } from "@/components/auto-save-status";
 import { useArrowFieldNav } from "@/hooks/use-arrow-field-nav";
 import { getProductByCode } from "@/server/products";
-import { getProductImageUrl } from "@/helper/product-image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext, useDesignCodes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
@@ -73,19 +73,19 @@ function ProductImageCell({
   productCode,
   overrideUrl,
   onReplace,
+  designCode,
 }: {
   productCode: string;
+  /** an OEM line's design brand code: the picture is that product's */
+  designCode?: string;
   overrideUrl?: string;
   onReplace: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
   const [open, setOpen]     = useState(false);
-  const src = overrideUrl || (productCode ? getProductImageUrl(productCode) : "");
+  const code = designCode || productCode;
+  const { src, onImgError, noImage } = useCatalogImageSrc(code, overrideUrl);
 
-  // Reset failed when a fresh override URL arrives (e.g. after user uploads a replacement)
-  useEffect(() => { if (overrideUrl) setFailed(false); }, [overrideUrl]);
-
-  if (!src || failed) {
+  if (noImage) {
     return (
       <button
         type="button"
@@ -107,15 +107,15 @@ function ProductImageCell({
         className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={() => setFailed(true)} />
+        <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>
-          <DialogTitle className="sr-only">{productCode}</DialogTitle>
+          <DialogTitle className="sr-only">{code}</DialogTitle>
           <div className="relative bg-muted/30">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} className="w-full object-contain max-h-[65vh]" alt={productCode} onError={() => { setFailed(true); setOpen(false); }} />
+            <img src={src} className="w-full object-contain max-h-[65vh]" alt={code} onError={() => { onImgError(); setOpen(false); }} />
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -125,7 +125,7 @@ function ProductImageCell({
             </button>
           </div>
           <div className="flex items-center justify-between gap-3 px-4 py-3 border-t">
-            <p className="text-xs text-muted-foreground font-mono truncate min-w-0">{productCode}</p>
+            <p className="text-xs text-muted-foreground font-mono truncate min-w-0">{code}</p>
             <Button
               variant="outline"
               size="sm"
@@ -514,6 +514,12 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
   const dbDescriptions = useDbDescriptionLookup(lines.map((l) => l.productCode ?? ""));
   const dbDescriptionOf = (code?: string | null) => dbDescriptions.get((code ?? "").trim().toLowerCase());
 
+  // an OEM line's picture comes from its design brand code
+  const designCodes = useDesignCodes(
+    prType === "customer_order" ? linkedSoId : null,
+    lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo })),
+  );
+
   const selling = useSellingPrices(
     prType === "customer_order" ? linkedSoId : null,
     lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo })),
@@ -850,9 +856,9 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
             <thead>
               <tr className="bg-muted/40 border-y border-border/60 text-muted-foreground">
                 <th className="text-left py-1.5 pl-3 pr-3 w-8 text-[10px] tracking-wider font-medium uppercase">#</th>
-                <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
                 <th className="text-left py-1.5 pr-3 min-w-26 text-[10px] tracking-wider font-medium uppercase">Code</th>
                 <th className="text-left py-1.5 min-w-36 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
+                <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                 <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">Selling price (CPO / SO)</th>
@@ -877,32 +883,6 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                 const renderLineRow = (line: LineItem) => (
                   <tr key={line._key} className="group align-top hover:bg-muted/20 transition-colors">
                     <td className="px-3 py-2.5 text-muted-foreground">{line.rowNo}</td>
-                    <td data-label="Image" className="px-2 py-1.5">
-                      <div className="flex flex-col gap-0.5 items-start">
-                        {line._imageUploading ? (
-                          <div className="w-9 h-9 flex items-center justify-center rounded border border-border">
-                            <span className="text-[10px] text-muted-foreground animate-pulse">…</span>
-                          </div>
-                        ) : (
-                          <ProductImageCell
-                            productCode={line.productCode ?? ""}
-                            overrideUrl={line._imagePresignedUrl ?? undefined}
-                            onReplace={() => triggerImageUpload(line._key)}
-                          />
-                        )}
-                        {!line._imageUploading && (
-                          line._imagePresignedUrl ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                              <UploadIcon className="w-3 h-3 shrink-0" />uploaded
-                            </span>
-                          ) : line.productCode ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60">
-                              <DatabaseIcon className="w-3 h-3 shrink-0" />from catalog
-                            </span>
-                          ) : null
-                        )}
-                      </div>
-                    </td>
                     <td data-label="Code" className="px-2 py-1.5">
                       <Input
                         value={line.productCode ?? ""}
@@ -967,6 +947,33 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         rowNo={line.rowNo} description={line.description} db={dbDescriptionOf(line.productCode)} cpo={selling[line._key]?.cpoDescription}
                         onUseDb={(db) => setLine(line._key, { description: db, _descriptionSource: "catalog" })}
                       />
+                    </td>
+                    <td data-label="Image" className="px-2 py-1.5">
+                      <div className="flex flex-col gap-0.5 items-start">
+                        {line._imageUploading ? (
+                          <div className="w-9 h-9 flex items-center justify-center rounded border border-border">
+                            <span className="text-[10px] text-muted-foreground animate-pulse">…</span>
+                          </div>
+                        ) : (
+                          <ProductImageCell
+                            designCode={designCodes[line._key]}
+                            productCode={line.productCode ?? ""}
+                            overrideUrl={line._imagePresignedUrl ?? undefined}
+                            onReplace={() => triggerImageUpload(line._key)}
+                          />
+                        )}
+                        {!line._imageUploading && (
+                          line._imagePresignedUrl ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
+                              <UploadIcon className="w-3 h-3 shrink-0" />uploaded
+                            </span>
+                          ) : line.productCode ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60">
+                              <DatabaseIcon className="w-3 h-3 shrink-0" />from catalog
+                            </span>
+                          ) : null
+                        )}
+                      </div>
                     </td>
                     <td data-label="Qty" className="px-2 py-1.5">
                       <Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs text-center" />

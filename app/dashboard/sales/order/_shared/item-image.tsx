@@ -1,8 +1,9 @@
 "use client";
 
 // A sales order item's picture, from the public product images on R2 (helper/product-image.ts). An OEM
-// item is made like its design code's product, so that photo is tried first, then the item's own code,
-// each in the file types images are uploaded as. Click to see it larger.
+// item is made like its design brand code's product, so its picture is that one's (never the emboss
+// code's); any other item's is its own code's. Each file type images are uploaded as is tried. Click to
+// see it larger.
 
 import { useState } from "react";
 import { XIcon } from "lucide-react";
@@ -12,7 +13,8 @@ import { getProductImageUrl } from "@/helper/product-image";
 const EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
 
 export function SoItemImage({ productCode, designCode }: { productCode?: string | null; designCode?: string | null }) {
-  const codes = [...new Set([designCode?.trim(), productCode?.trim()].filter((c): c is string => !!c))];
+  const code = designCode?.trim() || productCode?.trim();
+  const codes = code ? [code] : [];
   // keyed by the codes: a changed code starts the search again
   return <ImageSearch key={codes.join("\n")} codes={codes} />;
 }

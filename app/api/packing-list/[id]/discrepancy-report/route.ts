@@ -441,7 +441,9 @@ function buildIssueItems(
           url: inspectionMediaShareUrl(ctx.baseUrl, p.id),
           filename: inspectionMediaFilename(ctx.packingListNo, item.rowNo, kind, idx + 1, p.imageKey),
         }));
-      const catalogImageUrl = item.productCode ? getProductImageUrl(item.productCode) || null : null;
+      // an item with a design brand code (OEM) is pictured by that product
+      const catalogCode = item.designBrandCode?.trim() || item.productCode;
+      const catalogImageUrl = catalogCode ? getProductImageUrl(catalogCode) || null : null;
       return {
         poLabel: poLabelById.get(item.purchaseOrderId) ?? item.purchaseOrderId,
         poLineNo: item.purchaseOrderItemId ? (poLineNoById.get(item.purchaseOrderItemId) ?? null) : null,

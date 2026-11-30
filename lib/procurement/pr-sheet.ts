@@ -1,99 +1,185 @@
-// The rows of a purchase requisition's spreadsheet download: its lines with what they sell for and cost,
-// and (for a user who may see it) the profit calculation. Pure: the page writes them with the xlsx library.
+// The Excel download of a purchase requisition. Trading lines and OEM lines have their own columns, so a
+// requisition with both gets a sheet for each; every sheet ends with its total cost. Pure: the route
+// (app/api/purchase-requisition/[id]/spreadsheet) fetches the data and the pictures.
 
+import ExcelJS from "exceljs";
 import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procurement/profit";
 
+export type PrSheetImage = { buffer: Uint8Array; extension: "jpeg" | "png" | "gif"; width: number; height: number };
+
 export type PrSheetLine = {
-  rowNo: number;
+  /** the number in the "No" column */
+  no: number;
+  oem?: { brandName?: string | null; brandCode?: string | null; embossCode?: string | null } | null;
   productCode?: string | null;
   description?: string | null;
   qty?: string | null;
   uom?: string | null;
-  supplier?: string | null;
-  customerPoNo?: string | null;
-  customer?: string | null;
-  currency?: string | null;
   cost?: string | null; // estimated unit cost
-  /** unit selling prices, when the user may see them */
-  cpo?: { price: string; currency: string } | null;
-  so?: { price: string } | null;
+  currency?: string | null;
+  image?: PrSheetImage | null;
+  /** a picture that exists but can't be put in the sheet: linked instead */
+  imageUrl?: string | null;
 };
-
-export type Cell = string | number;
-/** `counts`: columns holding row numbers and quantities; every other number is an amount or a rate */
-export type Sheet = { name: string; rows: Cell[][]; widths: number[]; counts: number[] };
 
 const num = (v: string | null | undefined) => parseFloat(String(v ?? "").replace(/,/g, "")) || 0;
 const money = (n: number) => Math.round(n * 100) / 100;
+const IMAGE_PX = 76;
+const THIN: Partial<ExcelJS.Borders> = {
+  top: { style: "thin", color: { argb: "FFBFBFBF" } }, bottom: { style: "thin", color: { argb: "FFBFBFBF" } },
+  left: { style: "thin", color: { argb: "FFBFBFBF" } }, right: { style: "thin", color: { argb: "FFBFBFBF" } },
+};
+const amountFormat = (currency: string) => `"${currency.replace(/"/g, "")}" #,##0.00`;
 
-export function prSheets(input: {
+type Column = { header: string; width: number; value: (l: PrSheetLine) => string | number };
+
+const NO: Column = { header: "No", width: 6, value: (l) => l.no };
+const SHARED: Column[] = [
+  { header: "Description", width: 52, value: (l) => l.description ?? "" },
+  { header: "Product Image", width: 14, value: () => "" },
+  { header: "Qty", width: 8, value: (l) => num(l.qty) || 1 },
+  { header: "UOM", width: 8, value: (l) => l.uom ?? "" },
+  { header: "Est Unit Cost", width: 18, value: (l) => num(l.cost) },
+  { header: "Total Cost", width: 18, value: (l) => money((num(l.qty) || 1) * num(l.cost)) },
+];
+const TRADING: Column[] = [NO, { header: "Code", width: 18, value: (l) => l.productCode ?? "" }, ...SHARED];
+const OEM: Column[] = [
+  NO,
+  { header: "Design Brand Name", width: 20, value: (l) => l.oem?.brandName ?? "" },
+  { header: "Design Brand Code", width: 20, value: (l) => l.oem?.brandCode ?? "" },
+  { header: "Emboss Code", width: 18, value: (l) => l.oem?.embossCode || l.productCode || "" },
+  ...SHARED,
+];
+
+function addLines(workbook: ExcelJS.Workbook, name: string, columns: Column[], details: [string, string][], lines: PrSheetLine[], notes?: string | null) {
+  const sheet = workbook.addWorksheet(name, { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
+  sheet.columns = columns.map((c) => ({ width: c.width }));
+  sheet.addRow(["PURCHASE REQUISITION"]).font = { bold: true, size: 14 };
+  for (const [label, value] of details) {
+    const row = sheet.addRow([]);
+    row.getCell(1).value = label;
+    row.getCell(1).font = { bold: true };
+    // beside the first two columns, so a long value isn't cut off by the narrow "No" column
+    row.getCell(3).value = value;
+    sheet.mergeCells(row.number, 1, row.number, 2);
+  }
+  sheet.addRow([]);
+
+  const at = (header: string) => columns.findIndex((c) => c.header === header) + 1;
+  const head = sheet.addRow(columns.map((c) => c.header));
+  head.eachCell((cell) => {
+    cell.font = { bold: true };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8E8E8" } };
+    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    cell.border = THIN;
+  });
+  sheet.views = [{ state: "frozen", ySplit: head.number }];
+
+  const letter = (column: number) => sheet.getColumn(column).letter;
+  const qty = at("Qty"), cost = at("Est Unit Cost"), total = at("Total Cost"), picture = at("Product Image");
+  const totals: Record<string, number> = {};
+  lines.forEach((line) => {
+    const row = sheet.addRow(columns.map((c) => c.value(line)));
+    const currency = line.currency || "MYR";
+    const amount = money((num(line.qty) || 1) * num(line.cost));
+    totals[currency] = (totals[currency] ?? 0) + amount;
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cell.border = THIN;
+      cell.alignment = { vertical: "top", wrapText: true };
+    });
+    row.getCell(cost).numFmt = amountFormat(currency);
+    row.getCell(total).numFmt = amountFormat(currency);
+    row.getCell(total).value = { formula: `${letter(qty)}${row.number}*${letter(cost)}${row.number}`, result: amount };
+    if (line.image) {
+      const { buffer, extension, width, height } = line.image;
+      const scale = Math.min(IMAGE_PX / width, IMAGE_PX / height);
+      // exceljs's Buffer type doesn't line up with Node's
+      const id = workbook.addImage({ buffer: buffer as unknown as ExcelJS.Buffer, extension });
+      sheet.addImage(id, { tl: { col: picture - 1 + 0.1, row: row.number - 1 + 0.05 }, ext: { width: Math.round(width * scale), height: Math.round(height * scale) } });
+      row.height = 62;
+    } else if (line.imageUrl) {
+      row.getCell(picture).value = { text: "View image", hyperlink: line.imageUrl };
+      row.getCell(picture).font = { color: { argb: "FF1D4ED8" }, underline: true };
+    }
+  });
+
+  const first = head.number + 1, last = head.number + lines.length;
+  const currencies = Object.keys(totals);
+  for (const currency of currencies) {
+    const row = sheet.addRow([]);
+    row.getCell(cost).value = currencies.length > 1 ? `Total ${currency}` : "Total";
+    row.getCell(cost).alignment = { horizontal: "right" };
+    // one currency: a live sum; several can't be added together, so each gets its own figure
+    row.getCell(total).value = currencies.length === 1
+      ? { formula: `SUM(${letter(total)}${first}:${letter(total)}${last})`, result: money(totals[currency]) }
+      : money(totals[currency]);
+    row.getCell(total).numFmt = amountFormat(currency);
+    for (const c of [cost, total]) {
+      row.getCell(c).font = { bold: true };
+      row.getCell(c).border = THIN;
+    }
+  }
+  if (notes?.trim()) {
+    sheet.addRow([]);
+    const row = sheet.addRow(["Notes"]);
+    row.font = { bold: true };
+    sheet.addRow([notes.trim()]);
+  }
+}
+
+export function prWorkbook(input: {
   /** label and value pairs printed above the lines */
   details: [string, string][];
   lines: PrSheetLine[];
-  expenses: Expense[];
-  rates: Rates;
   notes?: string | null;
-  /** absent: the user may not see the profit */
-  profit?: { lines: ProfitLine[]; discountShare: number } | null;
-}): Sheet[] {
-  const { lines } = input;
-  const withSelling = lines.some((l) => l.cpo || l.so);
+  /** the internal calculation; left out of a file meant for one supplier */
+  costs?: {
+    expenses: Expense[];
+    rates: Rates;
+    /** absent: the user may not see the profit */
+    profit?: { lines: ProfitLine[]; discountShare: number } | null;
+  } | null;
+}): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  // the totals are formulas: have Excel work them out as the file opens
+  workbook.calcProperties.fullCalcOnLoad = true;
+  const trading = input.lines.filter((l) => !l.oem);
+  const oem = input.lines.filter((l) => l.oem);
+  if (trading.length > 0 || oem.length === 0) addLines(workbook, oem.length ? "Trading" : "Requisition", TRADING, input.details, trading, input.notes);
+  if (oem.length > 0) addLines(workbook, trading.length ? "OEM" : "Requisition", OEM, input.details, oem, input.notes);
+  if (!input.costs) return workbook;
 
-  const header = ["#", "Code", "Description", "Qty", "UOM", "Preferred Supplier", "Customer PO", "Customer"];
-  if (withSelling) header.push("CPO Price / Unit", "CPO Currency", "CPO Price x Qty", "SO Price / Unit (MYR)", "SO Price x Qty (MYR)");
-  header.push("Cost Currency", "Est. Unit Cost", "Total Cost");
+  const { expenses, rates, profit } = input.costs;
+  const foreign = [...new Set(input.lines.map((l) => l.currency || "MYR").filter((c) => c !== "MYR"))];
+  if (!profit && expenses.length === 0 && foreign.length === 0) return workbook;
 
-  const totals: Record<string, number> = {};
-  const body = lines.map((l) => {
-    const qty = num(l.qty) || 1;
-    const currency = l.currency || "MYR";
-    const total = qty * num(l.cost);
-    totals[currency] = (totals[currency] ?? 0) + total;
-    const row: Cell[] = [l.rowNo, l.productCode ?? "", l.description ?? "", qty, l.uom ?? "", l.supplier ?? "", l.customerPoNo ?? "", l.customer ?? ""];
-    if (withSelling) {
-      row.push(
-        l.cpo ? num(l.cpo.price) : "", l.cpo?.currency ?? "", l.cpo ? money(num(l.cpo.price) * qty) : "",
-        l.so ? num(l.so.price) : "", l.so ? money(num(l.so.price) * qty) : "",
-      );
-    }
-    row.push(currency, num(l.cost), money(total));
-    return row;
-  });
-
-  const rows: Cell[][] = [["PURCHASE REQUISITION"], [], ...input.details, [], header, ...body, []];
-  for (const [currency, total] of Object.entries(totals)) {
-    const row: Cell[] = new Array(header.length).fill("");
-    row[header.length - 3] = currency;
-    row[header.length - 2] = "Total";
-    row[header.length - 1] = money(total);
-    rows.push(row);
+  const sheet = workbook.addWorksheet(profit ? "Profit" : "Costs");
+  sheet.columns = [{ width: 56 }, { width: 18 }];
+  const heading = (text: string) => { sheet.addRow([text]).font = { bold: true }; };
+  const line = (label: string, value: string | number) => {
+    const row = sheet.addRow([label, value]);
+    row.getCell(2).alignment = { horizontal: "right" };
+    if (typeof value === "number") row.getCell(2).numFmt = "#,##0.00##";
+  };
+  heading("EXCHANGE RATES");
+  if (foreign.length === 0) sheet.addRow(["None: every cost is in MYR"]);
+  for (const c of foreign) line(`1 ${c} = MYR`, num(rates[c]) || "not entered");
+  sheet.addRow([]);
+  heading("MISCELLANEOUS EXPENSES (MYR)");
+  if (expenses.length === 0) sheet.addRow(["None"]);
+  for (const e of expenses) line(e.description || "Expense", num(e.amount));
+  if (profit) {
+    const p = prProfit(profit.lines, profit.discountShare, expenses, rates);
+    sheet.addRow([]);
+    heading("PROFIT (MYR, before SST)");
+    line(profit.discountShare > 0 ? `Selling (sales order, after its ${money(profit.discountShare * 100)}% discount)` : "Selling (sales order)", money(p.selling));
+    line("Purchase cost", p.cost === null ? "—" : money(p.cost));
+    line("Miscellaneous expenses", money(p.misc));
+    line("Profit", p.profit === null ? "—" : money(p.profit));
+    line("Margin %", p.margin === null ? "—" : money(p.margin));
+    if (p.missingRates.length) sheet.addRow([`Enter the exchange rate for ${p.missingRates.join(", ")} to see the profit.`]);
+    if (p.uncosted.length) sheet.addRow([`No cost yet on row ${p.uncosted.join(", ")}: the profit is overstated.`]);
+    if (p.unpriced.length) sheet.addRow([`Not on the sales order, row ${p.unpriced.join(", ")}: cost counted, no selling price.`]);
   }
-  if (input.notes?.trim()) rows.push([], ["Notes", input.notes.trim()]);
-  const widthOf: Record<string, number> = { "#": 14, Code: 22, Description: 50, Qty: 8, UOM: 8, "Preferred Supplier": 34, Customer: 24 };
-  const sheets: Sheet[] = [{ name: "Requisition", rows, widths: header.map((h) => widthOf[h] ?? 18), counts: [header.indexOf("#"), header.indexOf("Qty")] }];
-
-  const foreign = Object.keys(totals).filter((c) => c !== "MYR");
-  if (!input.profit && input.expenses.length === 0 && foreign.length === 0) return sheets;
-
-  const calc: Cell[][] = [["EXCHANGE RATES"]];
-  if (foreign.length === 0) calc.push(["None: every cost is in MYR"]);
-  for (const c of foreign) calc.push([`1 ${c} = MYR`, num(input.rates[c]) || "not entered"]);
-  calc.push([], ["MISCELLANEOUS EXPENSES (MYR)"]);
-  if (input.expenses.length === 0) calc.push(["None"]);
-  for (const e of input.expenses) calc.push([e.description || "Expense", num(e.amount)]);
-
-  if (input.profit) {
-    const p = prProfit(input.profit.lines, input.profit.discountShare, input.expenses, input.rates);
-    calc.push([], ["PROFIT (MYR, before SST)"]);
-    calc.push([input.profit.discountShare > 0 ? `Selling (sales order, after its ${money(input.profit.discountShare * 100)}% discount)` : "Selling (sales order)", money(p.selling)]);
-    calc.push(["Purchase cost", p.cost === null ? "—" : money(p.cost)]);
-    calc.push(["Miscellaneous expenses", money(p.misc)]);
-    calc.push(["Profit", p.profit === null ? "—" : money(p.profit)]);
-    calc.push(["Margin %", p.margin === null ? "—" : money(p.margin)]);
-    if (p.missingRates.length) calc.push([`Enter the exchange rate for ${p.missingRates.join(", ")} to see the profit.`]);
-    if (p.uncosted.length) calc.push([`No cost yet on row ${p.uncosted.join(", ")}: the profit is overstated.`]);
-    if (p.unpriced.length) calc.push([`Not on the sales order, row ${p.unpriced.join(", ")}: cost counted, no selling price.`]);
-  }
-  sheets.push({ name: input.profit ? "Profit" : "Costs", rows: calc, widths: [52, 18], counts: [] });
-  return sheets;
+  return workbook;
 }

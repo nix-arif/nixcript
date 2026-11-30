@@ -9,7 +9,6 @@ import { navigateBack, navigateBackAfterDelete } from "@/hooks/use-back";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { getProductImageUrl } from "@/helper/product-image";
 import {
   submitPurchaseRequisition,
   approvePurchaseRequisition,
@@ -30,18 +29,19 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext, useDesignCodes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
-import { prSheets } from "@/lib/procurement/pr-sheet";
-import { getPrSellingPrices, getPrProfitContext } from "@/server/pr-pricing";
+import { NO_SUPPLIER, supplierKey } from "@/lib/procurement/pr-supplier";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
 import {
   ArrowLeftIcon, PencilIcon, TrashIcon, SendIcon, CheckIcon, XIcon, PlusIcon, LinkIcon, ImageIcon,
-  DatabaseIcon, ShoppingCartIcon, LayersIcon, Undo2Icon, FileSpreadsheetIcon,
+  DatabaseIcon, ShoppingCartIcon, LayersIcon, Undo2Icon, FileSpreadsheetIcon, ChevronDownIcon,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useArrowFieldNav } from "@/hooks/use-arrow-field-nav";
@@ -171,15 +171,14 @@ function SupplierCell({
 
 // ── Read-only image thumbnail ─────────────────────────────────────────────────
 
-function ItemImageThumb({ imageUrl, productCode }: { imageUrl: string | null; productCode?: string | null }) {
+function ItemImageThumb({ imageUrl, productCode, designCode }: { imageUrl: string | null; productCode?: string | null; designCode?: string }) {
   const [open, setOpen]   = useState(false);
-  const [failed, setFailed] = useState(false);
 
-  // Custom uploaded image takes priority; otherwise fall back to public catalog URL.
-  const catalogSrc = productCode ? getProductImageUrl(productCode) : "";
-  const src = imageUrl || catalogSrc;
+  // Custom uploaded image takes priority; otherwise the catalog picture, an OEM line's by its design brand code.
+  const code = designCode || productCode || "";
+  const { src, onImgError, noImage } = useCatalogImageSrc(code, imageUrl ?? undefined);
 
-  if (!src || failed) {
+  if (noImage) {
     return <span className="text-muted-foreground">—</span>;
   }
 
@@ -192,18 +191,18 @@ function ItemImageThumb({ imageUrl, productCode }: { imageUrl: string | null; pr
         title="View image"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={() => setFailed(true)} />
+        <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>
-          <DialogTitle className="sr-only">{productCode ?? "Image"}</DialogTitle>
+          <DialogTitle className="sr-only">{code || "Image"}</DialogTitle>
           <div className="relative bg-muted/30">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={src}
               className="w-full object-contain max-h-[65vh]"
-              alt={productCode ?? ""}
-              onError={() => { setFailed(true); setOpen(false); }}
+              alt={code}
+              onError={() => { onImgError(); setOpen(false); }}
             />
             <button
               type="button"
@@ -214,7 +213,7 @@ function ItemImageThumb({ imageUrl, productCode }: { imageUrl: string | null; pr
             </button>
           </div>
           <div className="px-4 py-3 border-t">
-            <p className="text-xs text-muted-foreground font-mono truncate">{productCode ?? ""}</p>
+            <p className="text-xs text-muted-foreground font-mono truncate">{code}</p>
           </div>
         </DialogContent>
       </Dialog>
@@ -485,6 +484,14 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   const dbDescriptions = useDbDescriptionLookup((editing ? lines : pr.items).map((l) => l.productCode ?? ""));
   const dbDescriptionOf = (code?: string | null) => dbDescriptions.get((code ?? "").trim().toLowerCase());
 
+  // an OEM line's picture comes from its design brand code
+  const designCodes = useDesignCodes(
+    pr.salesOrderId,
+    editing
+      ? lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo }))
+      : pr.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.cpoNo })),
+  );
+
   const selling = useSellingPrices(
     pr.salesOrderId,
     editing
@@ -522,49 +529,25 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   const displayItems = editing ? lines : pr.items;
 
   const [downloading, setDownloading] = useState(false);
-  // The saved requisition as a spreadsheet. Selling prices and profit are asked for afresh, so they follow
-  // what this user may see and are never missing because the page was still loading them.
-  async function handleDownloadSpreadsheet() {
+  // the saved requisition's preferred suppliers, each downloadable on its own
+  const suppliers = [...pr.items.reduce((found, i) => {
+    const key = supplierKey(i);
+    const entry = found.get(key) ?? { key, name: key === NO_SUPPLIER ? "No preferred supplier" : i.preferredSupplierName ?? "Supplier", count: 0 };
+    entry.count += 1;
+    return found.set(key, entry);
+  }, new Map<string, { key: string; name: string; count: number }>()).values()];
+
+  async function downloadSpreadsheet(supplier?: string) {
     setDownloading(true);
     try {
-      const [sold, context, XLSX] = await Promise.all([
-        getPrSellingPrices(pr.salesOrderId, pr.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.cpoNo }))),
-        getPrProfitContext(pr.salesOrderId),
-        import("xlsx"),
-      ]);
-      const sheets = prSheets({
-        details: [
-          ["PR No", pr.prNo],
-          ["Date", fmtDate(pr.createdAt)],
-          ["Status", PR_STATUS[pr.status]?.label ?? pr.status],
-          ["Sales Order", pr.salesOrderNo ?? "—"],
-          ["Requested By", pr.requestedByName ?? "—"],
-          ["Approved By", pr.approvedByName ?? "—"],
-        ],
-        lines: pr.items.map((i) => ({
-          rowNo: i.rowNo, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom,
-          supplier: i.preferredSupplierName, customerPoNo: i.cpoNo, customer: i.customerOrganization || i.customerName,
-          currency: i.currency, cost: i.estimatedUnitCost, cpo: sold[i.id]?.cpo, so: sold[i.id]?.so,
-        })),
-        expenses: pr.miscExpenses ?? [],
-        rates: pr.exchangeRates ?? {},
-        notes: pr.notes,
-        profit: context.canSeeProfit && pr.salesOrderId ? {
-          discountShare: context.discountShare,
-          lines: pr.items.map((i) => ({ rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, currency: i.currency, selling: sold[i.id]?.so ? Number(sold[i.id].so!.price) : sold[i.id]?.onSo ? 0 : null })),
-        } : null,
-      });
-      const wb = XLSX.utils.book_new();
-      for (const sheet of sheets) {
-        const ws = XLSX.utils.aoa_to_sheet(sheet.rows);
-        ws["!cols"] = sheet.widths.map((wch) => ({ wch }));
-        for (const address of Object.keys(ws)) {
-          const cell = ws[address];
-          if (cell?.t === "n" && !sheet.counts.includes(XLSX.utils.decode_cell(address).c)) cell.z = "#,##0.00##";
-        }
-        XLSX.utils.book_append_sheet(wb, ws, sheet.name);
-      }
-      XLSX.writeFile(wb, `Purchase Requisition - ${pr.prNo.replace(/[\\/:*?"<>|]/g, "-")}.xlsx`);
+      const res = await fetch(`/api/purchase-requisition/${pr.id}/spreadsheet${supplier ? `?supplier=${encodeURIComponent(supplier)}` : ""}`);
+      if (!res.ok) throw new Error(await res.text() || "Couldn't make the spreadsheet");
+      const named = res.headers.get("content-disposition")?.match(/filename\*=UTF-8''([^;]+)/)?.[1];
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = named ? decodeURIComponent(named) : `${pr.prNo}.xlsx`;
+      link.click();
+      URL.revokeObjectURL(link.href);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't make the spreadsheet");
     } finally {
@@ -583,9 +566,25 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
             {!editing && (
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={handleDownloadSpreadsheet} disabled={downloading}>
-                <FileSpreadsheetIcon className="w-3.5 h-3.5" /> {downloading ? "Preparing…" : "Spreadsheet"}
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="gap-1.5" disabled={downloading}>
+                    <FileSpreadsheetIcon className="w-3.5 h-3.5" /> {downloading ? "Preparing…" : "Spreadsheet"}
+                    <ChevronDownIcon className="w-3.5 h-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-80">
+                  <DropdownMenuItem onSelect={() => downloadSpreadsheet()}>All items ({pr.items.length})</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">By preferred supplier</DropdownMenuLabel>
+                  {suppliers.map((s) => (
+                    <DropdownMenuItem key={s.key} onSelect={() => downloadSpreadsheet(s.key)} className="items-start justify-between gap-3">
+                      <span className="min-w-0 break-words">{s.name}</span>
+                      <span className="shrink-0 tabular-nums text-muted-foreground">{s.count}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {canEdit && !editing && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditing(true)}>
@@ -712,9 +711,9 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
             <thead>
               <tr className="bg-muted/40 border-y border-border/60 text-muted-foreground">
                 <th className="text-left py-1.5 pl-3 pr-3 w-8 text-[10px] tracking-wider font-medium uppercase">#</th>
-                <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
                 <th className="text-left py-1.5 pr-3 min-w-26 text-[10px] tracking-wider font-medium uppercase">Code</th>
                 <th className="text-left py-1.5 min-w-36 pr-3 text-[10px] tracking-wider font-medium uppercase">Description</th>
+                <th className="text-left py-1.5 pr-3 w-14 text-[10px] tracking-wider font-medium uppercase">Image</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                 <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">Selling price (CPO / SO)</th>
@@ -742,20 +741,6 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 const renderEditRow = (line: EditLine) => (
                   <tr key={line._key} className="group align-top hover:bg-muted/20 transition-colors">
                     <td className="px-3 py-2 text-muted-foreground">{line.rowNo}</td>
-                    <td data-label="Image" className="px-3 py-2">
-                      <div className="flex flex-col gap-0.5 items-start">
-                        <ItemImageThumb imageUrl={line._imageUrl ?? null} productCode={line.productCode} />
-                        {line._imageUrl ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                            <ImageIcon className="w-3 h-3 shrink-0" />uploaded
-                          </span>
-                        ) : line.productCode ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60">
-                            <DatabaseIcon className="w-3 h-3 shrink-0" />from catalog
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
                     <td data-label="Code" className="px-2 py-1.5">
                       <Input value={line.productCode ?? ""} onChange={(e) => setLine(line._key, { productCode: e.target.value })} onBlur={(e) => handleProductCodeBlur(line._key, e.target.value)} className="h-7 text-xs" placeholder="Code" />
                     </td>
@@ -777,6 +762,20 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         rowNo={line.rowNo} description={line.description} db={dbDescriptionOf(line.productCode)} cpo={selling[line._key]?.cpoDescription}
                         onUseDb={(db) => setLine(line._key, { description: db, _descriptionSource: "catalog" })}
                       />
+                    </td>
+                    <td data-label="Image" className="px-3 py-2">
+                      <div className="flex flex-col gap-0.5 items-start">
+                        <ItemImageThumb imageUrl={line._imageUrl ?? null} productCode={line.productCode} designCode={designCodes[line._key]} />
+                        {line._imageUrl ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
+                            <ImageIcon className="w-3 h-3 shrink-0" />uploaded
+                          </span>
+                        ) : line.productCode ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60">
+                            <DatabaseIcon className="w-3 h-3 shrink-0" />from catalog
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
                     <td data-label="Qty" className="px-2 py-1.5"><Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs" /></td>
                     <td data-label="UOM" className="px-2 py-1.5"><Input value={line.uom ?? ""} onChange={(e) => setLine(line._key, { uom: e.target.value })} className="h-7 text-xs" /></td>
@@ -811,16 +810,6 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                   return (
                     <tr key={item.id} className="align-top hover:bg-muted/20 transition-colors">
                       <td className="px-3 py-2.5 text-muted-foreground">{item.rowNo}</td>
-                      <td data-label="Image" className="px-3 py-2.5">
-                        <div className="flex flex-col gap-0.5 items-start">
-                          <ItemImageThumb imageUrl={item.imageUrl} productCode={item.productCode} />
-                          {item.imageUrl ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><ImageIcon className="w-3 h-3 shrink-0" />uploaded</span>
-                          ) : item.productCode ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60"><DatabaseIcon className="w-3 h-3 shrink-0" />from catalog</span>
-                          ) : null}
-                        </div>
-                      </td>
                       <td data-label="Code" className="px-3 py-2.5 font-mono text-muted-foreground">{item.productCode || "—"}</td>
                       <td data-label="Description" data-wide className="px-3 py-2.5">
                         {(item.cpoNo || item.customerName || item.customerOrganization) && (
@@ -837,6 +826,16 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         {item.isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
                         {item.editedBy && item.descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{item.editedBy} edited</span>}
                         <DescriptionNotes rowNo={item.rowNo} description={item.description} db={dbDescriptionOf(item.productCode)} cpo={selling[item.id]?.cpoDescription} />
+                      </td>
+                      <td data-label="Image" className="px-3 py-2.5">
+                        <div className="flex flex-col gap-0.5 items-start">
+                          <ItemImageThumb imageUrl={item.imageUrl} productCode={item.productCode} designCode={designCodes[item.id]} />
+                          {item.imageUrl ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><ImageIcon className="w-3 h-3 shrink-0" />uploaded</span>
+                          ) : item.productCode ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60"><DatabaseIcon className="w-3 h-3 shrink-0" />from catalog</span>
+                          ) : null}
+                        </div>
                       </td>
                       <td data-label="Qty" className="px-3 py-2.5 tabular-nums">{item.qty}</td>
                       <td data-label="UOM" className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
