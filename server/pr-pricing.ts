@@ -6,7 +6,7 @@
 
 import { db } from "@/db";
 import { oemDetails, soLineFor } from "@/lib/procurement/so-oem";
-import { customerPurchaseOrder, organization, salesOrder, salesOrderItem, supplier } from "@/db/schema";
+import { customerPurchaseOrder, organization, organizationProfile, salesOrder, salesOrderItem, supplier } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/auth/require-access";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
@@ -258,9 +258,14 @@ export type PrSoDetails = {
   brandName: string | null; brandCode: string | null; embossCode: string | null;
   /** who changed the description on the customer PO, and on the sales order */
   cpoEditedBy: string | null; soEditedBy: string | null;
+  /** the tags the sales order shows under the code */
+  code: {
+    fromQuotation: boolean; fromCpo: boolean; cpoEditedBy: string | null; soEditedBy: string | null;
+    substitutedFromCode: string | null; sourcingType: "trading" | "oem" | null;
+  };
 };
 
-/** What each line takes from its sales order line, by key: OEM design details and who edited the description. */
+/** What each line takes from its sales order line, by key: OEM design details and the tags on its code and description. */
 export async function getPrSoDetails(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, PrSoDetails>> {
   const { orgId } = await requireBuying(true);
   if (!salesOrderId || lines.length === 0) return {};
@@ -268,16 +273,29 @@ export async function getPrSoDetails(salesOrderId: string | null, lines: PrSelli
     productCode: salesOrderItem.productCode, sourceCustomerPoNo: salesOrderItem.sourceCustomerPoNo, sourcingType: salesOrderItem.sourcingType, designBrandCode: salesOrderItem.designBrandCode,
     designBrandName: salesOrderItem.designBrandName, privateLabelCode: salesOrderItem.privateLabelCode,
     descriptionSource: salesOrderItem.descriptionSource, editedBy: salesOrderItem.editedBy, soEditedBy: salesOrderItem.soEditedBy,
+    codeSource: salesOrderItem.codeSource, substitutedFromCode: salesOrderItem.substitutedFromCode,
   }).from(salesOrderItem)
     .innerJoin(salesOrder, eq(salesOrder.id, salesOrderItem.salesOrderId))
     .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
+  // a trading company's sales orders show no sourcing
+  const [profile] = await db.select({ businessType: organizationProfile.businessType }).from(organizationProfile).where(eq(organizationProfile.organizationId, orgId));
+  const showSourcing = (profile?.businessType ?? "trading") !== "trading";
   const out: Record<string, PrSoDetails> = {};
   for (const l of lines) {
     const line = soLineFor(soLines, l.productCode, l.cpoNo);
     if (!line) continue;
     const oem = oemDetails(soLines, l.productCode, l.cpoNo);
     const sources = (line.descriptionSource as string[] | null) ?? [];
+    const codeSources = (line.codeSource as string[] | null) ?? [];
     out[l.key] = {
+      code: {
+        fromQuotation: codeSources.includes("quotation"),
+        fromCpo: codeSources.includes("cpo"),
+        cpoEditedBy: codeSources.includes("user") ? line.editedBy || "?" : null,
+        soEditedBy: codeSources.includes("so") ? line.soEditedBy || "?" : null,
+        substitutedFromCode: line.substitutedFromCode || null,
+        sourcingType: showSourcing ? (line.sourcingType as "trading" | "oem" | null) : null,
+      },
       brandName: oem?.brandName ?? null, brandCode: oem?.brandCode ?? null, embossCode: oem?.embossCode ?? null,
       cpoEditedBy: sources.includes("user") ? line.editedBy || "?" : null,
       soEditedBy: sources.includes("so") ? line.soEditedBy || "?" : null,

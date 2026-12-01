@@ -1,5 +1,6 @@
 "use client";
 
+import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { navigateBack } from "@/hooks/use-back";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -72,7 +73,7 @@ function ItemImageThumb({ imageUrl, productCode, designBrandCode }: { imageUrl: 
         title="View image"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={() => setIdx((i) => i + 1)} />
+        <img ref={reloadIfFailed} src={src} className="w-full h-full object-cover" alt="" onError={() => setIdx((i) => i + 1)} />
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>

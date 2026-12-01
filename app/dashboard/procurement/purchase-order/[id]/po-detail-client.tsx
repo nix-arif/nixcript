@@ -1,5 +1,6 @@
 "use client";
 
+import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useSellingPrices } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { CostSource, type PriceSource } from "@/components/cost-source";
@@ -58,7 +59,7 @@ function ItemImageThumb({ imageUrl, productCode, lookupCode, viewer }: { imageUr
       title="View item"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+      <img ref={reloadIfFailed} src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
     </button>
   );
 }

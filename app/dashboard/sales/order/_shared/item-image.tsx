@@ -5,6 +5,7 @@
 // code's); any other item's is its own code's. Each file type images are uploaded as is tried. Click to
 // see the line in the item viewer (components/item-viewer.tsx).
 
+import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useState } from "react";
 import { getProductImageUrl } from "@/helper/product-image";
 import type { ViewerTrigger } from "@/components/item-viewer";
@@ -35,7 +36,7 @@ function ImageSearch({ codes, viewer }: { codes: string[]; viewer: ViewerTrigger
       className="block h-9 w-9 shrink-0 overflow-hidden rounded border border-border bg-background outline-none transition-opacity hover:opacity-80 focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={found.src} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setTried((n) => n + 1)} />
+      <img ref={reloadIfFailed} src={found.src} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setTried((n) => n + 1)} />
     </button>
   );
 }

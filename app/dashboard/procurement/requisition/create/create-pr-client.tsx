@@ -1,5 +1,6 @@
 "use client";
 
+import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
 import { navigateBack } from "@/hooks/use-back";
@@ -26,7 +27,7 @@ import { useArrowFieldNav } from "@/hooks/use-arrow-field-nav";
 import { getProductByCode } from "@/server/products";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, InheritedCodeTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
@@ -105,7 +106,7 @@ function ProductImageCell({
       className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+      <img ref={reloadIfFailed} src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
     </button>
   );
 }
@@ -870,6 +871,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                         className="h-7 text-xs"
                         placeholder="Code"
                       />
+                      {(line._descriptionSource === "so" || line._cpoNo) && <InheritedCodeTags details={soDetails[line._key]} />}
                     </td>
                     <td data-label="Description" data-wide className="px-2 py-1.5">
                       {(line._cpoNo || line._customerName || line._customerOrganization) && (

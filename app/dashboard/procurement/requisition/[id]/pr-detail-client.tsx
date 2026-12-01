@@ -1,5 +1,6 @@
 "use client";
 
+import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { CostSource, type PriceSource } from "@/components/cost-source";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
@@ -30,7 +31,7 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, InheritedCodeTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
@@ -189,7 +190,7 @@ function ItemImageThumb({ imageUrl, productCode, designCode, viewer }: { imageUr
       title="View item"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+      <img ref={reloadIfFailed} src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
     </button>
   );
 }
@@ -728,6 +729,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                     <td className="px-3 py-2 text-muted-foreground">{line.rowNo}</td>
                     <td data-label="Code" className="px-2 py-1.5">
                       <Input value={line.productCode ?? ""} onChange={(e) => setLine(line._key, { productCode: e.target.value })} onBlur={(e) => handleProductCodeBlur(line._key, e.target.value)} className="h-7 text-xs" placeholder="Code" />
+                      {(line._descriptionSource === "so" || line._cpoNo) && <InheritedCodeTags details={soDetails[line._key]} />}
                     </td>
                     <td data-label="Description" data-wide className="px-2 py-1.5">
                       {(line._cpoNo || line._customerName || line._customerOrganization) && (
@@ -795,7 +797,10 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                   return (
                     <tr key={item.id} className="align-top hover:bg-muted/20 transition-colors">
                       <td className="px-3 py-2.5 text-muted-foreground">{item.rowNo}</td>
-                      <td data-label="Code" className="px-3 py-2.5 font-mono text-muted-foreground">{item.productCode || "—"}</td>
+                      <td data-label="Code" className="px-3 py-2.5 font-mono text-muted-foreground">
+                        {item.productCode || "—"}
+                        {(item.descriptionSource === "so" || item.cpoNo) && <InheritedCodeTags details={soDetails[item.id]} />}
+                      </td>
                       <td data-label="Description" data-wide className="px-3 py-2.5">
                         {(item.cpoNo || item.customerName || item.customerOrganization) && (
                           <div className="flex flex-wrap gap-1 mb-1">

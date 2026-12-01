@@ -11,6 +11,7 @@
 // applyPurchaseOrderUpdate, which already fully support every field below —
 // the gap was purely that the edit form never read or displayed them.
 
+import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { useState, useRef, useEffect } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
@@ -193,7 +194,7 @@ export function PoProductThumbnail({ productCode, lookupCode, overrideUrl, onRep
       className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+      <img ref={reloadIfFailed} src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
     </button>
   );
 }

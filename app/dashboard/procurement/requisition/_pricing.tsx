@@ -10,7 +10,7 @@ import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, getPrSoDetails
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { AlertTriangleIcon, PencilIcon } from "lucide-react";
+import { AlertTriangleIcon, FileTextIcon, LinkIcon, PencilIcon } from "lucide-react";
 import { sameText } from "@/lib/sales-order/db-description";
 import { overSelling, sellingSides } from "@/lib/procurement/selling-check";
 
@@ -178,6 +178,32 @@ export function InheritedEditTags({ details, editedBy }: { details?: PrSoDetails
       {details.cpoEditedBy && <span className={cn(tag, amber)}><PencilIcon className="w-3 h-3 shrink-0" />{details.cpoEditedBy} edited CPO</span>}
       {details.soEditedBy && <span className={cn(tag, orange)}><PencilIcon className="w-3 h-3 shrink-0" />{details.soEditedBy} edit SO</span>}
     </>
+  );
+}
+
+/** Under a line's code: the tags the sales order shows there. */
+export function InheritedCodeTags({ details }: { details?: PrSoDetails }) {
+  const code = details?.code;
+  if (!code) return null;
+  const tag = "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border";
+  const green = "bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800";
+  const amber = "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800";
+  const orange = "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800";
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-1 font-sans empty:hidden">
+      {code.substitutedFromCode && <span className={cn(tag, "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300")}>in place of {code.substitutedFromCode}</span>}
+      {code.fromQuotation && <span className={cn(tag, green)}><LinkIcon className="w-3 h-3 shrink-0" />from quotation</span>}
+      {code.fromCpo && <span className={cn(tag, green)}><FileTextIcon className="w-3 h-3 shrink-0" />from CPO</span>}
+      {code.cpoEditedBy && <span className={cn(tag, amber)}><PencilIcon className="w-3 h-3 shrink-0" />{code.cpoEditedBy} edited CPO</span>}
+      {code.soEditedBy && <span className={cn(tag, orange)}><PencilIcon className="w-3 h-3 shrink-0" />{code.soEditedBy} edit SO</span>}
+      {code.sourcingType && (
+        <span className={cn(tag, "font-medium", code.sourcingType === "oem"
+          ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"
+          : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800")}>
+          {code.sourcingType === "oem" ? "OEM" : "Trading"}
+        </span>
+      )}
+    </div>
   );
 }
 
