@@ -11,6 +11,7 @@
 // applyPurchaseOrderUpdate, which already fully support every field below —
 // the gap was purely that the edit form never read or displayed them.
 
+import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { useState, useRef, useEffect } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { toast } from "sonner";
@@ -31,9 +32,8 @@ import { uid } from "@/lib/uid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
-  XIcon, ImageIcon, UploadIcon, DatabaseIcon, LinkIcon, PencilIcon,
+  XIcon, ImageIcon, DatabaseIcon, LinkIcon, PencilIcon,
   AlertTriangleIcon, TagIcon, ClipboardListIcon, PlusIcon, TrashIcon,
 } from "lucide-react";
 
@@ -166,14 +166,14 @@ export function useCatalogImageSrc(catalogCode: string, overrideUrl?: string) {
   return { src, onImgError, noImage: !src || (!overrideUrl && exhausted) };
 }
 
-export function PoProductThumbnail({ productCode, lookupCode, overrideUrl, onReplace }: { productCode: string; lookupCode?: string; overrideUrl?: string; onReplace: () => void }) {
-  const [open, setOpen] = useState(false);
+export function PoProductThumbnail({ productCode, lookupCode, overrideUrl, onReplace, viewer }: { productCode: string; lookupCode?: string; overrideUrl?: string; onReplace: () => void; viewer: ViewerTrigger }) {
   const catalogCode = lookupCode || productCode;
   const { src, onImgError, noImage } = useCatalogImageSrc(catalogCode, overrideUrl);
 
   if (noImage) {
     return (
       <button
+        {...viewer.mark}
         type="button"
         onClick={onReplace}
         title="Add image"
@@ -185,45 +185,16 @@ export function PoProductThumbnail({ productCode, lookupCode, overrideUrl, onRep
   }
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        title="View image"
-        className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
-      </button>
-
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>
-          <DialogTitle className="sr-only">{productCode}</DialogTitle>
-          <div className="relative bg-muted/30">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} className="w-full object-contain max-h-[65vh]" alt={productCode} onError={() => { onImgError(); setOpen(false); }} />
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-colors"
-            >
-              <XIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-3 px-4 py-3 border-t">
-            <p className="text-xs text-muted-foreground font-mono truncate min-w-0">{productCode}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5 shrink-0"
-              onClick={() => { setOpen(false); onReplace(); }}
-            >
-              <UploadIcon className="w-3.5 h-3.5" /> Replace Image
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <button
+      {...viewer.mark}
+      type="button"
+      onClick={viewer.open}
+      title="View item"
+      className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+    </button>
   );
 }
 
@@ -788,6 +759,15 @@ export function PoItemsTable({
   const refCode = (i: LineItem) => refOf({ _key: i._key, productCode: i.productCode ?? "", sourcingType: i.sourcingType as "trading" | "oem" | null, designBrandCode: i.designBrandCode }, showSourcing);
   const dbDescriptions = useDbDescriptionLookup(items.map(refCode));
 
+  // clicking a line's picture shows the line (the arrow keys go through the lines)
+  const viewer = useItemViewer(items.map((i) => ({
+    key: i._key, no: i.rowNo, subNo: i.prRowNo != null ? `PR #${i.prRowNo}` : null, productCode: i.productCode, qty: i.qty, uom: i.uom,
+    designBrandName: i.designBrandName, designCode: i.designBrandCode, embossCode: i.privateLabelCode,
+    description: i.description, cpoDescription: selling[i._key]?.cpoDescription,
+    embossImageCode: i.sourcingType === "oem" ? i.privateLabelCode : null,
+    imageCode: (i.sourcingType === "oem" ? i.designBrandCode?.trim() : null) || i.productCode, imageUrl: i._imagePreviewUrl,
+    onReplace: () => document.getElementById(`po-img-${i._key}`)?.click(),
+  })), { showDesign: showSourcing });
   return (
     <div className="rounded-xl border border-border bg-background overflow-hidden">
       <div className="px-5 py-3 border-b border-border bg-muted/20 flex items-center justify-between">
@@ -1113,6 +1093,7 @@ export function PoItemsTable({
                         lookupCode={item.sourcingType === "oem" ? (item.designBrandCode?.trim() || undefined) : undefined}
                         overrideUrl={item._imagePreviewUrl}
                         onReplace={() => document.getElementById(`po-img-${item._key}`)?.click()}
+                        viewer={viewer.trigger(item._key)}
                       />
                     )}
                   </td>
@@ -1202,6 +1183,7 @@ export function PoItemsTable({
           </span>
         </div>
       </div>
+      {viewer.dialog}
     </div>
   );
 }

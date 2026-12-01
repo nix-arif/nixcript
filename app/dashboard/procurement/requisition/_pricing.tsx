@@ -6,11 +6,11 @@
 // changed with Apply.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, getPrDesignCodes, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type UnitPrice } from "@/server/pr-pricing";
+import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, getPrSoDetails, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type PrSoDetails, type UnitPrice } from "@/server/pr-pricing";
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
 import { AccountingInput } from "@/components/ui/accounting-input";
-import { AlertTriangleIcon } from "lucide-react";
+import { AlertTriangleIcon, PencilIcon } from "lucide-react";
 import { sameText } from "@/lib/sales-order/db-description";
 import { overSelling, sellingSides } from "@/lib/procurement/selling-check";
 
@@ -144,25 +144,44 @@ export function PrPriceNote({ price, cost, currency, onApply, undo, align }: {
   );
 }
 
-/** What each line sells for on its customer PO and sales order, per unit. */
-/** The design brand code of each OEM line, by key: its picture is that product's. */
-export function useDesignCodes(salesOrderId: string | null | undefined, lines: PrSellingLine[]) {
-  const [codes, setCodes] = useState<Record<string, string>>({});
+/** What each line takes from its sales order line (server/pr-pricing.ts getPrSoDetails), by key. */
+export function useSoDetails(salesOrderId: string | null | undefined, lines: PrSellingLine[]) {
+  const [details, setDetails] = useState<Record<string, PrSoDetails>>({});
   const query = JSON.stringify(lines.map((l) => [l.key, l.productCode ?? "", l.cpoNo ?? ""]));
   const latest = useRef(lines);
   useEffect(() => { latest.current = lines; });
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      getPrDesignCodes(salesOrderId ?? null, latest.current.map(({ key, productCode, cpoNo }) => ({ key, productCode, cpoNo })))
-        .then((c) => { if (live) setCodes(c); })
+      getPrSoDetails(salesOrderId ?? null, latest.current.map(({ key, productCode, cpoNo }) => ({ key, productCode, cpoNo })))
+        .then((c) => { if (live) setDetails(c); })
         .catch(() => {});
     }, 350);
     return () => { live = false; clearTimeout(t); };
   }, [query, salesOrderId]);
-  return codes;
+  return details;
 }
 
+/**
+ * For a line still carrying the sales order's description: who edited it there, as the sales order tags it.
+ * `editedBy` is what was saved on the requisition line, shown when the sales order line says nothing.
+ */
+export function InheritedEditTags({ details, editedBy }: { details?: PrSoDetails; editedBy?: string | null }) {
+  const tag = "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border";
+  const amber = "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800";
+  const orange = "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800";
+  if (!details?.cpoEditedBy && !details?.soEditedBy) {
+    return editedBy ? <span className={cn(tag, amber)}><PencilIcon className="w-3 h-3 shrink-0" />{editedBy} edited</span> : null;
+  }
+  return (
+    <>
+      {details.cpoEditedBy && <span className={cn(tag, amber)}><PencilIcon className="w-3 h-3 shrink-0" />{details.cpoEditedBy} edited CPO</span>}
+      {details.soEditedBy && <span className={cn(tag, orange)}><PencilIcon className="w-3 h-3 shrink-0" />{details.soEditedBy} edit SO</span>}
+    </>
+  );
+}
+
+/** What each line sells for on its customer PO and sales order, per unit. */
 export function useSellingPrices(salesOrderId: string | null | undefined, lines: PrSellingLine[], customerPoIds: string[] = [], organizationId?: string) {
   const [prices, setPrices] = useState<Record<string, PrSellingPrice>>({});
   const latest = useRef(lines);
@@ -208,6 +227,7 @@ export function SellingPriceCell({ price, qty }: { price?: PrSellingPrice; qty?:
   const differ = sellingDiffers(price);
   const sides = sellingSides(price, qty);
   const amount = (currency: string, n: number) => money({ currency, price: String(n) });
+
   return (
     <>
       <dl className={cn("space-y-1 text-[11px] leading-snug tabular-nums whitespace-nowrap", differ && "rounded border border-amber-400 bg-amber-50 px-1 py-0.5 dark:bg-amber-950/40")}>

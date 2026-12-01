@@ -1,5 +1,7 @@
 "use client";
 
+import { useSellingPrices } from "@/app/dashboard/procurement/requisition/_pricing";
+import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { CostSource, type PriceSource } from "@/components/cost-source";
 import { getPoPriceSources } from "@/server/purchase-order";
 import { OrderProgressBadge } from "@/components/so-stock-chip";
@@ -31,7 +33,6 @@ import {
   DatabaseIcon, FileSpreadsheetIcon, TagIcon, PlusIcon, Trash2Icon, AlertCircleIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useCatalogImageSrc } from "../_shared/po-item-fields";
 import { PoProfit } from "../_shared/po-profit";
 
@@ -41,49 +42,24 @@ import { PoProfit } from "../_shared/po-profit";
 // upload-capable PoProductThumbnail on Create/Edit go through that same
 // hook so a fix to how the image src is guessed can't land in one and miss
 // the other, which is exactly what happened before this was shared.
-function ItemImageThumb({ imageUrl, productCode, lookupCode }: { imageUrl: string | null; productCode?: string | null; lookupCode?: string | null }) {
-  const [open, setOpen] = useState(false);
+function ItemImageThumb({ imageUrl, productCode, lookupCode, viewer }: { imageUrl: string | null; productCode?: string | null; lookupCode?: string | null; viewer: ViewerTrigger }) {
   const catalogCode = lookupCode || productCode || "";
   const { src, onImgError, noImage } = useCatalogImageSrc(catalogCode, imageUrl ?? undefined);
 
-  if (noImage) return <span className="text-muted-foreground">—</span>;
+  if (noImage) return <button {...viewer.mark} type="button" onClick={(e) => { e.stopPropagation(); viewer.open(); }} title="View item" aria-label="View item (no image)" className="flex h-9 w-9 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">—</button>;
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
-        title="View image"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
-      </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>
-          <DialogTitle className="sr-only">{productCode ?? "Image"}</DialogTitle>
-          <div className="relative bg-muted/30">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              className="w-full object-contain max-h-[65vh]"
-              alt={productCode ?? ""}
-              onError={() => { onImgError(); setOpen(false); }}
-            />
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-colors"
-            >
-              <XIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="px-4 py-3 border-t">
-            <p className="text-xs text-muted-foreground font-mono truncate">{productCode ?? ""}</p>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <button
+      {...viewer.mark}
+      type="button"
+      // the row under it highlights on click
+      onClick={(e) => { e.stopPropagation(); viewer.open(); }}
+      className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
+      title="View item"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+    </button>
   );
 }
 
@@ -456,6 +432,15 @@ export function PurchaseOrderDetailClient({
     XLSX.writeFile(wb, `Packing List - ${order.poNo ?? order.prNo ?? order.id}.xlsx`);
   }
 
+  // clicking a line's picture shows the line (the arrow keys go through the lines)
+  const selling = useSellingPrices(order.salesOrderId, order.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.customerPoNo })), order.customerPos.map((c) => c.customerPoId), order.organizationId);
+  const viewer = useItemViewer(order.items.map((i) => ({
+    key: i.id, no: i.rowNo, subNo: i.prRowNo != null ? `PR #${i.prRowNo}` : null, productCode: i.productCode, qty: i.qty, uom: i.uom,
+    designBrandName: i.designBrandName, designCode: i.designBrandCode, embossCode: i.privateLabelCode,
+    description: i.description, cpoDescription: selling[i.id]?.cpoDescription,
+    embossImageCode: i.sourcingType === "oem" ? i.privateLabelCode : null,
+    imageCode: (i.sourcingType === "oem" ? i.designBrandCode?.trim() : null) || i.productCode, imageUrl: i.imageUrl,
+  })), { showDesign: showSourcing });
   return (
     <div className="p-6 space-y-6">
       <PageHeader
@@ -784,6 +769,7 @@ export function PurchaseOrderDetailClient({
                             imageUrl={item.imageUrl}
                             productCode={item.productCode}
                             lookupCode={item.sourcingType === "oem" ? item.designBrandCode?.trim() || undefined : undefined}
+                            viewer={viewer.trigger(item.id)}
                           />
                         </td>
                         <td className="py-2 pr-3 align-top text-right tabular-nums">
@@ -1108,6 +1094,7 @@ export function PurchaseOrderDetailClient({
           </section>
         </div>
       </div>
+      {viewer.dialog}
     </div>
   );
 }

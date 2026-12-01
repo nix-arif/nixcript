@@ -1,5 +1,6 @@
 "use client";
 
+import { useItemViewer } from "@/components/item-viewer";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
 import { SoStockChip } from "@/components/so-stock-chip";
 import { navigateBack, navigateBackAfterDelete } from "@/hooks/use-back";
@@ -376,6 +377,17 @@ export function SalesOrderDetailClient({
     exportSalesOrderExcel(order, { statusLabel: SO_STATUS[status]?.label ?? status, showSourcing });
   }
 
+  // clicking a line's picture shows the line (the arrow keys go through the lines)
+  const viewer = useItemViewer(order.items.map((i) => {
+    const cpoDescription = (i as { cpoDescription?: string | null }).cpoDescription;
+    return {
+      key: i.id, no: i.rowNo, productCode: i.productCode, qty: i.qty, uom: i.uom,
+      designBrandName: i.designBrandName, designCode: i.designBrandCode, embossCode: i.privateLabelCode,
+      description: i.description, cpoDescription,
+      imageCode: (showSourcing && i.sourcingType === "oem" ? i.designBrandCode?.trim() : null) || i.productCode,
+      embossImageCode: showSourcing && i.sourcingType === "oem" ? i.privateLabelCode : null,
+    };
+  }), { showDesign: showSourcing });
   return (
     <div className="p-6 space-y-6">
       {draftRedirected && (
@@ -842,16 +854,56 @@ export function SalesOrderDetailClient({
                                   const ref = refOf(item as unknown as DbDescItem, businessType !== "trading");
                                   const dbText = ref ? dbLookup.get(ref.toLowerCase()) : undefined;
                                   const differs = !!dbText && !sameText(dbText, item.description);
+                                  const tags = (
+                                    <div className="flex items-center gap-1 flex-wrap empty:hidden">
+                                      {isAdditional && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800">
+                                          <PlusIcon className="w-3 h-3 shrink-0" /> additional row
+                                        </span>
+                                      )}
+                                      {((item as any).descriptionSource ?? []).includes("quote") && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
+                                          <LinkIcon className="w-3 h-3 shrink-0" /> from quotation
+                                        </span>
+                                      )}
+                                      {((item as any).descriptionSource ?? []).includes("cpo") && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
+                                          <FileTextIcon className="w-3 h-3 shrink-0" /> from CPO
+                                        </span>
+                                      )}
+                                      {((item as any).descriptionSource ?? []).includes("catalog") && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800">
+                                          <DatabaseIcon className="w-3 h-3 shrink-0" /> from product table
+                                        </span>
+                                      )}
+                                      {((item as any).descriptionSource ?? []).includes("user") && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
+                                          <PencilIcon className="w-3 h-3 shrink-0" />
+                                          {(item as any).editedBy || "?"} edited CPO
+                                        </span>
+                                      )}
+                                      {((item as any).descriptionSource ?? []).includes("so") && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
+                                          <PencilIcon className="w-3 h-3 shrink-0" />
+                                          {item.soEditedBy || "?"} edit SO
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
                                   return differs ? (
                                     <div className="rounded-md border-l-4 border-amber-400 bg-amber-50 px-2 py-1.5 dark:bg-amber-950/30">
                                       <div className="font-medium text-amber-950 dark:text-amber-100">{item.description || "—"}</div>
+                                      <div className="mt-1">{tags}</div>
                                       <div className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-amber-700 dark:text-amber-400">
                                         <AlertTriangleIcon className="mt-px h-3 w-3 shrink-0" />
                                         <span><span className="font-semibold">Differs from the product database:</span> {dbText}</span>
                                       </div>
                                     </div>
                                   ) : (
-                                    <span>{item.description || "—"}</span>
+                                    <div className="flex flex-col gap-1">
+                                      <span>{item.description || "—"}</span>
+                                      {tags}
+                                    </div>
                                   );
                                 })()}
                                 {(item as any).cpoDescription && (
@@ -860,44 +912,10 @@ export function SalesOrderDetailClient({
                                     {(item as any).cpoDescription}
                                   </div>
                                 )}
-                                <div className="flex items-center gap-1 flex-wrap">
-                                  {isAdditional && (
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800">
-                                      <PlusIcon className="w-3 h-3 shrink-0" /> additional row
-                                    </span>
-                                  )}
-                                  {((item as any).descriptionSource ?? []).includes("quote") && (
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
-                                      <LinkIcon className="w-3 h-3 shrink-0" /> from quotation
-                                    </span>
-                                  )}
-                                  {((item as any).descriptionSource ?? []).includes("cpo") && (
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
-                                      <FileTextIcon className="w-3 h-3 shrink-0" /> from CPO
-                                    </span>
-                                  )}
-                                  {((item as any).descriptionSource ?? []).includes("catalog") && (
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800">
-                                      <DatabaseIcon className="w-3 h-3 shrink-0" /> from product table
-                                    </span>
-                                  )}
-                                  {((item as any).descriptionSource ?? []).includes("user") && (
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                                      <PencilIcon className="w-3 h-3 shrink-0" />
-                                      {(item as any).editedBy || "?"} edited CPO
-                                    </span>
-                                  )}
-                                  {((item as any).descriptionSource ?? []).includes("so") && (
-                                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
-                                      <PencilIcon className="w-3 h-3 shrink-0" />
-                                      {item.soEditedBy || "?"} edit SO
-                                    </span>
-                                  )}
-                                </div>
                               </div>
                             </td>
                             <td className="py-2 pr-3 align-top">
-                              <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
+                              <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} viewer={viewer.trigger(item.id)} />
                             </td>
                             <td className="py-2 pr-3 align-top">
                               <div className="text-right tabular-nums">{item.qty}</div>
@@ -1781,6 +1799,7 @@ export function SalesOrderDetailClient({
           </section>
         </div>
       </div>
+      {viewer.dialog}
     </div>
   );
 }

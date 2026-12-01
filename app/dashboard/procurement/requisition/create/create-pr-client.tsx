@@ -1,5 +1,6 @@
 "use client";
 
+import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
 import { navigateBack } from "@/hooks/use-back";
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -25,7 +26,7 @@ import { useArrowFieldNav } from "@/hooks/use-arrow-field-nav";
 import { getProductByCode } from "@/server/products";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext, useDesignCodes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
@@ -33,11 +34,6 @@ import { useDbDescriptionLookup } from "@/lib/sales-order/use-db-descriptions";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/page-header";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ArrowLeftIcon, PlusIcon, TrashIcon, SearchIcon, XIcon, ChevronDownIcon, ImageIcon, UploadIcon, DatabaseIcon, ShoppingCartIcon, PencilIcon, BanIcon, Loader2Icon, FlaskConicalIcon, LayersIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { uid } from "@/lib/uid";
@@ -74,20 +70,22 @@ function ProductImageCell({
   overrideUrl,
   onReplace,
   designCode,
+  viewer,
 }: {
   productCode: string;
   /** an OEM line's design brand code: the picture is that product's */
   designCode?: string;
   overrideUrl?: string;
   onReplace: () => void;
+  viewer: ViewerTrigger;
 }) {
-  const [open, setOpen]     = useState(false);
   const code = designCode || productCode;
   const { src, onImgError, noImage } = useCatalogImageSrc(code, overrideUrl);
 
   if (noImage) {
     return (
       <button
+        {...viewer.mark}
         type="button"
         onClick={onReplace}
         title="Add image"
@@ -99,45 +97,16 @@ function ProductImageCell({
   }
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        title="View image"
-        className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
-      </button>
-
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>
-          <DialogTitle className="sr-only">{code}</DialogTitle>
-          <div className="relative bg-muted/30">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} className="w-full object-contain max-h-[65vh]" alt={code} onError={() => { onImgError(); setOpen(false); }} />
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-colors"
-            >
-              <XIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-3 px-4 py-3 border-t">
-            <p className="text-xs text-muted-foreground font-mono truncate min-w-0">{code}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5 shrink-0"
-              onClick={() => { setOpen(false); onReplace(); }}
-            >
-              <UploadIcon className="w-3.5 h-3.5" /> Replace Image
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <button
+      {...viewer.mark}
+      type="button"
+      onClick={viewer.open}
+      title="View item"
+      className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+    </button>
   );
 }
 
@@ -515,7 +484,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
   const dbDescriptionOf = (code?: string | null) => dbDescriptions.get((code ?? "").trim().toLowerCase());
 
   // an OEM line's picture comes from its design brand code
-  const designCodes = useDesignCodes(
+  const soDetails = useSoDetails(
     prType === "customer_order" ? linkedSoId : null,
     lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo })),
   );
@@ -680,6 +649,16 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
 
   const defaultSoRows = openSos.filter((s) => s.id !== linkedSoId);
   const dropdownRows  = soSearch.length >= 2 ? soResults : defaultSoRows;
+
+  // clicking a line's picture shows the line (the arrow keys go through the lines)
+  const viewer = useItemViewer(lines.map((l) => ({
+    key: l._key, no: l.rowNo, productCode: l.productCode, description: l.description, qty: l.qty, uom: l.uom,
+    designBrandName: soDetails[l._key]?.brandName, designCode: soDetails[l._key]?.brandCode, embossCode: soDetails[l._key]?.embossCode,
+    cpoDescription: selling[l._key]?.cpoDescription,
+    embossImageCode: soDetails[l._key]?.embossCode,
+    imageCode: soDetails[l._key]?.brandCode || l.productCode, imageUrl: l._imagePresignedUrl,
+    onReplace: () => triggerImageUpload(l._key),
+  })));
 
   return (
     <div className="p-6 space-y-6" ref={formRef} onKeyDown={handleFieldNavKeyDown}>
@@ -938,11 +917,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                           <PlusIcon className="w-3 h-3 shrink-0" />additional row
                         </span>
                       )}
-                      {line._editedBy && line._descriptionSource === "so" && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                          <PencilIcon className="w-3 h-3 shrink-0" />{line._editedBy} edited
-                        </span>
-                      )}
+                      {line._descriptionSource === "so" && <InheritedEditTags details={soDetails[line._key]} editedBy={line._editedBy} />}
                       <DescriptionNotes
                         rowNo={line.rowNo} description={line.description} db={dbDescriptionOf(line.productCode)} cpo={selling[line._key]?.cpoDescription}
                         onUseDb={(db) => setLine(line._key, { description: db, _descriptionSource: "catalog" })}
@@ -956,7 +931,8 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
                           </div>
                         ) : (
                           <ProductImageCell
-                            designCode={designCodes[line._key]}
+                            designCode={soDetails[line._key]?.brandCode ?? undefined}
+                            viewer={viewer.trigger(line._key)}
                             productCode={line.productCode ?? ""}
                             overrideUrl={line._imagePresignedUrl ?? undefined}
                             onReplace={() => triggerImageUpload(line._key)}
@@ -1215,6 +1191,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
           {savingMode === "submit" ? "Submitting…" : prNeedsApproval ? "Submit for Approval" : "Submit"}
         </Button>
       </div>
+      {viewer.dialog}
     </div>
   );
 }

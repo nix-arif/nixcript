@@ -26,7 +26,7 @@ const same = sameText;
 // the pencil asks for confirmation before it can be changed, and once it differs there is a button to
 // revert to the database text. Items with no database description stay freely editable.
 export function DescriptionField({
-  item, onUpdate, currentUserName, dataRow, dataCol, onKeyDown,
+  item, onUpdate, currentUserName, dataRow, dataCol, onKeyDown, tags,
 }: {
   item: DescriptionItem;
   onUpdate: (key: string, patch: Record<string, unknown>) => void;
@@ -34,6 +34,8 @@ export function DescriptionField({
   dataRow?: number;
   dataCol?: number;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  /** where the description came from, shown right under it */
+  tags?: React.ReactNode;
 }) {
   const db = item._dbDescription || null;
   const [unlocked, setUnlocked] = useState(false);
@@ -92,6 +94,7 @@ export function DescriptionField({
           </Button>
         )}
       </div>
+      {tags && <div className="mt-0.5 flex flex-wrap items-center gap-1 empty:hidden">{tags}</div>}
       {customised && (
         <div className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-amber-700 dark:text-amber-400" title={db ?? undefined}>
           <AlertTriangleIcon className="mt-px h-3 w-3 shrink-0" />

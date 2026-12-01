@@ -5,7 +5,7 @@
 // was last paid, to that supplier first (lib/procurement/last-price.ts).
 
 import { db } from "@/db";
-import { oemDetails } from "@/lib/procurement/so-oem";
+import { oemDetails, soLineFor } from "@/lib/procurement/so-oem";
 import { customerPurchaseOrder, organization, salesOrder, salesOrderItem, supplier } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/auth/require-access";
@@ -253,19 +253,35 @@ export async function getPoIntercompanyPreview(input: PoPreviewInput): Promise<P
   };
 }
 
-/** The design brand code of each OEM line (from the sales order), whose product the picture is taken from. */
-export async function getPrDesignCodes(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, string>> {
+export type PrSoDetails = {
+  /** the design details of an OEM line; null on a trading line. The picture is that of the design brand code's product */
+  brandName: string | null; brandCode: string | null; embossCode: string | null;
+  /** who changed the description on the customer PO, and on the sales order */
+  cpoEditedBy: string | null; soEditedBy: string | null;
+};
+
+/** What each line takes from its sales order line, by key: OEM design details and who edited the description. */
+export async function getPrSoDetails(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, PrSoDetails>> {
   const { orgId } = await requireBuying(true);
   if (!salesOrderId || lines.length === 0) return {};
   const soLines = await db.select({
     productCode: salesOrderItem.productCode, sourceCustomerPoNo: salesOrderItem.sourceCustomerPoNo, sourcingType: salesOrderItem.sourcingType, designBrandCode: salesOrderItem.designBrandCode,
+    designBrandName: salesOrderItem.designBrandName, privateLabelCode: salesOrderItem.privateLabelCode,
+    descriptionSource: salesOrderItem.descriptionSource, editedBy: salesOrderItem.editedBy, soEditedBy: salesOrderItem.soEditedBy,
   }).from(salesOrderItem)
     .innerJoin(salesOrder, eq(salesOrder.id, salesOrderItem.salesOrderId))
     .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
-  const out: Record<string, string> = {};
+  const out: Record<string, PrSoDetails> = {};
   for (const l of lines) {
-    const code = oemDetails(soLines, l.productCode, l.cpoNo)?.brandCode;
-    if (code) out[l.key] = code;
+    const line = soLineFor(soLines, l.productCode, l.cpoNo);
+    if (!line) continue;
+    const oem = oemDetails(soLines, l.productCode, l.cpoNo);
+    const sources = (line.descriptionSource as string[] | null) ?? [];
+    out[l.key] = {
+      brandName: oem?.brandName ?? null, brandCode: oem?.brandCode ?? null, embossCode: oem?.embossCode ?? null,
+      cpoEditedBy: sources.includes("user") ? line.editedBy || "?" : null,
+      soEditedBy: sources.includes("so") ? line.soEditedBy || "?" : null,
+    };
   }
   return out;
 }

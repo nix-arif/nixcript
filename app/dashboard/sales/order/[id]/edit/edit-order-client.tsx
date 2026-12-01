@@ -1,5 +1,6 @@
 "use client";
 
+import { useItemViewer } from "@/components/item-viewer";
 import { soLineSets } from "@/lib/sales-order/set-qty";
 import { AccountingInput } from "@/components/ui/accounting-input";
 import { AddedRowCodeInput } from "@/app/dashboard/sales/order/_shared/added-row-code";
@@ -1050,6 +1051,14 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
     }
   }
 
+  // clicking a line's picture shows the line (the arrow keys go through the lines)
+  const viewer = useItemViewer(items.map((i) => ({
+    key: i._key, no: i.rowNo, productCode: i.productCode, qty: i.qty, uom: i.uom,
+    designBrandName: i.designBrandName, designCode: i.designBrandCode, embossCode: i.privateLabelCode,
+    description: i.description, cpoDescription: i.cpoDescription,
+    imageCode: (showSourcing && i.sourcingType === "oem" ? i.designBrandCode?.trim() : null) || i.productCode,
+    embossImageCode: showSourcing && i.sourcingType === "oem" ? i.privateLabelCode : null,
+  })), { showDesign: showSourcing });
   return (
     <div className="p-6">
       <PageHeader
@@ -2039,37 +2048,41 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                         dataRow={rowIdx}
                         dataCol={firstEditableCol}
                         onKeyDown={(e) => handleCellKeyDown(e, rowIdx, firstEditableCol)}
+                        tags={
+                          <>
+                            {item._isAdditional && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800">
+                                <PlusIcon className="w-3 h-3 shrink-0" />additional row
+                              </span>
+                            )}
+                            {(item._descriptionSource ?? []).includes("quote") && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
+                                <LinkIcon className="w-3 h-3 shrink-0" />from quotation
+                              </span>
+                            )}
+                            {(item._descriptionSource ?? []).includes("cpo") && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
+                                <FileTextIcon className="w-3 h-3 shrink-0" />from CPO
+                              </span>
+                            )}
+                            {(item._descriptionSource ?? []).includes("catalog") && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800">
+                                <DatabaseIcon className="w-3 h-3 shrink-0" />{showSourcing && item.sourcingType === "oem" && item.designBrandCode?.trim() ? `from design code ${item.designBrandCode.trim()}` : "from product table"}
+                              </span>
+                            )}
+                            {(item._descriptionSource ?? []).includes("user") && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
+                                <PencilIcon className="w-3 h-3 shrink-0" />{item._editedBy || currentUserName || "user"} edited CPO
+                              </span>
+                            )}
+                            {(item._descriptionSource ?? []).includes("so") && (
+                              <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
+                                <PencilIcon className="w-3 h-3 shrink-0" />{item._soEditedBy || currentUserName || "user"} edit SO
+                              </span>
+                            )}
+                          </>
+                        }
                       />
-                      {item._isAdditional && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-800">
-                          <PlusIcon className="w-3 h-3 shrink-0" />additional row
-                        </span>
-                      )}
-                      {(item._descriptionSource ?? []).includes("quote") && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
-                          <LinkIcon className="w-3 h-3 shrink-0" />from quotation
-                        </span>
-                      )}
-                      {(item._descriptionSource ?? []).includes("cpo") && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800">
-                          <FileTextIcon className="w-3 h-3 shrink-0" />from CPO
-                        </span>
-                      )}
-                      {(item._descriptionSource ?? []).includes("catalog") && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800">
-                          <DatabaseIcon className="w-3 h-3 shrink-0" />{showSourcing && item.sourcingType === "oem" && item.designBrandCode?.trim() ? `from design code ${item.designBrandCode.trim()}` : "from product table"}
-                        </span>
-                      )}
-                      {(item._descriptionSource ?? []).includes("user") && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                          <PencilIcon className="w-3 h-3 shrink-0" />{item._editedBy || currentUserName || "user"} edited CPO
-                        </span>
-                      )}
-                      {(item._descriptionSource ?? []).includes("so") && (
-                        <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
-                          <PencilIcon className="w-3 h-3 shrink-0" />{item._soEditedBy || currentUserName || "user"} edit SO
-                        </span>
-                      )}
                       {isNonStandard && (
                         <div className="flex items-center gap-1 mt-0.5">
                           <span className="text-[0.625rem] text-muted-foreground">Set:</span>
@@ -2114,7 +2127,7 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                       )}
                     </td>
                     <td className="py-1.5 pr-2 align-top">
-                      <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} />
+                      <SoItemImage productCode={item.productCode} designCode={showSourcing && item.sourcingType === "oem" ? item.designBrandCode : null} viewer={viewer.trigger(item._key)} />
                     </td>
                     <td className="py-1.5 pr-2 align-top">
                       <Input data-row={rowIdx} data-col={qtyCol} value={item.qty} onChange={(e) => updateItem(item._key, {
@@ -2309,6 +2322,7 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
           </div>
         </>
       )}
+      {viewer.dialog}
     </div>
   );
 }

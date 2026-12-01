@@ -1,5 +1,6 @@
 "use client";
 
+import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { CostSource, type PriceSource } from "@/components/cost-source";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
 import { OrderProgressBadge } from "@/components/so-stock-chip";
@@ -29,7 +30,7 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, useProfitContext, useDesignCodes } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
@@ -43,7 +44,6 @@ import {
   ArrowLeftIcon, PencilIcon, TrashIcon, SendIcon, CheckIcon, XIcon, PlusIcon, LinkIcon, ImageIcon,
   DatabaseIcon, ShoppingCartIcon, LayersIcon, Undo2Icon, FileSpreadsheetIcon, ChevronDownIcon,
 } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useArrowFieldNav } from "@/hooks/use-arrow-field-nav";
 
 const CURRENCIES = ["MYR", "USD", "EUR", "SGD", "GBP", "AUD", "JPY", "CNY", "IDR", "THB"];
@@ -171,53 +171,26 @@ function SupplierCell({
 
 // ── Read-only image thumbnail ─────────────────────────────────────────────────
 
-function ItemImageThumb({ imageUrl, productCode, designCode }: { imageUrl: string | null; productCode?: string | null; designCode?: string }) {
-  const [open, setOpen]   = useState(false);
-
+function ItemImageThumb({ imageUrl, productCode, designCode, viewer }: { imageUrl: string | null; productCode?: string | null; designCode?: string; viewer: ViewerTrigger }) {
   // Custom uploaded image takes priority; otherwise the catalog picture, an OEM line's by its design brand code.
   const code = designCode || productCode || "";
   const { src, onImgError, noImage } = useCatalogImageSrc(code, imageUrl ?? undefined);
 
   if (noImage) {
-    return <span className="text-muted-foreground">—</span>;
+    return <button {...viewer.mark} type="button" onClick={viewer.open} title="View item" aria-label="View item (no image)" className="flex h-9 w-9 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">—</button>;
   }
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
-        title="View image"
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
-      </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg p-0 overflow-hidden gap-0" showCloseButton={false}>
-          <DialogTitle className="sr-only">{code || "Image"}</DialogTitle>
-          <div className="relative bg-muted/30">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              className="w-full object-contain max-h-[65vh]"
-              alt={code}
-              onError={() => { onImgError(); setOpen(false); }}
-            />
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-colors"
-            >
-              <XIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="px-4 py-3 border-t">
-            <p className="text-xs text-muted-foreground font-mono truncate">{code}</p>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+    <button
+      {...viewer.mark}
+      type="button"
+      onClick={viewer.open}
+      className="block w-9 h-9 rounded border border-border overflow-hidden hover:opacity-80 transition-opacity shrink-0"
+      title="View item"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} className="w-full h-full object-cover" alt="" onError={onImgError} />
+    </button>
   );
 }
 
@@ -485,7 +458,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   const dbDescriptionOf = (code?: string | null) => dbDescriptions.get((code ?? "").trim().toLowerCase());
 
   // an OEM line's picture comes from its design brand code
-  const designCodes = useDesignCodes(
+  const soDetails = useSoDetails(
     pr.salesOrderId,
     editing
       ? lines.map((l) => ({ key: l._key, productCode: l.productCode, cpoNo: l._cpoNo }))
@@ -554,6 +527,18 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       setDownloading(false);
     }
   }
+
+  // clicking a line's picture shows the line (the arrow keys go through the lines)
+  const viewed = (key: string, line: { rowNo: number | null; productCode?: string | null; description?: string | null; qty?: string | null; uom?: string | null }, imageUrl?: string | null) => ({
+    key, no: line.rowNo, productCode: line.productCode, description: line.description, qty: line.qty, uom: line.uom,
+    designBrandName: soDetails[key]?.brandName, designCode: soDetails[key]?.brandCode, embossCode: soDetails[key]?.embossCode,
+    cpoDescription: selling[key]?.cpoDescription,
+    embossImageCode: soDetails[key]?.embossCode,
+    imageCode: soDetails[key]?.brandCode || line.productCode, imageUrl,
+  });
+  const viewer = useItemViewer(editing
+    ? lines.map((l) => viewed(l._key, l, l._imageUrl))
+    : pr.items.map((i) => viewed(i.id, i, i.imageUrl)));
 
   return (
     <div className="p-6 space-y-6" ref={formRef} onKeyDown={handleFieldNavKeyDown}>
@@ -757,7 +742,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       {line._descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800"><ShoppingCartIcon className="w-3 h-3 shrink-0" />from sales order</span>}
                       {line._descriptionSource === "user" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{currentUserName} edited</span>}
                       {line._isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
-                      {line._editedBy && line._descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{line._editedBy} edited</span>}
+                      {line._descriptionSource === "so" && <InheritedEditTags details={soDetails[line._key]} editedBy={line._editedBy} />}
                       <DescriptionNotes
                         rowNo={line.rowNo} description={line.description} db={dbDescriptionOf(line.productCode)} cpo={selling[line._key]?.cpoDescription}
                         onUseDb={(db) => setLine(line._key, { description: db, _descriptionSource: "catalog" })}
@@ -765,7 +750,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                     </td>
                     <td data-label="Image" className="px-3 py-2">
                       <div className="flex flex-col gap-0.5 items-start">
-                        <ItemImageThumb imageUrl={line._imageUrl ?? null} productCode={line.productCode} designCode={designCodes[line._key]} />
+                        <ItemImageThumb imageUrl={line._imageUrl ?? null} productCode={line.productCode} designCode={soDetails[line._key]?.brandCode ?? undefined} viewer={viewer.trigger(line._key)} />
                         {line._imageUrl ? (
                           <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
                             <ImageIcon className="w-3 h-3 shrink-0" />uploaded
@@ -819,17 +804,19 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                             {item.customerName && <span className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60">{item.customerName}</span>}
                           </div>
                         )}
-                        <span>{item.description || "—"}</span>
-                        {item.descriptionSource === "catalog" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800"><DatabaseIcon className="w-3 h-3 shrink-0" />auto-filled from catalog</span>}
-                        {item.descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800"><ShoppingCartIcon className="w-3 h-3 shrink-0" />from sales order</span>}
-                        {item.descriptionSource === "user" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{pr.requestedByName ?? "user"} edited</span>}
-                        {item.isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
-                        {item.editedBy && item.descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{item.editedBy} edited</span>}
+                        <div>{item.description || "—"}</div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {item.descriptionSource === "catalog" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800"><DatabaseIcon className="w-3 h-3 shrink-0" />auto-filled from catalog</span>}
+                          {item.descriptionSource === "so" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-green-50 text-green-700 border border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800"><ShoppingCartIcon className="w-3 h-3 shrink-0" />from sales order</span>}
+                          {item.descriptionSource === "user" && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><PencilIcon className="w-3 h-3 shrink-0" />{pr.requestedByName ?? "user"} edited</span>}
+                          {item.isAdditional && <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"><PlusIcon className="w-3 h-3 shrink-0" />additional row</span>}
+                          {item.descriptionSource === "so" && <InheritedEditTags details={soDetails[item.id]} editedBy={item.editedBy} />}
+                        </div>
                         <DescriptionNotes rowNo={item.rowNo} description={item.description} db={dbDescriptionOf(item.productCode)} cpo={selling[item.id]?.cpoDescription} />
                       </td>
                       <td data-label="Image" className="px-3 py-2.5">
                         <div className="flex flex-col gap-0.5 items-start">
-                          <ItemImageThumb imageUrl={item.imageUrl} productCode={item.productCode} designCode={designCodes[item.id]} />
+                          <ItemImageThumb imageUrl={item.imageUrl} productCode={item.productCode} designCode={soDetails[item.id]?.brandCode ?? undefined} viewer={viewer.trigger(item.id)} />
                           {item.imageUrl ? (
                             <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800"><ImageIcon className="w-3 h-3 shrink-0" />uploaded</span>
                           ) : item.productCode ? (
@@ -993,6 +980,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
           </Button>
         </div>
       )}
+      {viewer.dialog}
     </div>
   );
 }
