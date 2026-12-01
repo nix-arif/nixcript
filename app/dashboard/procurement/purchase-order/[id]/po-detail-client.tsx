@@ -1,5 +1,6 @@
 "use client";
 
+import { usePoPrDetails, PrCodeTags, PrDescriptionTags, PrQtyTags, PrImageTag } from "../_shared/pr-tags";
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useSellingPrices } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
@@ -433,6 +434,9 @@ export function PurchaseOrderDetailClient({
     XLSX.writeFile(wb, `Packing List - ${order.poNo ?? order.prNo ?? order.id}.xlsx`);
   }
 
+  // a line made from a requisition carries the requisition line's tags
+  const prDetails = usePoPrDetails(order.purchaseRequisitionId, order.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.customerPoNo, prRowNo: i.prRowNo })), order.organizationId);
+
   // clicking a line's picture shows the line (the arrow keys go through the lines)
   const selling = useSellingPrices(order.salesOrderId, order.items.map((i) => ({ key: i.id, productCode: i.productCode, cpoNo: i.customerPoNo })), order.customerPos.map((c) => c.customerPoId), order.organizationId);
   const viewer = useItemViewer(order.items.map((i) => ({
@@ -672,6 +676,7 @@ export function PurchaseOrderDetailClient({
                         <td className="py-2 pr-3 align-top">
                           <div className="flex flex-col gap-0.5">
                             <span className="font-mono text-muted-foreground">{item.productCode || "—"}</span>
+                            <PrCodeTags details={prDetails[item.id]} />
                             {showSourcing && item.sourcingType && (
                               <span className={cn(
                                 "inline-block w-fit text-[10px] px-1.5 py-0.5 rounded-md border font-medium",
@@ -754,12 +759,13 @@ export function PurchaseOrderDetailClient({
                               <ClipboardListIcon className="w-3 h-3 shrink-0" />from purchase requisition
                             </span>
                           )}
+                          {item.descriptionSource === "pr" && <PrDescriptionTags details={prDetails[item.id]} />}
                           {item.isAdditional && (
                             <span className="flex items-center gap-1 w-fit mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800">
                               <PlusIcon className="w-3 h-3 shrink-0" />additional row
                             </span>
                           )}
-                          {item.editedBy && (
+                          {item.editedBy && item.descriptionSource !== "pr" && (
                             <span className="flex items-center gap-1 w-fit mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
                               <PencilIcon className="w-3 h-3 shrink-0" />{item.editedBy} edited SPO
                             </span>
@@ -772,6 +778,7 @@ export function PurchaseOrderDetailClient({
                             lookupCode={item.sourcingType === "oem" ? item.designBrandCode?.trim() || undefined : undefined}
                             viewer={viewer.trigger(item.id)}
                           />
+                          <div><PrImageTag details={prDetails[item.id]} uploaded={!!item.imageUrl} productCode={item.productCode} /></div>
                         </td>
                         <td className="py-2 pr-3 align-top text-right tabular-nums">
                           {item.qty}
@@ -780,6 +787,7 @@ export function PurchaseOrderDetailClient({
                               {item.acceptedQty} accepted ({Math.round(pct)}%)
                             </div>
                           )}
+                          <div className="flex justify-end text-left"><PrQtyTags details={prDetails[item.id]} /></div>
                         </td>
                         <td className="py-2 pr-3 align-top text-muted-foreground">{item.uom || "—"}</td>
                         {!hidePricing && (

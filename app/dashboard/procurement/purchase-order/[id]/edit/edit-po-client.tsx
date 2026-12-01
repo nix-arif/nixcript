@@ -620,6 +620,7 @@ export function EditPurchaseOrderClient({
 
         {/* ── Items table ── */}
         <PoItemsTable
+          requisitionId={order.purchaseRequisitionId}
           organizationId={order.organizationId}
           salesOrderId={selectedSo?.id}
           customerPoIds={selectedCpos.map((c) => c.id)}

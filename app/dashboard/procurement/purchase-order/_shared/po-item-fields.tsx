@@ -11,6 +11,7 @@
 // applyPurchaseOrderUpdate, which already fully support every field below —
 // the gap was purely that the edit form never read or displayed them.
 
+import { usePoPrDetails, PrCodeTags, PrDescriptionTags, PrQtyTags, PrImageTag } from "./pr-tags";
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { useState, useRef, useEffect } from "react";
@@ -718,6 +719,7 @@ export function useItemImageHandlers({
 export function PoItemsTable({
   items,
   showSourcing,
+  requisitionId,
   currency,
   currentUserName,
   loadingSoItems = false,
@@ -742,6 +744,8 @@ export function PoItemsTable({
   intercompany?: { sellerName: string; prices: Record<string, { price: string | null; text: string }>; switchToManual: () => void } | null;
   items: LineItem[];
   showSourcing: boolean;
+  /** the requisition the order is made from, whose line tags its lines carry */
+  requisitionId?: string | null;
   currency: string;
   currentUserName?: string;
   loadingSoItems?: boolean;
@@ -759,6 +763,9 @@ export function PoItemsTable({
   const selling = useSellingPrices(salesOrderId, items.map((i) => ({ key: i._key, productCode: i.productCode, cpoNo: i.customerPoNo })), customerPoIds, organizationId);
   const refCode = (i: LineItem) => refOf({ _key: i._key, productCode: i.productCode ?? "", sourcingType: i.sourcingType as "trading" | "oem" | null, designBrandCode: i.designBrandCode }, showSourcing);
   const dbDescriptions = useDbDescriptionLookup(items.map(refCode));
+
+  // a line made from a requisition carries the requisition line's tags
+  const prDetails = usePoPrDetails(requisitionId, items.map((i) => ({ key: i._key, productCode: i.productCode, cpoNo: i.customerPoNo, prRowNo: i.prRowNo })), organizationId);
 
   // clicking a line's picture shows the line (the arrow keys go through the lines)
   const viewer = useItemViewer(items.map((i) => ({
@@ -907,6 +914,7 @@ export function PoItemsTable({
                         </div>
                       )
                     )}
+                    <PrCodeTags details={prDetails[item._key]} />
                   </td>
 
                   {showSourcing && (
@@ -1048,13 +1056,15 @@ export function PoItemsTable({
                         from purchase requisition
                       </span>
                     )}
+                    {item.descriptionSource === "pr" && <PrDescriptionTags details={prDetails[item._key]} />}
                     {item.isAdditional && (
                       <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800">
                         <PlusIcon className="w-3 h-3 shrink-0" />
                         additional row
                       </span>
                     )}
-                    {item.editedBy && (
+                    {/* on a line still carrying the requisition's description, the saved name is whoever edited it before */}
+                    {item.editedBy && item.descriptionSource !== "pr" && (
                       <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
                         <PencilIcon className="w-3 h-3 shrink-0" />
                         {item.editedBy} edited SPO
@@ -1097,6 +1107,7 @@ export function PoItemsTable({
                         viewer={viewer.trigger(item._key)}
                       />
                     )}
+                    <div><PrImageTag details={prDetails[item._key]} uploaded={!!item._imagePreviewUrl} productCode={item.productCode} /></div>
                   </td>
 
                   {/* Qty */}
@@ -1107,6 +1118,7 @@ export function PoItemsTable({
                       onChange={(e) => updateItem(item._key, { qty: e.target.value })}
                       className="h-7 text-xs text-center"
                     />
+                    <PrQtyTags details={prDetails[item._key]} />
                   </td>
 
                   {/* UOM */}

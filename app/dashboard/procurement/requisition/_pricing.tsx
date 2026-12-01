@@ -198,14 +198,14 @@ function SourceTags({ info }: { info: PrSourceTagInfo }) {
 }
 
 /** Under a line's code: the tags the sales order shows there. */
-export function InheritedCodeTags({ details }: { details?: PrSoDetails }) {
+export function InheritedCodeTags({ details, hideSourcing }: { details?: PrSoDetails; hideSourcing?: boolean }) {
   const code = details?.code;
   if (!code) return null;
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-1 font-sans empty:hidden">
       {code.substitutedFromCode && <span className={cn(SOURCE_TAG, "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300")}>in place of {code.substitutedFromCode}</span>}
       <SourceTags info={code} />
-      {code.sourcingType && (
+      {!hideSourcing && code.sourcingType && (
         <span className={cn(SOURCE_TAG, "font-medium", code.sourcingType === "oem"
           ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"
           : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800")}>

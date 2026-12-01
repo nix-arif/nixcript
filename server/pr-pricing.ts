@@ -6,7 +6,7 @@
 
 import { db } from "@/db";
 import { oemDetails, soLineFor } from "@/lib/procurement/so-oem";
-import { customerPurchaseOrder, organization, organizationProfile, salesOrder, salesOrderItem, supplier } from "@/db/schema";
+import { customerPurchaseOrder, organization, organizationProfile, salesOrder, salesOrderItem, supplier, purchaseRequisition, purchaseRequisitionItem, user } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { requireAccess } from "@/lib/auth/require-access";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
@@ -271,6 +271,10 @@ export type PrSoDetails = {
 export async function getPrSoDetails(salesOrderId: string | null, lines: PrSellingLine[]): Promise<Record<string, PrSoDetails>> {
   const { orgId } = await requireBuying(true);
   if (!salesOrderId || lines.length === 0) return {};
+  return soDetails(orgId, salesOrderId, lines);
+}
+
+async function soDetails(orgId: string, salesOrderId: string, lines: PrSellingLine[]): Promise<Record<string, PrSoDetails>> {
   const soLines = await db.select({
     productCode: salesOrderItem.productCode, sourceCustomerPoNo: salesOrderItem.sourceCustomerPoNo, sourcingType: salesOrderItem.sourcingType, designBrandCode: salesOrderItem.designBrandCode,
     designBrandName: salesOrderItem.designBrandName, privateLabelCode: salesOrderItem.privateLabelCode,
@@ -310,4 +314,46 @@ export async function getPrSoDetails(salesOrderId: string | null, lines: PrSelli
     };
   }
   return out;
+}
+
+/** What a supplier PO line takes from its requisition line. */
+export type PoPrDetails = {
+  descriptionSource: "so" | "catalog" | "user" | null; editedBy: string | null; requestedByName: string | null;
+  /** the requisition line's own sales order tags */
+  so?: PrSoDetails;
+};
+
+export type PoPrLine = PrSellingLine & { prRowNo?: number | null };
+
+/**
+ * The requisition line behind each supplier PO line, by key: the one with its line number there (and its
+ * code), else, for a PO saved before that number was kept, one with its code (its customer PO's first).
+ */
+export async function getPoPrDetails(requisitionId: string, lines: PoPrLine[], organizationId?: string | null): Promise<Record<string, PoPrDetails>> {
+  const { orgId: activeOrgId, buyerId } = await buyingFor(organizationId, true);
+  const orgId = buyerId ?? activeOrgId;
+  if (lines.length === 0) return {};
+  const [pr] = await db.select({ salesOrderId: purchaseRequisition.salesOrderId, requestedByName: user.name })
+    .from(purchaseRequisition)
+    .leftJoin(user, eq(user.id, purchaseRequisition.requestedBy))
+    .where(and(eq(purchaseRequisition.id, requisitionId), eq(purchaseRequisition.organizationId, orgId)));
+  if (!pr) return {};
+  const items = await db.select().from(purchaseRequisitionItem).where(eq(purchaseRequisitionItem.purchaseRequisitionId, requisitionId));
+  const norm = (c: string | null | undefined) => (c ?? "").trim().toLowerCase();
+  const matched = lines.flatMap((l) => {
+    const same = items.filter((i) => norm(i.productCode) === norm(l.productCode));
+    const item = l.prRowNo != null
+      ? same.find((i) => i.rowNo === l.prRowNo)
+      : norm(l.productCode) ? same.find((i) => i.cpoNo === l.cpoNo) ?? same[0] : undefined;
+    return item ? [{ key: l.key, item }] : [];
+  });
+  // as on the requisition: only a line taken from the sales order carries its tags
+  const fromSo = matched.filter(({ item }) => item.descriptionSource === "so" || item.cpoNo);
+  const so = pr.salesOrderId
+    ? await soDetails(orgId, pr.salesOrderId, fromSo.map(({ key, item }) => ({ key, productCode: item.productCode, cpoNo: item.cpoNo })))
+    : {};
+  return Object.fromEntries(matched.map(({ key, item }) => [key, {
+    descriptionSource: item.descriptionSource as PoPrDetails["descriptionSource"],
+    editedBy: item.editedBy, requestedByName: pr.requestedByName, so: so[key],
+  }]));
 }

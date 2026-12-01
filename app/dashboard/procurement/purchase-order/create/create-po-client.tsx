@@ -1147,6 +1147,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
 
         {/* ── Items table ── */}
         <PoItemsTable
+          requisitionId={prData?.id}
           salesOrderId={isPrMode ? prData?.salesOrderId : selectedSo?.id}
           customerPoIds={isPrMode ? [...new Set(items.map((i) => i._cpoId).filter(Boolean) as string[])] : selectedCpos.map((c) => c.id)}
           intercompany={ic.preview ? { ...ic.preview, switchToManual: ic.switchToManual } : null}
