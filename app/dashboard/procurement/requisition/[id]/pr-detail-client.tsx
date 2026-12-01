@@ -31,7 +31,7 @@ import { AutoSaveStatus } from "@/components/auto-save-status";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, InheritedCodeTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
+import { usePrPricing, PrPriceNote, useSellingPrices, SellingPriceCell, SellingPriceWarning, LineTotal, CostInput, DescriptionNotes, InheritedEditTags, InheritedCodeTags, InheritedQtyTags, useProfitContext, useSoDetails } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useCatalogImageSrc } from "@/app/dashboard/procurement/purchase-order/_shared/po-item-fields";
 import { PrProfit } from "@/app/dashboard/procurement/requisition/_profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
@@ -764,7 +764,10 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         ) : null}
                       </div>
                     </td>
-                    <td data-label="Qty" className="px-2 py-1.5"><Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs" /></td>
+                    <td data-label="Qty" className="px-2 py-1.5">
+                      <Input type="number" value={line.qty ?? "1"} onChange={(e) => setLine(line._key, { qty: e.target.value })} className="h-7 text-xs" />
+                      {(line._descriptionSource === "so" || line._cpoNo) && <InheritedQtyTags details={soDetails[line._key]} />}
+                    </td>
                     <td data-label="UOM" className="px-2 py-1.5"><Input value={line.uom ?? ""} onChange={(e) => setLine(line._key, { uom: e.target.value })} className="h-7 text-xs" /></td>
                     <td data-label="Selling price (CPO / SO)" className="px-2 py-2 align-top"><SellingPriceCell price={selling[line._key]} qty={line.qty} /></td>
                     <td data-label="Est. unit cost" className="px-2 py-1.5">
@@ -829,7 +832,10 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                           ) : null}
                         </div>
                       </td>
-                      <td data-label="Qty" className="px-3 py-2.5 tabular-nums">{item.qty}</td>
+                      <td data-label="Qty" className="px-3 py-2.5 tabular-nums">
+                        {item.qty}
+                        {(item.descriptionSource === "so" || item.cpoNo) && <InheritedQtyTags details={soDetails[item.id]} />}
+                      </td>
                       <td data-label="UOM" className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
                       <td data-label="Selling price (CPO / SO)" className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} qty={item.qty} /></td>
                       <td data-label="Est. unit cost" className="px-3 py-2.5 text-right tabular-nums">

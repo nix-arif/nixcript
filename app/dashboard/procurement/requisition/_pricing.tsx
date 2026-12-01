@@ -6,7 +6,7 @@
 // changed with Apply.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, getPrSoDetails, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type PrSoDetails, type UnitPrice } from "@/server/pr-pricing";
+import { getPrLinePrices, getPrProfitContext, getPrSellingPrices, getPrSoDetails, type PrPricingLine, type PrSellingLine, type PrSellingPrice, type PrSoDetails, type PrSourceTagInfo, type UnitPrice } from "@/server/pr-pricing";
 import { priceToFill, type LineChange, type LinePrice } from "@/lib/procurement/price-fill";
 import { cn } from "@/lib/utils";
 import { AccountingInput } from "@/components/ui/accounting-input";
@@ -181,28 +181,47 @@ export function InheritedEditTags({ details, editedBy }: { details?: PrSoDetails
   );
 }
 
-/** Under a line's code: the tags the sales order shows there. */
-export function InheritedCodeTags({ details }: { details?: PrSoDetails }) {
-  const code = details?.code;
-  if (!code) return null;
-  const tag = "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border";
+const SOURCE_TAG = "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border";
+
+function SourceTags({ info }: { info: PrSourceTagInfo }) {
   const green = "bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-400 dark:border-green-800";
   const amber = "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800";
   const orange = "bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800";
   return (
+    <>
+      {info.fromQuotation && <span className={cn(SOURCE_TAG, green)}><LinkIcon className="w-3 h-3 shrink-0" />from quotation</span>}
+      {info.fromCpo && <span className={cn(SOURCE_TAG, green)}><FileTextIcon className="w-3 h-3 shrink-0" />from CPO</span>}
+      {info.cpoEditedBy && <span className={cn(SOURCE_TAG, amber)}><PencilIcon className="w-3 h-3 shrink-0" />{info.cpoEditedBy} edited CPO</span>}
+      {info.soEditedBy && <span className={cn(SOURCE_TAG, orange)}><PencilIcon className="w-3 h-3 shrink-0" />{info.soEditedBy} edit SO</span>}
+    </>
+  );
+}
+
+/** Under a line's code: the tags the sales order shows there. */
+export function InheritedCodeTags({ details }: { details?: PrSoDetails }) {
+  const code = details?.code;
+  if (!code) return null;
+  return (
     <div className="mt-0.5 flex flex-wrap items-center gap-1 font-sans empty:hidden">
-      {code.substitutedFromCode && <span className={cn(tag, "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300")}>in place of {code.substitutedFromCode}</span>}
-      {code.fromQuotation && <span className={cn(tag, green)}><LinkIcon className="w-3 h-3 shrink-0" />from quotation</span>}
-      {code.fromCpo && <span className={cn(tag, green)}><FileTextIcon className="w-3 h-3 shrink-0" />from CPO</span>}
-      {code.cpoEditedBy && <span className={cn(tag, amber)}><PencilIcon className="w-3 h-3 shrink-0" />{code.cpoEditedBy} edited CPO</span>}
-      {code.soEditedBy && <span className={cn(tag, orange)}><PencilIcon className="w-3 h-3 shrink-0" />{code.soEditedBy} edit SO</span>}
+      {code.substitutedFromCode && <span className={cn(SOURCE_TAG, "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300")}>in place of {code.substitutedFromCode}</span>}
+      <SourceTags info={code} />
       {code.sourcingType && (
-        <span className={cn(tag, "font-medium", code.sourcingType === "oem"
+        <span className={cn(SOURCE_TAG, "font-medium", code.sourcingType === "oem"
           ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800"
           : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800")}>
           {code.sourcingType === "oem" ? "OEM" : "Trading"}
         </span>
       )}
+    </div>
+  );
+}
+
+/** Under a line's quantity: the tags the sales order shows there. */
+export function InheritedQtyTags({ details }: { details?: PrSoDetails }) {
+  if (!details) return null;
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-1 font-sans empty:hidden">
+      <SourceTags info={details.qty} />
     </div>
   );
 }

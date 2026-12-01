@@ -253,16 +253,18 @@ export async function getPoIntercompanyPreview(input: PoPreviewInput): Promise<P
   };
 }
 
+/** Where the sales order says one of a line's values came from, and who changed it. */
+export type PrSourceTagInfo = { fromQuotation: boolean; fromCpo: boolean; cpoEditedBy: string | null; soEditedBy: string | null };
+
 export type PrSoDetails = {
   /** the design details of an OEM line; null on a trading line. The picture is that of the design brand code's product */
   brandName: string | null; brandCode: string | null; embossCode: string | null;
   /** who changed the description on the customer PO, and on the sales order */
   cpoEditedBy: string | null; soEditedBy: string | null;
   /** the tags the sales order shows under the code */
-  code: {
-    fromQuotation: boolean; fromCpo: boolean; cpoEditedBy: string | null; soEditedBy: string | null;
-    substitutedFromCode: string | null; sourcingType: "trading" | "oem" | null;
-  };
+  code: PrSourceTagInfo & { substitutedFromCode: string | null; sourcingType: "trading" | "oem" | null };
+  /** the tags it shows under the quantity */
+  qty: PrSourceTagInfo;
 };
 
 /** What each line takes from its sales order line, by key: OEM design details and the tags on its code and description. */
@@ -273,7 +275,7 @@ export async function getPrSoDetails(salesOrderId: string | null, lines: PrSelli
     productCode: salesOrderItem.productCode, sourceCustomerPoNo: salesOrderItem.sourceCustomerPoNo, sourcingType: salesOrderItem.sourcingType, designBrandCode: salesOrderItem.designBrandCode,
     designBrandName: salesOrderItem.designBrandName, privateLabelCode: salesOrderItem.privateLabelCode,
     descriptionSource: salesOrderItem.descriptionSource, editedBy: salesOrderItem.editedBy, soEditedBy: salesOrderItem.soEditedBy,
-    codeSource: salesOrderItem.codeSource, substitutedFromCode: salesOrderItem.substitutedFromCode,
+    codeSource: salesOrderItem.codeSource, qtySource: salesOrderItem.qtySource, substitutedFromCode: salesOrderItem.substitutedFromCode,
   }).from(salesOrderItem)
     .innerJoin(salesOrder, eq(salesOrder.id, salesOrderItem.salesOrderId))
     .where(and(eq(salesOrder.id, salesOrderId), eq(salesOrder.organizationId, orgId)));
@@ -286,13 +288,19 @@ export async function getPrSoDetails(salesOrderId: string | null, lines: PrSelli
     if (!line) continue;
     const oem = oemDetails(soLines, l.productCode, l.cpoNo);
     const sources = (line.descriptionSource as string[] | null) ?? [];
-    const codeSources = (line.codeSource as string[] | null) ?? [];
+    const tagInfo = (source: unknown): PrSourceTagInfo => {
+      const from = (source as string[] | null) ?? [];
+      return {
+        fromQuotation: from.includes("quotation"),
+        fromCpo: from.includes("cpo"),
+        cpoEditedBy: from.includes("user") ? line.editedBy || "?" : null,
+        soEditedBy: from.includes("so") ? line.soEditedBy || "?" : null,
+      };
+    };
     out[l.key] = {
+      qty: tagInfo(line.qtySource),
       code: {
-        fromQuotation: codeSources.includes("quotation"),
-        fromCpo: codeSources.includes("cpo"),
-        cpoEditedBy: codeSources.includes("user") ? line.editedBy || "?" : null,
-        soEditedBy: codeSources.includes("so") ? line.soEditedBy || "?" : null,
+        ...tagInfo(line.codeSource),
         substitutedFromCode: line.substitutedFromCode || null,
         sourcingType: showSourcing ? (line.sourcingType as "trading" | "oem" | null) : null,
       },
