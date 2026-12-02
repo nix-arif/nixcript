@@ -450,6 +450,33 @@ export async function getSalesOrderDetailCentralized(
   return { ...detail, organizationName: row.organizationName };
 }
 
+// The sibling company's PO an intercompany sales order / customer PO came from: its number, the company that raised
+// it, and the customers its lines are for (the document's own customer is that company).
+export async function intercompanySourceOf(purchaseOrderId: string): Promise<IntercompanySource | null> {
+  const [src] = await db
+    .select({ poNo: purchaseOrder.poNo, organizationName: organization.name })
+    .from(purchaseOrder)
+    .leftJoin(organization, eq(organization.id, purchaseOrder.organizationId))
+    .where(eq(purchaseOrder.id, purchaseOrderId));
+  if (!src) return null;
+  const poItems = await db
+    .select({ customerName: purchaseOrderItem.customerName, customerOrganization: purchaseOrderItem.customerOrganization, customerPoNo: purchaseOrderItem.customerPoNo })
+    .from(purchaseOrderItem)
+    .where(eq(purchaseOrderItem.purchaseOrderId, purchaseOrderId))
+    .orderBy(asc(purchaseOrderItem.rowNo));
+  const customers: IntercompanySource["customers"] = [];
+  for (const i of poItems) {
+    const name = i.customerName?.trim() || null;
+    const org = i.customerOrganization?.trim() || null;
+    if (!name && !org) continue;
+    let c = customers.find((x) => x.name === name && x.organization === org);
+    if (!c) customers.push((c = { name, organization: org, customerPoNos: [] }));
+    const cpo = i.customerPoNo?.trim();
+    if (cpo && !c.customerPoNos.includes(cpo)) c.customerPoNos.push(cpo);
+  }
+  return { poNo: src.poNo, organizationName: src.organizationName, customers };
+}
+
 async function fetchSalesOrderWithItems(so: SalesOrderRow): Promise<SalesOrderWithItems> {
   const id = so.id;
   const cpoIds = [
@@ -498,33 +525,7 @@ async function fetchSalesOrderWithItems(so: SalesOrderRow): Promise<SalesOrderWi
     };
   });
 
-  // from a sibling company's PO: the customers that PO's lines are for (the SO's own customer is that company)
-  let intercompanySource: IntercompanySource | null = null;
-  if (so.sourcePurchaseOrderId) {
-    const [src] = await db
-      .select({ poNo: purchaseOrder.poNo, organizationName: organization.name })
-      .from(purchaseOrder)
-      .leftJoin(organization, eq(organization.id, purchaseOrder.organizationId))
-      .where(eq(purchaseOrder.id, so.sourcePurchaseOrderId));
-    if (src) {
-      const poItems = await db
-        .select({ customerName: purchaseOrderItem.customerName, customerOrganization: purchaseOrderItem.customerOrganization, customerPoNo: purchaseOrderItem.customerPoNo })
-        .from(purchaseOrderItem)
-        .where(eq(purchaseOrderItem.purchaseOrderId, so.sourcePurchaseOrderId))
-        .orderBy(asc(purchaseOrderItem.rowNo));
-      const customers: IntercompanySource["customers"] = [];
-      for (const i of poItems) {
-        const name = i.customerName?.trim() || null;
-        const org = i.customerOrganization?.trim() || null;
-        if (!name && !org) continue;
-        let c = customers.find((x) => x.name === name && x.organization === org);
-        if (!c) customers.push((c = { name, organization: org, customerPoNos: [] }));
-        const cpo = i.customerPoNo?.trim();
-        if (cpo && !c.customerPoNos.includes(cpo)) c.customerPoNos.push(cpo);
-      }
-      intercompanySource = { poNo: src.poNo, organizationName: src.organizationName, customers };
-    }
-  }
+  const intercompanySource = so.sourcePurchaseOrderId ? await intercompanySourceOf(so.sourcePurchaseOrderId) : null;
 
   return {
     ...so,

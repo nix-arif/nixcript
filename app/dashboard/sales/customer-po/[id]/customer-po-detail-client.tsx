@@ -1,5 +1,6 @@
 "use client";
 
+import { IntercompanySourceBlock } from "@/components/intercompany-source";
 import { OrderProgressBadge } from "@/components/so-stock-chip";
 import { navigateBack } from "@/hooks/use-back";
 import { useRouter } from "next/navigation";
@@ -140,6 +141,7 @@ export function CustomerPoDetailClient({
             ) : (
               <p className="text-xs text-muted-foreground">No customer info</p>
             )}
+            {data.intercompanySource && <IntercompanySourceBlock source={data.intercompanySource} />}
           </section>
 
           {/* PO details */}

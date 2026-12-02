@@ -1,6 +1,6 @@
 "use server";
 
-import { confirmSalesOrderIfNoApproval } from "@/server/sales-order";
+import { confirmSalesOrderIfNoApproval, intercompanySourceOf, type IntercompanySource } from "@/server/sales-order";
 import { cascadeCategories, mapCategoriesToOrg, quotationCategories, resolveCategories } from "@/lib/document-category/inherit";
 import { db } from "@/db";
 import {
@@ -211,7 +211,26 @@ export async function getNextPoTbcNo(): Promise<string> {
 // real external customer's document — its customerId points at a customer
 // record with linkedOrganizationId set. Surfaced so the UI can badge it
 // instead of it silently blending in with genuine customer orders.
-export type CustomerPoListRow = CustomerPo & { isIntercompany: boolean };
+export type CustomerPoListRow = CustomerPo & { isIntercompany: boolean; intercompanySource: IntercompanySource | null };
+
+// For an intercompany CPO: the sibling company's PO it came from (through its sales order), with the customers behind it.
+async function intercompanySources(rows: { id: string; salesOrderId: string | null; isIntercompany: boolean }[]): Promise<Map<string, IntercompanySource>> {
+  const out = new Map<string, IntercompanySource>();
+  const ic = rows.filter((r) => r.isIntercompany && r.salesOrderId);
+  if (ic.length === 0) return out;
+  const sos = await db
+    .select({ id: salesOrder.id, sourcePurchaseOrderId: salesOrder.sourcePurchaseOrderId })
+    .from(salesOrder)
+    .where(inArray(salesOrder.id, ic.map((r) => r.salesOrderId!)));
+  const poOfSo = new Map(sos.map((x) => [x.id, x.sourcePurchaseOrderId]));
+  const bySo = new Map<string, IntercompanySource | null>();
+  for (const poId of new Set(sos.map((x) => x.sourcePurchaseOrderId).filter((x): x is string => !!x))) bySo.set(poId, await intercompanySourceOf(poId));
+  for (const r of ic) {
+    const src = bySo.get(poOfSo.get(r.salesOrderId!) ?? "");
+    if (src) out.set(r.id, src);
+  }
+  return out;
+}
 
 // A draft is private to the person who started it and is not a real order yet: it stays out of sales orders,
 // searches, customer pages and summaries, and only its creator sees it in the lists.
@@ -233,7 +252,9 @@ export async function getCustomerPos(): Promise<CustomerPoListRow[]> {
     .leftJoin(customer, eq(customer.id, customerPurchaseOrder.customerId))
     .where(and(eq(customerPurchaseOrder.organizationId, orgId), visibleTo(userId)))
     .orderBy(...cpoNewestFirst());
-  return rows.map(({ po, linkedOrganizationId }) => ({ ...po, isIntercompany: !!linkedOrganizationId }));
+  const list = rows.map(({ po, linkedOrganizationId }) => ({ ...po, isIntercompany: !!linkedOrganizationId }));
+  const sources = await intercompanySources(list);
+  return list.map((p) => ({ ...p, intercompanySource: sources.get(p.id) ?? null }));
 }
 
 // Returns every org owned by the same owner as the caller's active org (the
@@ -256,7 +277,7 @@ async function getAllOwnerOrgIds(userId: string, currentOrgId: string): Promise<
   return ids.length > 0 ? ids : [currentOrgId];
 }
 
-export type CentralizedCustomerPo = CustomerPo & { organizationName: string; isIntercompany: boolean };
+export type CentralizedCustomerPo = CustomerPo & { organizationName: string; isIntercompany: boolean; intercompanySource: IntercompanySource | null };
 
 // Cross-org view for members explicitly granted customer-po:read:centralized
 // — every Customer PO recorded under any org the same owner controls, not
@@ -283,7 +304,9 @@ export async function getCustomerPosCentralized(kind: "external" | "intercompany
     ))
     .orderBy(...cpoNewestFirst());
 
-  return rows.map(({ po, organizationName, linkedOrganizationId }) => ({ ...po, organizationName, isIntercompany: !!linkedOrganizationId }));
+  const list = rows.map(({ po, organizationName, linkedOrganizationId }) => ({ ...po, organizationName, isIntercompany: !!linkedOrganizationId }));
+  const sources = await intercompanySources(list);
+  return list.map((p) => ({ ...p, intercompanySource: sources.get(p.id) ?? null }));
 }
 
 export async function getOpenCustomerPos(): Promise<CustomerPoSearchResult[]> {
@@ -801,6 +824,8 @@ async function renameCustomerPoNoOnDocuments(cpo: CustomerPo, oldNo: string, new
 
 export interface CustomerPoTrackingData {
   cpo: CustomerPo;
+  /** An intercompany CPO: the sibling company's PO it came from, and the customers behind it */
+  intercompanySource: IntercompanySource | null;
   createdByName: string | null;
   so: {
     id: string; soNo: string; status: string;
@@ -1036,8 +1061,12 @@ async function fetchCpoTrackingData(cpo: CustomerPo, viewer: { userId: string; o
     });
   }
 
+  const [soSrc] = cpo.salesOrderId
+    ? await db.select({ po: salesOrder.sourcePurchaseOrderId }).from(salesOrder).where(eq(salesOrder.id, cpo.salesOrderId))
+    : [];
   return {
     cpo,
+    intercompanySource: soSrc?.po ? await intercompanySourceOf(soSrc.po) : null,
     createdByName: userRows[0]?.name ?? null,
     so,
     internalPos: internalPoRows,

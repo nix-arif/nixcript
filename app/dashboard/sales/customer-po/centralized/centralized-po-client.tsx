@@ -1,5 +1,6 @@
 "use client";
 
+import { IntercompanySourceLine } from "@/components/intercompany-source";
 import { OrderProgressBadge } from "@/components/so-stock-chip";
 import { RevBadge, useRevisions } from "@/components/amendment-history";
 import { useState } from "react";
@@ -247,6 +248,7 @@ export function CentralizedCustomerPoClient({ initialPos, kind = "external", cat
                         {fmt(p.amount)} {p.currency !== "MYR" ? p.currency : ""}
                       </span>
                     </div>
+                    {p.intercompanySource && <IntercompanySourceLine source={p.intercompanySource} />}
                   </div>
                 </div>
               </div>
