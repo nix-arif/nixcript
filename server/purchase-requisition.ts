@@ -21,13 +21,16 @@ import {
   stockLevel,
   organizationProfile,
   purchaseOrder,
+  packingList,
+  packingListItem,
+  goodsReceipt,
 } from "@/db/schema";
 import { getCachedSession } from "@/lib/auth/cached-session";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { prLineQty, soLineSets, soLineQty } from "@/lib/sales-order/set-qty";
 import { prCoveredQty, remainingPerLine } from "@/lib/purchase-requisition/coverage";
 import { prGrossProfits } from "@/lib/procurement/pr-profits";
-import { amt, lineCost, pct } from "@/lib/procurement/supplier-discount";
+import { afterDiscount, amt, lineCost, pct } from "@/lib/procurement/supplier-discount";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { nanoid } from "nanoid";
@@ -118,7 +121,24 @@ export type PrItemRowEnriched = PrItemRow & {
 };
 export type PrWithItems = PrRow & { items: PrItemRowEnriched[]; requestedByName: string | null; approvedByName: string | null };
 // grossProfit: the requisition's expected profit in MYR; null when it can't be told, or the viewer may not see it
-export type PrListRow = PrRow & { requestedByName: string | null; itemCount: number; grossProfit: number | null };
+export type PrListRow = PrRow & {
+  requestedByName: string | null;
+  itemCount: number;
+  grossProfit: number | null;
+  approvedByName: string | null;
+  /** lines already on a supplier PO, and those POs' numbers */
+  orderedLines: number;
+  poNos: string[];
+  /** the preferred suppliers named on the lines */
+  supplierNames: string[];
+  /** the customers the lines are for, and the sets they belong to */
+  customers: { name: string | null; organization: string | null }[];
+  setGroupLabels: string[];
+  /** what it costs to buy, per currency, after the supplier's discounts; null when the viewer may not see costs */
+  costByCurrency: Record<string, number> | null;
+};
+
+const NO_DETAIL = { approvedByName: null, orderedLines: 0, poNos: [] as string[], supplierNames: [] as string[], customers: [] as { name: string | null; organization: string | null }[], setGroupLabels: [] as string[], costByCurrency: null };
 
 export interface PrItemInput {
   rowNo: number;
@@ -181,6 +201,14 @@ export async function canSeePrProfit(): Promise<boolean> {
   return hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
 }
 
+// What the viewer may see on the list: costs (purchase-order:view-cost), and profit (costs and selling prices together)
+export async function prListAccess(): Promise<{ cost: boolean; profit: boolean }> {
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  const perms = await getUserPermissions(userId, orgId);
+  const cost = hasAccess(perms, "purchase-order:view-cost");
+  return { cost, profit: cost && hasAccess(perms, "sales-order:read") };
+}
+
 export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
   const { orgId } = await requireAccess("purchase-requisition:read");
   const rows = await db
@@ -191,24 +219,106 @@ export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
 
   if (rows.length === 0) return [];
 
-  const userIds = [...new Set(rows.map((r) => r.requestedBy))];
+  const userIds = [...new Set(rows.flatMap((r) => [r.requestedBy, ...(r.approvedBy ? [r.approvedBy] : [])]))];
   const users = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds));
-  const nameOf = (id: string) => users.find((u) => u.id === id)?.name ?? null;
+  const nameOf = (id: string | null) => (id ? users.find((u) => u.id === id)?.name ?? null : null);
 
   const prIds = rows.map((r) => r.id);
-  const itemCounts = await db
-    .select({ purchaseRequisitionId: purchaseRequisitionItem.purchaseRequisitionId })
+  const items = await db
+    .select({
+      prId: purchaseRequisitionItem.purchaseRequisitionId, qty: purchaseRequisitionItem.qty, cost: purchaseRequisitionItem.estimatedUnitCost,
+      discountPct: purchaseRequisitionItem.discountPct, discountAmt: purchaseRequisitionItem.discountAmt, currency: purchaseRequisitionItem.currency,
+      poId: purchaseRequisitionItem.purchaseOrderId, poNo: purchaseRequisitionItem.purchaseOrderNo, supplier: purchaseRequisitionItem.preferredSupplierName,
+      customerName: purchaseRequisitionItem.customerName, customerOrganization: purchaseRequisitionItem.customerOrganization, setLabel: purchaseRequisitionItem.setGroupLabel,
+    })
     .from(purchaseRequisitionItem)
     .where(inArray(purchaseRequisitionItem.purchaseRequisitionId, prIds));
-  const countMap = new Map<string, number>();
-  for (const i of itemCounts) {
-    countMap.set(i.purchaseRequisitionId, (countMap.get(i.purchaseRequisitionId) ?? 0) + 1);
-  }
+  const byPr = new Map<string, typeof items>();
+  for (const i of items) byPr.set(i.prId, [...(byPr.get(i.prId) ?? []), i]);
 
-  // the profits are worked out only for someone who may see them: the figures never reach anyone else
-  const profits = (await canSeePrProfit()) ? await prGrossProfits(rows) : new Map<string, number | null>();
+  // costs and profits are worked out only for someone who may see them: the figures never reach anyone else
+  const access = await prListAccess();
+  const profits = access.profit ? await prGrossProfits(rows) : new Map<string, number | null>();
+  const uniq = <T,>(list: (T | null | undefined | "")[]) => [...new Set(list.filter((v): v is T => v != null && v !== ""))];
 
-  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: profits.get(r.id) ?? null }));
+  return rows.map((r) => {
+    const mine = byPr.get(r.id) ?? [];
+    const customers = new Map<string, { name: string | null; organization: string | null }>();
+    for (const i of mine) {
+      const name = i.customerName?.trim() || null, organization = i.customerOrganization?.trim() || null;
+      if (name || organization) customers.set(`${name}|${organization}`, { name, organization });
+    }
+    let costByCurrency: Record<string, number> | null = null;
+    if (access.cost) {
+      costByCurrency = {};
+      for (const i of mine) costByCurrency[i.currency || "MYR"] = (costByCurrency[i.currency || "MYR"] ?? 0) + lineCost(i.qty || "1", i.cost, i.discountPct, i.discountAmt);
+      const currencies = Object.keys(costByCurrency);
+      // the whole-requisition discount: a percentage of each, or an amount in the one currency they share
+      for (const c of currencies) costByCurrency[c] = afterDiscount(costByCurrency[c], { pct: r.discountPct, amt: currencies.length === 1 ? r.discountAmt : 0 });
+    }
+    return {
+      ...r,
+      requestedByName: nameOf(r.requestedBy),
+      itemCount: mine.length,
+      grossProfit: profits.get(r.id) ?? null,
+      approvedByName: nameOf(r.approvedBy),
+      orderedLines: mine.filter((i) => !!i.poId).length,
+      poNos: uniq(mine.map((i) => i.poNo)).sort(),
+      supplierNames: uniq(mine.map((i) => i.supplier?.trim())).sort(),
+      customers: [...customers.values()],
+      setGroupLabels: uniq(mine.map((i) => i.setLabel?.trim())),
+      costByCurrency,
+    };
+  });
+}
+
+// ── Hover history (list rows) ───────────────────────────────────────────────
+
+export type PrHistory = {
+  pr: { prNo: string; status: string; createdAt: Date; createdByName: string | null; approvedAt: Date | null; approvedByName: string | null; updatedAt: Date };
+  cpo: { id: string; customerPoNo: string; receivedDate: Date | null; createdAt: Date } | null;
+  so: { soNo: string; status: string; createdAt: Date } | null;
+  pos: { poNo: string | null; status: string; createdAt: Date; supplierName: string | null }[];
+  packingLists: { packingListNo: string; status: string; createdAt: Date }[];
+  goodsReceipts: { grNo: string; status: string; receivedDate: Date }[];
+};
+
+// Read-only, scoped to the active company: what has happened to this requisition and what was raised from it.
+export async function getPurchaseRequisitionHistory(prId: string): Promise<PrHistory | null> {
+  const { orgId } = await requireAccess("purchase-requisition:read");
+  const [pr] = await db.select().from(purchaseRequisition).where(and(eq(purchaseRequisition.id, prId), eq(purchaseRequisition.organizationId, orgId)));
+  if (!pr) return null;
+  const userIds = [pr.requestedBy, ...(pr.approvedBy ? [pr.approvedBy] : [])];
+  const [users, cpo, so, pos] = await Promise.all([
+    db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds)),
+    pr.customerPoId
+      ? db.select({ id: customerPurchaseOrder.id, customerPoNo: customerPurchaseOrder.customerPoNo, receivedDate: customerPurchaseOrder.receivedDate, createdAt: customerPurchaseOrder.createdAt })
+          .from(customerPurchaseOrder).where(and(eq(customerPurchaseOrder.id, pr.customerPoId), eq(customerPurchaseOrder.organizationId, orgId))).then((r) => r[0] ?? null)
+      : Promise.resolve(null),
+    pr.salesOrderId
+      ? db.select({ soNo: salesOrder.soNo, status: salesOrder.status, createdAt: salesOrder.createdAt })
+          .from(salesOrder).where(and(eq(salesOrder.id, pr.salesOrderId), eq(salesOrder.organizationId, orgId))).then((r) => r[0] ?? null)
+      : Promise.resolve(null),
+    db.select({ id: purchaseOrder.id, poNo: purchaseOrder.poNo, status: purchaseOrder.status, createdAt: purchaseOrder.createdAt, supplier: purchaseOrder.supplierSnapshot })
+      .from(purchaseOrder).where(and(eq(purchaseOrder.purchaseRequisitionId, prId), eq(purchaseOrder.organizationId, orgId))).orderBy(asc(purchaseOrder.createdAt)),
+  ]);
+  const poIds = pos.map((p) => p.id);
+  const [pls, grs] = poIds.length > 0
+    ? await Promise.all([
+        db.selectDistinct({ packingListNo: packingList.packingListNo, status: packingList.status, createdAt: packingList.createdAt })
+          .from(packingListItem).innerJoin(packingList, eq(packingList.id, packingListItem.packingListId))
+          .where(and(inArray(packingListItem.purchaseOrderId, poIds), eq(packingList.organizationId, orgId))),
+        db.select({ grNo: goodsReceipt.grNo, status: goodsReceipt.status, receivedDate: goodsReceipt.receivedDate })
+          .from(goodsReceipt).where(and(inArray(goodsReceipt.purchaseOrderId, poIds), eq(goodsReceipt.organizationId, orgId))),
+      ])
+    : [[], []];
+  const nameOf = (id: string | null) => (id ? users.find((u) => u.id === id)?.name ?? null : null);
+  return {
+    pr: { prNo: pr.prNo, status: pr.status, createdAt: pr.createdAt, createdByName: nameOf(pr.requestedBy), approvedAt: pr.approvedAt, approvedByName: nameOf(pr.approvedBy), updatedAt: pr.updatedAt },
+    cpo, so,
+    pos: pos.map((p) => ({ poNo: p.poNo, status: p.status, createdAt: p.createdAt, supplierName: (p.supplier as { name?: string } | null)?.name ?? null })),
+    packingLists: pls, goodsReceipts: grs,
+  };
 }
 
 export async function getPurchaseRequisitionDetail(id: string): Promise<PrWithItems | null> {
@@ -313,7 +423,7 @@ export async function getPrsBySoId(soId: string): Promise<PrListRow[]> {
     countMap.set(i.purchaseRequisitionId, (countMap.get(i.purchaseRequisitionId) ?? 0) + 1);
   }
 
-  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: null }));
+  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: null, ...NO_DETAIL }));
 }
 
 // Whether the sales order still has something to request: a line its active requisitions don't fully ask for.

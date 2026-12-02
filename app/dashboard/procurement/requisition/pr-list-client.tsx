@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
 import { Highlight } from "@/components/highlight";
+import { PrTrailHover } from "./pr-trail-hover";
 import { CategoryFilter, CategoryTags, RecordCount, prStats, StatCards, useListFilters } from "@/components/list-stat-filters";
 import type { CategoryOption } from "@/server/document-category-chain";
 import { PlusIcon, SearchIcon, TrashIcon, FileTextIcon, LinkIcon, ShoppingCartIcon, ArrowRightIcon, BuildingIcon, CalendarIcon, RefreshCwIcon, FlaskConicalIcon } from "lucide-react";
@@ -43,9 +44,11 @@ interface Props {
   categories?: CategoryOption[];
   /** may see selling prices and costs together: the Gross profit card */
   canSeeProfit?: boolean;
+  /** may see what the requisitions cost (purchase-order:view-cost) */
+  canSeeCost?: boolean;
 }
 
-export function PrListClient({ requisitions, pendingSos, permissions, categories = [], canSeeProfit = false }: Props) {
+export function PrListClient({ requisitions, pendingSos, permissions, categories = [], canSeeProfit = false, canSeeCost = false }: Props) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -59,6 +62,10 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
       r.prNo.toLowerCase().includes(q) ||
       (r.salesOrderNo ?? "").toLowerCase().includes(q) ||
       (r.customerPoNo ?? "").toLowerCase().includes(q) ||
+      r.poNos.some((n) => n.toLowerCase().includes(q)) ||
+      r.supplierNames.some((n) => n.toLowerCase().includes(q)) ||
+      r.customers.some((c) => (c.name ?? "").toLowerCase().includes(q) || (c.organization ?? "").toLowerCase().includes(q)) ||
+      r.setGroupLabels.some((n) => n.toLowerCase().includes(q)) ||
       f.searchCats(r, q)),
   );
 
@@ -197,7 +204,9 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                 <th className="text-left px-4 py-2.5 font-medium hidden md:table-cell">Customer PO</th>
                 <th className="text-left px-4 py-2.5 font-medium hidden md:table-cell">Items</th>
                 <th className="text-left px-4 py-2.5 font-medium">Status</th>
+                {canSeeCost && <th className="text-right px-4 py-2.5 font-medium hidden lg:table-cell">Cost{canSeeProfit ? " / profit" : ""}</th>}
                 <th className="text-left px-4 py-2.5 font-medium hidden lg:table-cell">Requested by</th>
+                <th className="text-left px-4 py-2.5 font-medium hidden xl:table-cell">Approved</th>
                 <th className="text-left px-4 py-2.5 font-medium hidden lg:table-cell">Date</th>
                 <th className="w-10" />
               </tr>
@@ -206,8 +215,8 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
               {filtered.map((pr) => {
                 const st = PR_STATUS[pr.status] ?? { label: pr.status, className: "bg-muted text-muted-foreground" };
                 return (
+                  <PrTrailHover key={pr.id} id={pr.id} prNo={pr.prNo}>
                   <tr
-                    key={pr.id}
                     className="hover:bg-muted/30 cursor-pointer transition-colors"
                     onClick={() => router.push(`/dashboard/procurement/requisition/${pr.id}`)}
                   >
@@ -217,6 +226,27 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                       </div>
                       <OrderProgressBadge soId={pr.salesOrderId} />
                       <div className="mt-0.5 flex flex-wrap gap-1"><CategoryTags list={f.categoriesOf(pr)} query={search} /></div>
+                      {/* what is ordered: how many lines are on a supplier PO, which POs, and from whom */}
+                      {pr.itemCount > 0 && !["draft", "cancelled"].includes(pr.status) && (
+                        <div className="mt-1 max-w-64 space-y-0.5">
+                          <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                            <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted" aria-hidden>
+                              <span className="block h-full rounded-full bg-green-500" style={{ width: `${Math.round((pr.orderedLines / pr.itemCount) * 100)}%` }} />
+                            </span>
+                            {pr.orderedLines} of {pr.itemCount} lines ordered
+                          </div>
+                          {pr.poNos.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {pr.poNos.map((n) => <span key={n} className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-foreground/80"><Highlight text={n} query={search} /></span>)}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {pr.supplierNames.length > 0 && (
+                        <div className="mt-0.5 max-w-64 truncate text-[11px] text-muted-foreground" title={pr.supplierNames.join(", ")}>
+                          <BuildingIcon className="mr-1 inline h-3 w-3" /><Highlight text={pr.supplierNames.join(", ")} query={search} />
+                        </div>
+                      )}
                       {pr.prType && PR_TYPE_CFG[pr.prType] && (() => {
                         const cfg = PR_TYPE_CFG[pr.prType!];
                         const Icon = cfg.icon;
@@ -249,6 +279,18 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                       ) : (
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
+                      {pr.customers.slice(0, 2).map((c, i) => (
+                        <div key={i} className="mt-1 max-w-56 truncate text-[11px] leading-tight text-muted-foreground" title={[c.name, c.organization].filter(Boolean).join(" · ")}>
+                          <Highlight text={[c.name, c.organization].filter(Boolean).join(" · ")} query={search} />
+                        </div>
+                      ))}
+                      {pr.customers.length > 2 && <div className="text-[10px] text-muted-foreground">+{pr.customers.length - 2} more</div>}
+                      {pr.setGroupLabels.length > 0 && (
+                        <div className="mt-1 flex max-w-56 flex-wrap gap-1">
+                          {pr.setGroupLabels.slice(0, 3).map((n) => <span key={n} className="rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] text-teal-700 dark:border-teal-800 dark:bg-teal-900/20 dark:text-teal-300"><Highlight text={n} query={search} /></span>)}
+                          {pr.setGroupLabels.length > 3 && <span className="text-[10px] text-muted-foreground">+{pr.setGroupLabels.length - 3}</span>}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 hidden md:table-cell text-xs text-muted-foreground">
                       {pr.itemCount} item{pr.itemCount !== 1 ? "s" : ""}
@@ -258,8 +300,30 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                         {st.label}
                       </span>
                     </td>
+                    {canSeeCost && (
+                      <td className="px-4 py-3 hidden lg:table-cell text-right text-xs tabular-nums">
+                        {pr.costByCurrency && Object.keys(pr.costByCurrency).length > 0
+                          ? Object.entries(pr.costByCurrency).map(([ccy, amt]) => (
+                              <div key={ccy}>{ccy === "MYR" ? "RM" : ccy} {amt.toLocaleString("en-MY", { minimumFractionDigits: 2 })}</div>
+                            ))
+                          : <span className="text-muted-foreground">—</span>}
+                        {canSeeProfit && pr.grossProfit != null && (
+                          <div className={`mt-0.5 text-[11px] ${pr.grossProfit < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`} title="Expected profit, before SST">
+                            {pr.grossProfit < 0 ? "−" : "+"}RM {Math.abs(pr.grossProfit).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
+                          </div>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3 hidden lg:table-cell text-xs text-muted-foreground">
                       {pr.requestedByName ?? "—"}
+                    </td>
+                    <td className="px-4 py-3 hidden xl:table-cell text-xs text-muted-foreground">
+                      {pr.approvedAt ? (
+                        <div className="leading-tight">
+                          <div>{pr.approvedByName ?? "—"}</div>
+                          <div className="text-[10px]">{fmt(pr.approvedAt)}</div>
+                        </div>
+                      ) : "—"}
                     </td>
                     <td className="px-4 py-3 hidden lg:table-cell text-xs text-muted-foreground">
                       {fmt(pr.createdAt)}
@@ -276,6 +340,7 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                       )}
                     </td>
                   </tr>
+                  </PrTrailHover>
                 );
               })}
             </tbody>
