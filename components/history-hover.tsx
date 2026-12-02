@@ -2,7 +2,7 @@
 
 // A document's short history, shown on hover over its row in a list (large
 // screens only: no hover on touch, and too cramped on small ones). The events
-// are loaded once, the first time the card opens. Used by the Customer PO list
+// are loaded once, the first time the card opens, and listed by document stage (STAGE). Used by the Customer PO list
 // (cpo-trail-hover.tsx), the Sales Order list (so-trail-hover.tsx) and the
 // Supplier PO list (po-trail-hover.tsx).
 
@@ -24,7 +24,23 @@ function useLargeScreen() {
 }
 
 export type HistoryTone = "blue" | "slate" | "violet" | "amber" | "green" | "red";
-export type HistoryEvent = { at: Date; title: string; detail?: string; tone: HistoryTone; icon: React.ReactNode };
+// Where a document sits in the chain; the card lists events by this, then by date within the same stage.
+// A document's own later steps (submitted, approved, amended) add a fraction to its stage, so they follow its creation.
+export const STAGE = {
+  source: 0,          // what it was raised from (an intercompany origin)
+  customerPo: 1,
+  salesOrder: 2,
+  requisition: 3,
+  supplierPo: 4,
+  siblingSalesOrder: 5, // the sibling company's sales order for a supplier PO
+  packingList: 6,
+  goodsReceipt: 7,
+  delivery: 8,
+  invoice: 9,
+  payment: 10,
+  closing: 99,        // cancelled, fulfilled, last edited
+} as const;
+export type HistoryEvent = { at: Date; stage: number; title: string; detail?: string; tone: HistoryTone; icon: React.ReactNode };
 
 const TONE: Record<HistoryTone, string> = {
   blue: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
@@ -56,7 +72,7 @@ function Timeline({ state }: { state: "loading" | "error" | HistoryEvent[] | nul
   if (state === "error" || !state)
     return <p className="text-xs text-muted-foreground">The history could not be loaded.</p>;
 
-  const events = [...state].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const events = [...state].sort((a, b) => a.stage - b.stage || a.at.getTime() - b.at.getTime());
   return (
     <ol className="relative space-y-3.5">
       <span aria-hidden className="absolute left-3 top-3 bottom-3 w-px bg-border" />
