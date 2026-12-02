@@ -64,6 +64,8 @@ export const session = pgTable(
 
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
+    // where it signed in from ("Kuala Lumpur, Malaysia"), from Vercel's geo headers; empty before this was kept and off Vercel
+    location: text("location"),
 
     userId: text("user_id")
       .notNull()

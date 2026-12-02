@@ -9,7 +9,7 @@ import { LaptopIcon, SmartphoneIcon, LogOutIcon, ShieldAlertIcon } from "lucide-
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
 
-type Row = { id: string; token: string; ipAddress?: string | null; userAgent?: string | null; createdAt: Date | string; updatedAt: Date | string };
+type Row = { id: string; token: string; ipAddress?: string | null; location?: string | null; userAgent?: string | null; createdAt: Date | string; updatedAt: Date | string };
 
 // "Chrome on macOS" from a user agent string
 function describe(ua?: string | null): { label: string; mobile: boolean } {
@@ -100,7 +100,7 @@ export function ActiveSessionsCard() {
                     {isCurrent && <span className="rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[10px] font-medium text-green-700 dark:border-green-800 dark:bg-green-900/20 dark:text-green-400">This device</span>}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {r.ipAddress ? `IP ${r.ipAddress} · ` : ""}Signed in {new Date(r.createdAt).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} · Last active {ago(r.updatedAt)}
+                    {r.location ? `${r.location} · ` : ""}{r.ipAddress ? `IP ${r.ipAddress} · ` : ""}Signed in {new Date(r.createdAt).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} · Last active {ago(r.updatedAt)}
                   </p>
                 </div>
                 {!isCurrent && (

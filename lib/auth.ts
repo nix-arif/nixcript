@@ -21,16 +21,32 @@ const baseUrl = isProduction
   ? process.env.APP_DOMAIN
   : process.env.BETTER_AUTH_URL;
 
+// "Kuala Lumpur, Malaysia" from the geo headers Vercel adds to each request; null off Vercel (local development)
+function locationFrom(headers?: Headers | null): string | null {
+  if (!headers) return null;
+  const city = headers.get("x-vercel-ip-city");
+  const code = headers.get("x-vercel-ip-country");
+  const decode = (v: string) => { try { return decodeURIComponent(v); } catch { return v; } };
+  let country: string | null = null;
+  if (code) { try { country = new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase()) ?? code; } catch { country = code; } }
+  return [city ? decode(city) : null, country].filter(Boolean).join(", ") || null;
+}
+
 export const auth = betterAuth({
+  session: {
+    additionalFields: { location: { type: "string", required: false, input: false } },
+  },
   databaseHooks: {
     session: {
       create: {
-        before: async (session) => {
+        before: async (session, context) => {
           const organization = await getActiveOrganization(session.userId);
           return {
             data: {
               ...session,
               activeOrganizationId: organization?.id,
+              // where the sign-in came from, for the Active sessions card (Vercel adds the place with the request)
+              location: locationFrom(context?.request?.headers ?? context?.headers),
             },
           };
         },
