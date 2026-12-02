@@ -36,7 +36,7 @@ import {
 import { nanoid } from "nanoid";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { soLineQty, soLineQtyText } from "@/lib/sales-order/set-qty";
-import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull } from "drizzle-orm";
+import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull, or } from "drizzle-orm";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
@@ -1255,7 +1255,12 @@ export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchas
     .select({ po: purchaseOrder, organizationName: organization.name })
     .from(purchaseOrder)
     .innerJoin(organization, eq(organization.id, purchaseOrder.organizationId))
-    .where(inArray(purchaseOrder.organizationId, ownerOrgIds))
+    .leftJoin(supplier, eq(supplier.id, purchaseOrder.supplierId))
+    // an intercompany PO (its supplier is another company of the same owner) is left out: it is the other side of a sales order
+    .where(and(
+      inArray(purchaseOrder.organizationId, ownerOrgIds),
+      or(isNull(supplier.linkedOrganizationId), notInArray(supplier.linkedOrganizationId, ownerOrgIds)),
+    ))
     .orderBy(desc(purchaseOrder.createdAt));
 
   if (rows.length === 0) return [];

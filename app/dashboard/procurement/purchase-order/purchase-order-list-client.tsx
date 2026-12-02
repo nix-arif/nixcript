@@ -6,8 +6,9 @@ import { PoLegend } from "./_shared/po-legend";
 import { PoTrailHover } from "./po-trail-hover";
 import { PackingListBadges } from "./_shared/packing-list-badges";
 import { ReceivedBadge } from "./_shared/received-badge";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { type PurchaseOrderListRow, type PendingPrRow } from "@/server/purchase-order";
 import { useAppStore } from "@/lib/store/use-app-store";
 import { Button } from "@/components/ui/button";
@@ -117,8 +118,9 @@ interface Props {
 
 export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions, currentUserId, categories = [] }: Props) {
   const router = useRouter();
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<SortOption>(SORT_OPTIONS.find((o) => o.key === "poNo" && o.dir === "desc")!);
+  // kept for the back button: coming back from a PO shows the list as it was left
+  const [search, setSearch] = usePersistedState("spo-list:search", "");
+  const [sort, setSort] = usePersistedState<SortOption>("spo-list:sort", SORT_OPTIONS.find((o) => o.key === "poNo" && o.dir === "desc")!);
   const { isSwitchingOrg, setOrgSwitching } = useAppStore();
 
   const can = (p: string) => permissions.includes("*") || permissions.includes(p);
@@ -128,7 +130,7 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
   // Only show real supplier POs (confirmed/fulfilled/cancelled)
   const poOnly = initialOrders.filter((o) => PO_STATUSES.has(o.status));
 
-  const f = useListFilters(poOnly, categories, PO_STATS);
+  const f = useListFilters(poOnly, categories, PO_STATS, false, "spo-list");
 
   const revs = useRevisions("po", initialOrders.map((x) => x.id)); // amended: Rev N by the number
   const filtered = sortOrders(f.inScope.filter((o) => {

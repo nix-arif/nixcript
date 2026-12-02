@@ -8,6 +8,7 @@
 // "Laser" picks every company's Laser.
 
 import { useState } from "react";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { cn } from "@/lib/utils";
 import { Highlight } from "@/components/highlight";
 import { CategoryChip } from "@/components/document-categories-card";
@@ -166,13 +167,15 @@ const nameKey = (n: string) => n.trim().toLowerCase();
  * The filters' state. byName: categories of several companies, chips matched by name.
  * Returns what's in the chosen categories (the stat cards count these) and the bucket filter.
  */
-export function useListFilters<T extends Row>(pos: T[], categories: CategoryOption[], stats: StatConfig<T>, byName = false) {
-  const [bucket, setBucket] = useState<string | null>(null);
-  const [cats, setCats] = useState<Set<string>>(new Set());
+// persistKey: keep the filters when the user goes into a record and comes back with the back button
+export function useListFilters<T extends Row>(pos: T[], categories: CategoryOption[], stats: StatConfig<T>, byName = false, persistKey: string | null = null) {
+  const k = (name: string) => (persistKey ? `${persistKey}:${name}` : null);
+  const [bucket, setBucket] = usePersistedState<string | null>(k("bucket"), null);
+  const [pickedCats, setCats] = usePersistedState<Set<string>>(k("cats"), new Set(), { to: (v) => [...v], from: (r) => new Set(Array.isArray(r) ? r.map(String) : []) });
   const [monthStart] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); });
-  const [datePreset, setDatePreset] = useState<DatePreset>("all");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const [datePreset, setDatePreset] = usePersistedState<DatePreset>(k("datePreset"), "all");
+  const [dateFrom, setDateFrom] = usePersistedState(k("dateFrom"), "");
+  const [dateTo, setDateTo] = usePersistedState(k("dateTo"), "");
   const [rangeFrom, rangeTo] = presetRange(datePreset, dateFrom, dateTo);
   const inDate = (p: T) => {
     if (rangeFrom === null && rangeTo === null) return true;
@@ -190,6 +193,9 @@ export function useListFilters<T extends Row>(pos: T[], categories: CategoryOpti
 
   const byId = new Map(categories.map((c) => [c.id, c]));
   const keyOf = (c: CategoryOption) => (byName ? nameKey(c.name) : c.id);
+  // a kept pick of a category this company doesn't have (another company was open then) is dropped
+  const known = new Set(categories.map(keyOf));
+  const cats = new Set([...pickedCats].filter((c) => c === NONE || known.has(c)));
   // the chips: one per category (per name when byName, the first company's colour)
   const options: CategoryOption[] = [];
   const seen = new Set<string>();
