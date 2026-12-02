@@ -203,7 +203,8 @@ export function EditPurchaseOrderClient({
 
   // PDF
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [pdfKey, setPdfKey] = useState<string | undefined>(order.supplierQuotationKey ?? undefined);
+  // undefined: none; null: removed here (saved as removed)
+  const [pdfKey, setPdfKey] = useState<string | null | undefined>(order.supplierQuotationKey ?? undefined);
   const [pdfUploading, setPdfUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingSoItems, setLoadingSoItems] = useState(false);
@@ -266,7 +267,8 @@ export function EditPurchaseOrderClient({
 
   function removePdf() {
     setPdfFile(null);
-    setPdfKey(undefined);
+    // removed: saved as "no quotation" (not left out, which would keep the old file)
+    setPdfKey(order.supplierQuotationKey ? null : undefined);
   }
 
   const [showNoSoDialog, setShowNoSoDialog] = useState(false);

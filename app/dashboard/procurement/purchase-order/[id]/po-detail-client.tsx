@@ -10,7 +10,7 @@ import { getPoPriceSources } from "@/server/purchase-order";
 import { OrderProgressBadge } from "@/components/so-stock-chip";
 import { navigateBack, navigateBackAfterDelete } from "@/hooks/use-back";
 import { pricingMethodLabel } from "@/lib/intercompany/methods";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isDraftRef } from "@/lib/draft-ref";
 import { AmendmentHistory } from "@/components/amendment-history";
@@ -26,6 +26,8 @@ import {
   deletePurchaseOrder,
   updatePurchaseOrderNumber,
   getPoSupplierQuotationUrl,
+  getPoSupplierQuotationUploadUrl,
+  setPoSupplierQuotation,
   type PurchaseOrderWithItems,
 } from "@/server/purchase-order";
 import { Button } from "@/components/ui/button";
@@ -34,7 +36,7 @@ import {
   ArrowLeftIcon, BuildingIcon, CalendarIcon, PackageIcon,
   CheckIcon, XIcon, ArchiveIcon, PrinterIcon, RotateCcwIcon,
   ClipboardListIcon, TruckIcon, LinkIcon, ImageIcon, PencilIcon, SendIcon,
-  DatabaseIcon, FileSpreadsheetIcon, TagIcon, PlusIcon, Trash2Icon, AlertCircleIcon, DownloadIcon, FileTextIcon,
+  DatabaseIcon, FileSpreadsheetIcon, TagIcon, PlusIcon, Trash2Icon, AlertCircleIcon, DownloadIcon, FileTextIcon, PaperclipIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCatalogImageSrc } from "../_shared/po-item-fields";
@@ -301,6 +303,43 @@ export function PurchaseOrderDetailClient({
   const [deleting, setDeleting] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [downloadingQuotation, setDownloadingQuotation] = useState(false);
+  const [quotationBusy, setQuotationBusy] = useState(false);
+  const quotationInput = useRef<HTMLInputElement>(null);
+  const quotationName = order.supplierQuotationKey?.split("/").pop()?.replace(/^[A-Za-z0-9_-]{21}-/, "") ?? "Supplier quotation.pdf";
+  // whoever may update POs can attach, replace or remove it, on the company's own PO (not the centralized view)
+  const canManageQuotation = (permissions.includes("*") || permissions.includes("purchase-order:update")) && !organizationName && order.status !== "cancelled";
+  async function attachQuotation(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // the same file can be picked again
+    if (!file) return;
+    if (file.type !== "application/pdf") { toast.error("Only PDF files are allowed"); return; }
+    setQuotationBusy(true);
+    try {
+      const { key, uploadUrl } = await getPoSupplierQuotationUploadUrl(file.name);
+      const up = await fetch(uploadUrl, { method: "PUT", body: file, headers: { "Content-Type": "application/pdf" } });
+      if (!up.ok) throw new Error(`HTTP ${up.status}`);
+      const res = await setPoSupplierQuotation(order.id, key);
+      if (!res.ok) { toast.error(res.error); return; }
+      toast.success(order.supplierQuotationKey ? "Supplier quotation replaced" : "Supplier quotation attached");
+      router.refresh();
+    } catch {
+      toast.error("Could not upload the PDF. Please try again.");
+    } finally {
+      setQuotationBusy(false);
+    }
+  }
+  async function removeQuotation() {
+    if (!confirm("Remove the supplier quotation from this PO? The file is deleted.")) return;
+    setQuotationBusy(true);
+    try {
+      const res = await setPoSupplierQuotation(order.id, null);
+      if (!res.ok) { toast.error(res.error); return; }
+      toast.success("Supplier quotation removed");
+      router.refresh();
+    } finally {
+      setQuotationBusy(false);
+    }
+  }
   async function downloadQuotation() {
     setDownloadingQuotation(true);
     try {
@@ -555,18 +594,35 @@ export function PurchaseOrderDetailClient({
         <div className="lg:col-span-2 space-y-5">
           <AmendmentHistory docType="po" docId={order.id} />
           <DocumentCategoriesCard kind="po" docId={order.id} />
-          {/* the supplier's own quotation, attached when the PO was made: for someone who may see prices */}
-          {order.supplierQuotationKey && !hidePricing && (
+          {/* the supplier's own quotation: downloaded, replaced or removed here (an issued PO isn't editable, its quotation can still be put right) */}
+          {(order.supplierQuotationKey || canManageQuotation) && !hidePricing && (
             <section className="border border-border rounded-xl p-4">
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Supplier quotation</h2>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <FileTextIcon className="w-4 h-4 text-muted-foreground shrink-0" />
-                <span className="min-w-0 flex-1 truncate text-sm" title={order.supplierQuotationKey.split("/").pop()?.replace(/^[A-Za-z0-9_-]{21}-/, "")}>
-                  {order.supplierQuotationKey.split("/").pop()?.replace(/^[A-Za-z0-9_-]{21}-/, "") ?? "Supplier quotation.pdf"}
-                </span>
-                <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" disabled={downloadingQuotation} onClick={downloadQuotation}>
-                  <DownloadIcon className="w-3.5 h-3.5" /> {downloadingQuotation ? "Preparing…" : "Download"}
-                </Button>
+                {order.supplierQuotationKey ? (
+                  <span className="min-w-0 flex-1 truncate text-sm" title={quotationName}>{quotationName}</span>
+                ) : (
+                  <span className="min-w-0 flex-1 text-sm text-muted-foreground">No quotation attached</span>
+                )}
+                {order.supplierQuotationKey && (
+                  <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" disabled={downloadingQuotation} onClick={downloadQuotation}>
+                    <DownloadIcon className="w-3.5 h-3.5" /> {downloadingQuotation ? "Preparing…" : "Download"}
+                  </Button>
+                )}
+                {canManageQuotation && (
+                  <>
+                    <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" disabled={quotationBusy} onClick={() => quotationInput.current?.click()}>
+                      <PaperclipIcon className="w-3.5 h-3.5" /> {quotationBusy ? "Uploading…" : order.supplierQuotationKey ? "Replace" : "Attach"}
+                    </Button>
+                    {order.supplierQuotationKey && (
+                      <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground hover:text-destructive" disabled={quotationBusy} onClick={removeQuotation}>
+                        Remove
+                      </Button>
+                    )}
+                    <input ref={quotationInput} type="file" accept="application/pdf" className="hidden" onChange={attachQuotation} />
+                  </>
+                )}
               </div>
             </section>
           )}

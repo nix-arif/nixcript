@@ -75,7 +75,8 @@ const SUPPLIER_QUOTATION_BUCKET = process.env.R2_SUPPLIER_QUOTATION_BUCKET!;
 export async function getPoSupplierQuotationUploadUrl(
   filename: string,
 ): Promise<{ key: string; uploadUrl: string }> {
-  await requireAccess("purchase-order:create");
+  // making a PO, or attaching a file to one that exists
+  try { await requireAccess("purchase-order:create"); } catch { await requireAccess("purchase-order:update"); }
   const key = `supplier-quotations/po/${nanoid()}-${filename}`;
   const cmd = new PutObjectCommand({
     Bucket: SUPPLIER_QUOTATION_BUCKET,
@@ -84,6 +85,24 @@ export async function getPoSupplierQuotationUploadUrl(
   });
   const uploadUrl = await getSignedUrl(s3, cmd, { expiresIn: 3600 });
   return { key, uploadUrl };
+}
+
+// Attaches, replaces (key) or removes (null) the supplier quotation of a PO that exists, whatever its status short of
+// cancelled: an issued PO can't be edited, but its quotation can be put right. The file it replaces is deleted.
+export async function setPoSupplierQuotation(poId: string, key: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { orgId } = await requireAccess("purchase-order:update");
+  const [po] = await db
+    .select({ status: purchaseOrder.status, key: purchaseOrder.supplierQuotationKey })
+    .from(purchaseOrder)
+    .where(and(eq(purchaseOrder.id, poId), eq(purchaseOrder.organizationId, orgId)));
+  if (!po) return { ok: false, error: "Purchase order not found" };
+  if (po.status === "cancelled") return { ok: false, error: "A cancelled purchase order can't be changed" };
+  // only a file uploaded for a PO (getPoSupplierQuotationUploadUrl)
+  if (key !== null && !key.startsWith("supplier-quotations/po/")) return { ok: false, error: "That isn't a supplier quotation file" };
+  await db.update(purchaseOrder).set({ supplierQuotationKey: key }).where(eq(purchaseOrder.id, poId));
+  if (po.key && po.key !== key) await deleteFile(SUPPLIER_QUOTATION_BUCKET, po.key);
+  revalidatePath(`/dashboard/procurement/purchase-order/${poId}`);
+  return { ok: true };
 }
 
 // The supplier's quotation PDF attached to a PO, as a short-lived download link. Only for someone who may read the PO:
@@ -382,7 +401,8 @@ export interface CreatePurchaseOrderInput {
   purchaseRequisitionId?: string; // when set, PO is auto-confirmed (PR approval = authorization)
   salesOrderId?: string;
   supplierId: string;
-  supplierQuotationKey?: string;
+  /** the attached supplier quotation; null: remove it; left out: unchanged (on update) */
+  supplierQuotationKey?: string | null;
   customerPoIds?: string[];
   currency?: string;
   sst?: string;
