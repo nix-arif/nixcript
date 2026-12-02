@@ -167,6 +167,27 @@ export const poStatsFor = (canSeeProfit: boolean): StatConfig<PoLike> => {
 };
 /** Centralized: a sibling company's PO the viewer can't edit doesn't show its amount, so it isn't added either */
 export const PO_STATS_CENTRAL = poStats<PoLike & { canEdit: boolean }>((p) => (p.canEdit ? { amount: p.grandTotal, currency: p.currency } : null));
+/** Centralized: with the Gross profit card for a viewer who may see selling prices and costs together in some company; a company they may not see it in isn't counted */
+export const poStatsCentralFor = (canSeeProfit: boolean): StatConfig<PoLike & { canEdit: boolean }> => {
+  if (!canSeeProfit) return PO_STATS_CENTRAL;
+  return {
+    ...PO_STATS_CENTRAL,
+    cards: [
+      ...PO_STATS_CENTRAL.cards,
+      {
+        key: "profit", label: "Gross profit", hint: "Expected profit of the issued POs, before SST", tone: "text-emerald-600 dark:text-emerald-400", test: poIssued,
+        figure: (rows) => {
+          const known = rows.filter((r) => r.grossProfit != null);
+          const left = rows.length - known.length;
+          return {
+            text: rmText(known.reduce((s, r) => s + (r.grossProfit ?? 0), 0)),
+            sub: left > 0 ? `${left} not counted: no customer order, exchange rate or access` : `${rows.length} supplier PO${rows.length === 1 ? "" : "s"}`,
+          };
+        },
+      },
+    ],
+  };
+};
 
 // ── Date filter ────────────────────────────────────────────────────────────
 export type DatePreset = "all" | "today" | "7d" | "30d" | "thisMonth" | "lastMonth" | "thisQuarter" | "thisYear" | "lastYear" | "custom";

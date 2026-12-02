@@ -38,7 +38,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       ? { brandName: i.designBrandName, brandCode: i.designBrandCode?.trim() || null, embossCode: i.privateLabelCode }
       : i.sourcingType ? null : oemDetails(soItems, i.productCode, i.customerPoNo);
     return {
-      no: i.rowNo, prNo: i.prRowNo, oem, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom, cost: i.unitPrice, currency: i.currency || order.currency,
+      no: i.rowNo, prNo: i.prRowNo, oem, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom, cost: i.unitPrice, discountPct: i.discountPct, discountAmt: i.discountAmt, currency: i.currency || order.currency,
       ...(await linePicture(i.imageUrl, (oem?.brandCode || i.productCode || "").trim())),
     };
   }));
@@ -49,6 +49,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (order.deliveryAddress) details.push(["Delivery Address", order.deliveryAddress]);
 
   // this file goes to the supplier: no selling prices, profit or expenses
-  const workbook = prWorkbook({ title: "PURCHASE ORDER", sheetName: "Purchase Order", costHeader: "Unit Price", sstPct: Number(order.sstPct ?? 0), details, lines, notes: order.notes });
+  const workbook = prWorkbook({ title: "PURCHASE ORDER", sheetName: "Purchase Order", costHeader: "Unit Price", sstPct: Number(order.sstPct ?? 0), discount: { pct: order.discountPct, amt: order.discountAmt }, details, lines, notes: order.notes });
   return sheetResponse(workbook, ["Purchase Order", order.poNo, supplier]);
 }

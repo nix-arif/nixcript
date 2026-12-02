@@ -1,4 +1,5 @@
 import { PDFDocument, PDFFont, PDFPage, PDFImage, rgb, StandardFonts } from "pdf-lib";
+import { discountText } from "@/lib/procurement/supplier-discount";
 import {
   drawCompanyHeader, estimateHeaderH,
   wrap, trunc, fmtD,
@@ -82,6 +83,9 @@ export async function generatePurchaseOrderPdf(data: Data, options: PoPdfOptions
     `${currency} ${Number(v ?? 0).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`;
 
   const subtotal = Number(po.subtotal ?? 0);
+  // the supplier's discount on the whole PO, and the lines' sum before it
+  const overallDisc = discountText({ pct: po.discountPct, amt: po.discountAmt }, po.currency ?? "MYR");
+  const itemsTotal = items.reduce((t, i) => t + (Number(i.totalPrice) || 0), 0);
   const sstAmt   = Number(po.sst ?? 0);
   const grand    = Number(po.grandTotal ?? 0);
 
@@ -247,7 +251,7 @@ export async function generatePurchaseOrderPdf(data: Data, options: PoPdfOptions
   const INFO_BLOCK = Math.max(leftH, rightH);
 
   const noteLines = po.notes ? wrap(po.notes, fontR, 9.5, CW - 24) : [];
-  const totRowCount = 1 + (sstAmt > 0 ? 1 : 0);
+  const totRowCount = 1 + (sstAmt > 0 ? 1 : 0) + (overallDisc ? 2 : 0);
   const TOTALS_H       = 14 + totRowCount * 13 + 14 + 50 + 16;
   const NOTES_H        = po.notes ? noteLines.length * 12 + 30 : 0;
   const TRAIL_H        = createdByName ? 28 : 0;
@@ -607,6 +611,13 @@ export async function generatePurchaseOrderPdf(data: Data, options: PoPdfOptions
       const up  = fmtC(item.unitPrice);
       const upW = fontR.widthOfTextAtSize(up, FS_NUM);
       page.drawText(up, { x: X_UP + (C_UP - upW) / 2, y: textBaseline, size: FS_NUM, font: fontR, color: C_MID });
+      // the supplier's discount on the line, under its price
+      const lineDisc = discountText({ pct: item.discountPct, amt: item.discountAmt }, po.currency ?? "MYR");
+      if (lineDisc) {
+        const dt = `less ${lineDisc}`;
+        const dw = fontR.widthOfTextAtSize(dt, FS_NUM - 1.5);
+        page.drawText(dt, { x: X_UP + (C_UP - dw) / 2, y: textBaseline - 10, size: FS_NUM - 1.5, font: fontR, color: C_MID });
+      }
 
       // Total
       page.drawRectangle({ x: X_TOT, y: rowY, width: C_TOT, height: rowH, color: rgb(0.965, 0.967, 0.975) });
@@ -630,6 +641,10 @@ export async function generatePurchaseOrderPdf(data: Data, options: PoPdfOptions
       let ty        = curY;
 
       const totItems: [string, string][] = [
+        ...(overallDisc ? [
+          ["Items total", fmtC(itemsTotal)],
+          [`Supplier discount (${overallDisc})`, `-${fmtC(itemsTotal - subtotal)}`],
+        ] as [string, string][] : []),
         ["Subtotal", fmtC(subtotal)],
         ...(sstAmt > 0 ? [[`SST (${po.sstPct}%)`, fmtC(sstAmt)]] as [string, string][] : []),
       ];

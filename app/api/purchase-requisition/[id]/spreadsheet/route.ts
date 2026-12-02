@@ -45,7 +45,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return {
       // the requisition's own numbers, also in one supplier's file: its purchase order shows them as "PR No"
       no: i.rowNo,
-      oem, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom, cost: i.estimatedUnitCost, currency: i.currency,
+      oem, productCode: i.productCode, description: i.description, qty: i.qty, uom: i.uom, cost: i.estimatedUnitCost, discountPct: i.discountPct, discountAmt: i.discountAmt, currency: i.currency,
       ...(await linePicture(i.imageUrl, (oem?.brandCode || i.productCode || "").trim())),
     };
   }));
@@ -62,7 +62,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       rates: pr.exchangeRates ?? {},
       profit: context.canSeeProfit && pr.salesOrderId ? {
         discountShare: context.discountShare,
-        lines: pr.items.map((i) => ({ rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, currency: i.currency, selling: sold[i.id]?.so ? Number(sold[i.id].so!.price) : sold[i.id]?.onSo ? 0 : null })),
+        lines: pr.items.map((i) => ({ rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, discountPct: i.discountPct, discountAmt: i.discountAmt, currency: i.currency, selling: sold[i.id]?.so ? Number(sold[i.id].so!.price) : sold[i.id]?.onSo ? 0 : null })),
       } : null,
     };
   }
@@ -72,6 +72,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   else details.push(["Status", STATUS[pr.status] ?? pr.status], ["Sales Order", pr.salesOrderNo ?? "—"]);
 
   // the notes are the requisition's internal justification, so a supplier's file leaves them out
-  const workbook = prWorkbook({ details, lines, notes: supplierName ? null : pr.notes, costs });
+  const workbook = prWorkbook({ details, lines, notes: supplierName ? null : pr.notes, costs, discount: { pct: pr.discountPct, amt: pr.discountAmt } });
   return sheetResponse(workbook, ["Purchase Requisition", pr.prNo, supplierName]);
 }

@@ -22,7 +22,7 @@ import {
   ArrowUpDownIcon, CheckIcon, TagIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CategoryFilter, CategoryTags, RecordCount, PO_STATS_CENTRAL, StatCards, useListFilters } from "@/components/list-stat-filters";
+import { CategoryFilter, CategoryTags, RecordCount, poStatsCentralFor, StatCards, useListFilters } from "@/components/list-stat-filters";
 import type { CategoryOption } from "@/server/document-category-chain";
 
 type SortKey = "date" | "poNo" | "supplier" | "amount";
@@ -92,9 +92,11 @@ interface Props {
   sortCookie?: string;
   /** Every company's categories (the filter chips go by name) */
   categories?: CategoryOption[];
+  /** may see selling prices and costs together in some company: the Gross profit card */
+  canSeeProfit?: boolean;
 }
 
-export function CentralizedPurchaseOrderClient({ initialPos, initialSort = null, sortCookie, categories = [] }: Props) {
+export function CentralizedPurchaseOrderClient({ initialPos, initialSort = null, sortCookie, categories = [], canSeeProfit = false }: Props) {
   const router = useRouter();
   const [pos, setPos] = useState(initialPos);
   // Server data re-sent (live refresh / router.refresh): show it
@@ -114,7 +116,7 @@ export function CentralizedPurchaseOrderClient({ initialPos, initialSort = null,
 
   // the stat cards count the company chosen (and the categories chosen)
   const inOrg = orgFilter ? pos.filter((p) => p.organizationName === orgFilter) : pos;
-  const f = useListFilters(inOrg, categories, PO_STATS_CENTRAL, true, "spo-central");
+  const f = useListFilters(inOrg, categories, poStatsCentralFor(canSeeProfit), true, "spo-central");
 
   const revs = useRevisions("po", pos.map((x) => x.id)); // amended: Rev N by the number
   const filtered = sortOrders(f.inScope.filter((p) => {

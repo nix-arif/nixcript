@@ -1,6 +1,7 @@
 "use client";
 
 import { navigateBack } from "@/hooks/use-back";
+import { DiscountInput } from "@/components/discount-input";
 import { lineCost } from "@/lib/procurement/supplier-discount";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -93,8 +94,9 @@ function prItemToLine(pi: PrForPoConversion["items"][number], index: number): Li
     unitPrice: pi.estimatedUnitCost,
     // the supplier's discount from the requisition
     discountPct: pi.discountPct ?? "0",
+    discountAmt: pi.discountAmt ?? "0",
     currency: pi.currency,
-    totalPrice: lineCost(pi.qty, pi.estimatedUnitCost, pi.discountPct).toFixed(2),
+    totalPrice: lineCost(pi.qty, pi.estimatedUnitCost, pi.discountPct, pi.discountAmt).toFixed(2),
     imageKey: pi.imageKey ?? undefined,
     _imageInherited: !!pi.imageKey,
     _imagePreviewUrl: pi.imageUrl ?? undefined,
@@ -169,6 +171,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   const [importingSheet, setImportingSheet] = useState(false);
   const [sstPct, setSstPct] = useState("0");
   // the supplier's discount on the whole PO, in percent
+  const [discountAmt, setDiscountAmt] = useState(prData?.discountAmt ?? "0");
   const [discountPct, setDiscountPct] = useState(prData?.discountPct ?? "0");
   const [currency, setCurrency] = useState(() => {
     if (prData) return detectCurrency(prData.items);
@@ -610,7 +613,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       }
     }
 
-    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
+    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct, { pct: discountPct, amt: discountAmt });
 
     // In PR mode: collect unique CPO IDs from item-level cpoId fields
     const prModeCpoIds = isPrMode
@@ -632,6 +635,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       subtotal: subtotal.toFixed(2),
       sstPct,
       discountPct,
+      discountAmt,
       sst: sstAmt.toFixed(2),
       grandTotal: grand.toFixed(2),
       notes: notes || undefined,
@@ -732,7 +736,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
     }
   }
 
-  const { gross, discAmt, subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
+  const { gross, discAmt, subtotal, sstAmt, grand } = calcTotals(items, sstPct, { pct: discountPct, amt: discountAmt });
 
   const backHref = backHrefProp
     ?? (isPrMode
@@ -1178,6 +1182,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
           salesOrderId={isPrMode ? prData?.salesOrderId : selectedSo?.id}
           customerPoIds={isPrMode ? [...new Set(items.map((i) => i._cpoId).filter(Boolean) as string[])] : selectedCpos.map((c) => c.id)}
           expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
+          supplierDiscount={{ pct: discountPct, amt: discountAmt, currency }}
         />
 
         {/* ── Pricing summary ── */}
@@ -1192,13 +1197,12 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
               <div className="flex items-center justify-between gap-3">
                 <span className="text-muted-foreground shrink-0" title="The supplier's discount on the whole PO, after the lines' own">Supplier discount</span>
                 <div className="flex items-center gap-1">
-                  <Input
-                    value={discountPct && discountPct !== "0" ? discountPct : ""}
-                    onChange={(e) => setDiscountPct(e.target.value.replace(/[^\d.]/g, "") || "0")}
-                    inputMode="decimal" placeholder="0" aria-label="Supplier discount on the whole PO, in percent"
-                    className="h-7 w-16 text-xs text-right"
+                  <DiscountInput
+                    pct={discountPct} amt={discountAmt} currency={currency}
+                    onChange={(d) => { setDiscountPct(d.pct); setDiscountAmt(d.amt); }}
+                    label="Supplier discount on the whole PO"
+                    className="w-28"
                   />
-                  <span className="text-muted-foreground text-xs">%</span>
                 </div>
                 <span className="tabular-nums font-mono text-muted-foreground">{discAmt > 0 ? "−" : ""}{fmt(discAmt, currency)}</span>
               </div>

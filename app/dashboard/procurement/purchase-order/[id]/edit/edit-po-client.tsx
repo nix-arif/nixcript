@@ -1,6 +1,7 @@
 "use client";
 
 import { getPoPriceSources } from "@/server/purchase-order";
+import { DiscountInput } from "@/components/discount-input";
 import { navigateBack } from "@/hooks/use-back";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -166,6 +167,7 @@ export function EditPurchaseOrderClient({
   const [notes, setNotes] = useState(order.notes ?? "");
   const [sstPct, setSstPct] = useState(order.sstPct ?? "0");
   // the supplier's discount on the whole PO, in percent
+  const [discountAmt, setDiscountAmt] = useState(order.discountAmt ?? "0");
   const [discountPct, setDiscountPct] = useState(order.discountPct ?? "0");
   const [currency, setCurrency] = useState(order.currency ?? "MYR");
 
@@ -283,7 +285,7 @@ export function EditPurchaseOrderClient({
   // The PO as it would be saved (null while it can't be yet)
   function buildEditInput(): Parameters<typeof updateFn>[0] | null {
     if (!supplierId || !items.some((i) => i.description || i.productCode) || items.some((i) => i._imageUploading)) return null;
-    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
+    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct, { pct: discountPct, amt: discountAmt });
     return {
       id: order.id,
       supplierId,
@@ -298,6 +300,7 @@ export function EditPurchaseOrderClient({
       subtotal: subtotal.toFixed(2),
       sstPct,
       discountPct,
+      discountAmt,
       sst: sstAmt.toFixed(2),
       grandTotal: grand.toFixed(2),
       notes: notes || undefined,
@@ -364,7 +367,7 @@ export function EditPurchaseOrderClient({
   }
 
   const existingPdfName = pdfKey?.split("/").pop();
-  const { gross, discAmt, subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
+  const { gross, discAmt, subtotal, sstAmt, grand } = calcTotals(items, sstPct, { pct: discountPct, amt: discountAmt });
 
   return (
     <div className="p-6">
@@ -648,6 +651,7 @@ export function EditPurchaseOrderClient({
           customerPoIds={selectedCpos.map((c) => c.id)}
           organizationId={order.organizationId}
           expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
+          supplierDiscount={{ pct: discountPct, amt: discountAmt, currency }}
         />
 
         {/* ── Pricing summary ── */}
@@ -662,13 +666,12 @@ export function EditPurchaseOrderClient({
               <div className="flex items-center justify-between gap-3">
                 <span className="text-muted-foreground shrink-0" title="The supplier's discount on the whole PO, after the lines' own">Supplier discount</span>
                 <div className="flex items-center gap-1">
-                  <Input
-                    value={discountPct && discountPct !== "0" ? discountPct : ""}
-                    onChange={(e) => setDiscountPct(e.target.value.replace(/[^\d.]/g, "") || "0")}
-                    inputMode="decimal" placeholder="0" aria-label="Supplier discount on the whole PO, in percent"
-                    className="h-7 w-16 text-xs text-right"
+                  <DiscountInput
+                    pct={discountPct} amt={discountAmt} currency={currency}
+                    onChange={(d) => { setDiscountPct(d.pct); setDiscountAmt(d.amt); }}
+                    label="Supplier discount on the whole PO"
+                    className="w-28"
                   />
-                  <span className="text-muted-foreground text-xs">%</span>
                 </div>
                 <span className="tabular-nums font-mono text-muted-foreground">{discAmt > 0 ? "−" : ""}{fmt(discAmt, currency)}</span>
               </div>

@@ -27,7 +27,7 @@ import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { prLineQty, soLineSets, soLineQty } from "@/lib/sales-order/set-qty";
 import { prCoveredQty, remainingPerLine } from "@/lib/purchase-requisition/coverage";
 import { prGrossProfits } from "@/lib/procurement/pr-profits";
-import { lineCost, pct } from "@/lib/procurement/supplier-discount";
+import { amt, lineCost, pct } from "@/lib/procurement/supplier-discount";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { nanoid } from "nanoid";
@@ -128,8 +128,9 @@ export interface PrItemInput {
   qty?: string;
   uom?: string;
   estimatedUnitCost?: string;
-  /** the supplier's discount on this line, in percent */
+  /** the supplier's discount on this line: in percent, or a fixed amount off the line (in its currency) */
   discountPct?: string;
+  discountAmt?: string;
   currency?: string;
   preferredSupplierId?: string;
   preferredSupplierName?: string;
@@ -161,8 +162,9 @@ export interface CreatePrInput {
   /** Profit calculation; undefined: unchanged (on update) */
   miscExpenses?: { description: string; amount: string }[];
   exchangeRates?: Record<string, string>;
-  /** the supplier's discount on the whole requisition, in percent; undefined: unchanged (on update) */
+  /** the supplier's discount on the whole requisition: in percent, or a fixed amount (in its currency); undefined: unchanged (on update) */
   discountPct?: string;
+  discountAmt?: string;
   items: PrItemInput[];
 }
 
@@ -363,6 +365,7 @@ export async function createPurchaseRequisition(input: CreatePrInput): Promise<P
     miscExpenses: input.miscExpenses ?? null,
     exchangeRates: input.exchangeRates ?? null,
     discountPct: String(pct(input.discountPct)),
+    discountAmt: String(amt(input.discountAmt)),
     status: "draft",
     prType: input.prType ?? "customer_order",
     samplePurpose: input.samplePurpose ?? null,
@@ -386,8 +389,9 @@ export async function createPurchaseRequisition(input: CreatePrInput): Promise<P
         estimatedUnitCost: i.estimatedUnitCost ?? "0",
         currency: i.currency ?? "MYR",
         discountPct: String(pct(i.discountPct)),
+        discountAmt: String(amt(i.discountAmt)),
         // a PR line is its total; after the supplier's discount on the line (the overall discount comes off the sum)
-        totalEstimatedCost: lineCost(prLineQty(i), i.estimatedUnitCost, i.discountPct).toFixed(2),
+        totalEstimatedCost: lineCost(prLineQty(i), i.estimatedUnitCost, i.discountPct, i.discountAmt).toFixed(2),
         preferredSupplierId: i.preferredSupplierId ?? null,
         preferredSupplierName: i.preferredSupplierName ?? null,
         imageKey: i.imageKey ?? null,
@@ -448,6 +452,7 @@ export async function updatePurchaseRequisition(input: UpdatePrInput): Promise<P
     ...(input.miscExpenses !== undefined ? { miscExpenses: input.miscExpenses } : {}),
     ...(input.exchangeRates !== undefined ? { exchangeRates: input.exchangeRates } : {}),
     ...(input.discountPct !== undefined ? { discountPct: String(pct(input.discountPct)) } : {}),
+    ...(input.discountAmt !== undefined ? { discountAmt: String(amt(input.discountAmt)) } : {}),
     // sent by the create form while it auto-saves the draft; the PR page's own edit leaves them
     ...(input.customerPoId !== undefined ? { customerPoId: input.customerPoId, customerPoNo: input.customerPoNo ?? null } : {}),
     ...(input.deliveryDate !== undefined ? { deliveryDate: input.deliveryDate } : {}),
@@ -469,8 +474,9 @@ export async function updatePurchaseRequisition(input: UpdatePrInput): Promise<P
         estimatedUnitCost: i.estimatedUnitCost ?? "0",
         currency: i.currency ?? "MYR",
         discountPct: String(pct(i.discountPct)),
+        discountAmt: String(amt(i.discountAmt)),
         // a PR line is its total; after the supplier's discount on the line (the overall discount comes off the sum)
-        totalEstimatedCost: lineCost(prLineQty(i), i.estimatedUnitCost, i.discountPct).toFixed(2),
+        totalEstimatedCost: lineCost(prLineQty(i), i.estimatedUnitCost, i.discountPct, i.discountAmt).toFixed(2),
         preferredSupplierId: i.preferredSupplierId ?? null,
         preferredSupplierName: i.preferredSupplierName ?? null,
         imageKey: i.imageKey ?? null,

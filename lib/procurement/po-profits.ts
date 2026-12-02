@@ -14,6 +14,7 @@ type PoForProfit = {
   salesOrderId: string | null;
   currency: string | null;
   discountPct?: string | null;
+  discountAmt?: string | null;
   exchangeRates: unknown;
   miscExpenses: unknown;
 };
@@ -33,7 +34,7 @@ export async function poGrossProfits(pos: PoForProfit[], mayUseCustomerPos: bool
   const cpoLinkedPoIds = live.filter((p) => !p.salesOrderId).map((p) => p.id);
   const [items, soItems, sos, links] = await Promise.all([
     db.select({
-      poId: purchaseOrderItem.purchaseOrderId, rowNo: purchaseOrderItem.rowNo, qty: purchaseOrderItem.qty, cost: purchaseOrderItem.unitPrice, discountPct: purchaseOrderItem.discountPct,
+      poId: purchaseOrderItem.purchaseOrderId, rowNo: purchaseOrderItem.rowNo, qty: purchaseOrderItem.qty, cost: purchaseOrderItem.unitPrice, discountPct: purchaseOrderItem.discountPct, discountAmt: purchaseOrderItem.discountAmt,
       currency: purchaseOrderItem.currency, productCode: purchaseOrderItem.productCode, cpoNo: purchaseOrderItem.customerPoNo,
     }).from(purchaseOrderItem).where(inArray(purchaseOrderItem.purchaseOrderId, live.map((p) => p.id))),
     soIds.length > 0
@@ -70,7 +71,7 @@ export async function poGrossProfits(pos: PoForProfit[], mayUseCustomerPos: bool
         const priced = sold.find((i) => Number(i.unitPrice) > 0);
         // 0: in a set priced as a whole; null: not on the sales order
         const selling = priced ? Number(priced.unitPrice) * (1 - (Number(priced.discountPct) || 0) / 100) : sold.length > 0 ? 0 : null;
-        return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, discountPct: l.discountPct, currency: l.currency ?? poCurrency, selling };
+        return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, discountPct: l.discountPct, discountAmt: l.discountAmt, currency: l.currency ?? poCurrency, selling };
       });
     } else {
       // no sales order: priced from its customer POs (a foreign-currency customer price is unknown, not converted)
@@ -88,13 +89,13 @@ export async function poGrossProfits(pos: PoForProfit[], mayUseCustomerPos: bool
           const unit = it && !Number((it as { setPrice?: string }).setPrice) ? customerUnitPrice(it) : 0;
           if (unit > 0) { selling = (c.currency || "MYR") === "MYR" ? unit : null; break; }
         }
-        return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, discountPct: l.discountPct, currency: l.currency ?? poCurrency, selling };
+        return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, discountPct: l.discountPct, discountAmt: l.discountAmt, currency: l.currency ?? poCurrency, selling };
       });
     }
 
     const expenses = Array.isArray(po.miscExpenses) ? (po.miscExpenses as Expense[]) : [];
     const rates = (po.exchangeRates && typeof po.exchangeRates === "object" ? po.exchangeRates : {}) as Rates;
-    out.set(po.id, prProfit(lines, discountShare, expenses, rates, po.discountPct).profit);
+    out.set(po.id, prProfit(lines, discountShare, expenses, rates, { pct: po.discountPct, amt: po.discountAmt, currency: poCurrency }).profit);
   }
   return out;
 }

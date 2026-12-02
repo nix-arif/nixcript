@@ -4,6 +4,7 @@
 
 import ExcelJS from "exceljs";
 import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procurement/profit";
+import { afterDiscount, discountText, lineCost, type Discount } from "@/lib/procurement/supplier-discount";
 
 export type PrSheetImage = { buffer: Uint8Array; extension: "jpeg" | "png" | "gif"; width: number; height: number };
 
@@ -18,6 +19,9 @@ export type PrSheetLine = {
   qty?: string | null;
   uom?: string | null;
   cost?: string | null; // estimated unit cost
+  /** the supplier's discount on the line: a percentage or an amount */
+  discountPct?: string | null;
+  discountAmt?: string | null;
   currency?: string | null;
   image?: PrSheetImage | null;
   /** a picture that exists but can't be put in the sheet: linked instead */
@@ -42,24 +46,25 @@ const amountFormat = (currency: string) => `"${currency.replace(/"/g, "")}" #,##
 type Column = { header: string; width: number; value: (l: PrSheetLine) => string | number };
 
 const NO: Column = { header: "No", width: 6, value: (l) => l.no };
-const shared = (cost: string): Column[] => [
+const shared = (cost: string, discounted: boolean): Column[] => [
   { header: "Description", width: 52, value: (l) => l.description ?? "" },
   { header: "Product Image", width: IMAGE_COL_WIDTH, value: () => "" },
   { header: "Qty", width: 8, value: (l) => num(l.qty) || 1 },
   { header: "UOM", width: 8, value: (l) => l.uom ?? "" },
   { header: cost, width: 18, value: (l) => num(l.cost) },
-  { header: "Total Cost", width: 18, value: (l) => money((num(l.qty) || 1) * num(l.cost)) },
+  ...(discounted ? [{ header: "Discount", width: 12, value: (l: PrSheetLine) => discountText({ pct: l.discountPct, amt: l.discountAmt }, l.currency || "MYR") }] : []),
+  { header: "Total Cost", width: 18, value: (l) => money(lineCost(l.qty || "1", l.cost, l.discountPct, l.discountAmt)) },
 ];
-const tradingColumns = (cost: string): Column[] => [NO, { header: "Code", width: 18, value: (l) => l.productCode ?? "" }, ...shared(cost)];
-const oemColumns = (cost: string): Column[] => [
+const tradingColumns = (cost: string, discounted: boolean): Column[] => [NO, { header: "Code", width: 18, value: (l) => l.productCode ?? "" }, ...shared(cost, discounted)];
+const oemColumns = (cost: string, discounted: boolean): Column[] => [
   NO,
   { header: "Design Brand Name", width: 20, value: (l) => l.oem?.brandName ?? "" },
   { header: "Design Brand Code", width: 20, value: (l) => l.oem?.brandCode ?? "" },
   { header: "Emboss Code", width: 18, value: (l) => l.oem?.embossCode || l.productCode || "" },
-  ...shared(cost),
+  ...shared(cost, discounted),
 ];
 
-type Heading = { title: string; details: [string, string][]; costHeader: string; notes?: string | null; /** adds SST and a grand total under each sheet's total */ sstPct?: number };
+type Heading = { title: string; details: [string, string][]; costHeader: string; notes?: string | null; /** adds SST and a grand total under each sheet's total */ sstPct?: number; /** the supplier's discount on the whole document */ discount?: Discount };
 
 function addLines(workbook: ExcelJS.Workbook, name: string, base: Column[], heading: Heading, lines: PrSheetLine[]) {
   const columns = lines.some((l) => l.prNo != null)
@@ -95,7 +100,8 @@ function addLines(workbook: ExcelJS.Workbook, name: string, base: Column[], head
   lines.forEach((line) => {
     const row = sheet.addRow(columns.map((c) => c.value(line)));
     const currency = line.currency || "MYR";
-    const amount = money((num(line.qty) || 1) * num(line.cost));
+    const amount = money(lineCost(line.qty || "1", line.cost, line.discountPct, line.discountAmt));
+    const discountedLine = discountText({ pct: line.discountPct, amt: line.discountAmt }) !== "";
     totals[currency] = (totals[currency] ?? 0) + amount;
     row.eachCell({ includeEmpty: true }, (cell) => {
       cell.border = THIN;
@@ -103,7 +109,8 @@ function addLines(workbook: ExcelJS.Workbook, name: string, base: Column[], head
     });
     row.getCell(cost).numFmt = amountFormat(currency);
     row.getCell(total).numFmt = amountFormat(currency);
-    row.getCell(total).value = { formula: `${letter(qty)}${row.number}*${letter(cost)}${row.number}`, result: amount };
+    // a line with a discount is a figure; one without is qty × price, live
+    row.getCell(total).value = discountedLine ? amount : { formula: `${letter(qty)}${row.number}*${letter(cost)}${row.number}`, result: amount };
     if (line.image) {
       const { buffer, extension, width, height } = line.image;
       const scale = Math.min(IMAGE_PX / width, IMAGE_PX / height);
@@ -122,6 +129,18 @@ function addLines(workbook: ExcelJS.Workbook, name: string, base: Column[], head
 
   const first = head.number + 1, last = head.number + lines.length;
   const currencies = Object.keys(totals);
+  const overall = heading.discount ?? {};
+  const hasOverall = discountText(overall) !== "";
+  const labelled = (label: string, value: number | { formula: string; result: number }, currency: string) => {
+    const row = sheet.addRow([]);
+    row.getCell(cost).value = label;
+    row.getCell(cost).alignment = { horizontal: "right" };
+    row.getCell(total).value = value;
+    row.getCell(total).numFmt = amountFormat(currency);
+    for (const c of [cost, total]) { row.getCell(c).font = { bold: true }; row.getCell(c).border = THIN; }
+  };
+  // what each currency comes to after the whole-document discount (an amount only when there is one currency)
+  const net: Record<string, number> = {};
   for (const currency of currencies) {
     const row = sheet.addRow([]);
     row.getCell(cost).value = currencies.length > 1 ? `Total ${currency}` : "Total";
@@ -135,22 +154,19 @@ function addLines(workbook: ExcelJS.Workbook, name: string, base: Column[], head
       row.getCell(c).font = { bold: true };
       row.getCell(c).border = THIN;
     }
+    net[currency] = hasOverall ? money(afterDiscount(totals[currency], { pct: overall.pct, amt: currencies.length === 1 ? overall.amt : 0 })) : totals[currency];
+    if (hasOverall) {
+      labelled(`Supplier discount (${discountText({ pct: overall.pct, amt: currencies.length === 1 ? overall.amt : 0 }, currency)})`, -money(totals[currency] - net[currency]), currency);
+      labelled(currencies.length > 1 ? `Net ${currency}` : "Subtotal", net[currency], currency);
+    }
   }
-  // a supplier PO's SST (one currency): worked out from the total above
+  // a supplier PO's SST (one currency): worked out from the subtotal above
   if (heading.sstPct && heading.sstPct > 0 && currencies.length === 1) {
     const [currency] = currencies;
     const subtotal = sheet.rowCount;
-    const sst = money((totals[currency] * heading.sstPct) / 100);
-    const footer = (label: string, formula: string, result: number) => {
-      const row = sheet.addRow([]);
-      row.getCell(cost).value = label;
-      row.getCell(cost).alignment = { horizontal: "right" };
-      row.getCell(total).value = { formula, result };
-      row.getCell(total).numFmt = amountFormat(currency);
-      for (const c of [cost, total]) { row.getCell(c).font = { bold: true }; row.getCell(c).border = THIN; }
-    };
-    footer(`SST ${heading.sstPct}%`, `ROUND(${letter(total)}${subtotal}*${heading.sstPct}/100,2)`, sst);
-    footer("Grand Total", `${letter(total)}${subtotal}+${letter(total)}${subtotal + 1}`, money(totals[currency] + sst));
+    const sst = money((net[currency] * heading.sstPct) / 100);
+    labelled(`SST ${heading.sstPct}%`, { formula: `ROUND(${letter(total)}${subtotal}*${heading.sstPct}/100,2)`, result: sst }, currency);
+    labelled("Grand Total", { formula: `${letter(total)}${subtotal}+${letter(total)}${subtotal + 1}`, result: money(net[currency] + sst) }, currency);
   }
   if (notes?.trim()) {
     sheet.addRow([]);
@@ -166,6 +182,8 @@ export function prWorkbook(input: {
   sheetName?: string;
   costHeader?: string;
   sstPct?: number;
+  /** the supplier's discount on the whole document */
+  discount?: Discount;
   /** label and value pairs printed above the lines */
   details: [string, string][];
   lines: PrSheetLine[];
@@ -184,9 +202,10 @@ export function prWorkbook(input: {
   const trading = input.lines.filter((l) => !l.oem);
   const oem = input.lines.filter((l) => l.oem);
   const single = input.sheetName ?? "Requisition";
-  const layout: Heading = { title: input.title ?? "PURCHASE REQUISITION", details: input.details, costHeader: input.costHeader ?? "Est Unit Cost", notes: input.notes, sstPct: input.sstPct };
-  if (trading.length > 0 || oem.length === 0) addLines(workbook, oem.length ? "Trading" : single, tradingColumns(layout.costHeader), layout, trading);
-  if (oem.length > 0) addLines(workbook, trading.length ? "OEM" : single, oemColumns(layout.costHeader), layout, oem);
+  const layout: Heading = { title: input.title ?? "PURCHASE REQUISITION", details: input.details, costHeader: input.costHeader ?? "Est Unit Cost", notes: input.notes, sstPct: input.sstPct, discount: input.discount };
+  const discounted = input.lines.some((l) => discountText({ pct: l.discountPct, amt: l.discountAmt }) !== "");
+  if (trading.length > 0 || oem.length === 0) addLines(workbook, oem.length ? "Trading" : single, tradingColumns(layout.costHeader, discounted), layout, trading);
+  if (oem.length > 0) addLines(workbook, trading.length ? "OEM" : single, oemColumns(layout.costHeader, discounted), layout, oem);
   if (!input.costs) return workbook;
 
   const { expenses, rates, profit } = input.costs;
@@ -209,7 +228,7 @@ export function prWorkbook(input: {
   if (expenses.length === 0) sheet.addRow(["None"]);
   for (const e of expenses) line(e.description || "Expense", num(e.amount));
   if (profit) {
-    const p = prProfit(profit.lines, profit.discountShare, expenses, rates);
+    const p = prProfit(profit.lines, profit.discountShare, expenses, rates, input.discount ? { ...input.discount, currency: [...new Set(input.lines.map((l) => l.currency || "MYR"))].length === 1 ? (input.lines[0]?.currency || "MYR") : "MYR" } : {});
     sheet.addRow([]);
     heading("PROFIT (MYR, before SST)");
     line(profit.discountShare > 0 ? `Selling (sales order, after its ${money(profit.discountShare * 100)}% discount)` : "Selling (sales order)", money(p.selling));

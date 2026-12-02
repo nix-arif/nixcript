@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { lineCost, pct } from "@/lib/procurement/supplier-discount";
+import { afterDiscount, lineCost, type Discount } from "@/lib/procurement/supplier-discount";
 import { product, intercompanyPrice, intercompanyPricingRule, customerPurchaseOrder } from "@/db/schema";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { customerUnitPrice } from "@/lib/intercompany/customer-price";
@@ -11,7 +11,7 @@ import { isPricingMethod, pricingMethodLabel, usesPercent, type PricingMethod } 
 // A line the method cannot price (no product, no price, another currency) keeps the price typed on the PO,
 // and is reported so the user knows.
 
-export type PricedLine = { productCode?: string | null; qty?: string | null; unitPrice?: string | null; discountPct?: string | null; totalPrice?: string | null; currency?: string | null; customerPoNo?: string | null };
+export type PricedLine = { productCode?: string | null; qty?: string | null; unitPrice?: string | null; discountPct?: string | null; discountAmt?: string | null; totalPrice?: string | null; currency?: string | null; customerPoNo?: string | null };
 export type PricingChoice = { method?: string | null; marginPct?: string | null };
 export type PricingSource = "chosen" | "supplier_rule" | "buyer_rule" | "seller_rule" | "default";
 
@@ -146,7 +146,7 @@ export async function priceIntercompanyLines<T extends PricedLine>(
     const unit = price.toFixed(2);
     const qty = num(l.qty) ?? 0;
     basis[idx] = { priced: true, text: how };
-    return { ...l, unitPrice: unit, totalPrice: lineCost(qty, unit, l.discountPct).toFixed(2) };
+    return { ...l, unitPrice: unit, totalPrice: lineCost(qty, unit, l.discountPct, l.discountAmt).toFixed(2) };
   });
   return { lines: out, ...resolved, kept, basis };
 }
@@ -158,10 +158,10 @@ export function intercompanyPricingNote(method: PricingMethod, marginPct: string
   return kept.length > 0 ? `${head} Kept the entered price on ${kept.length} line(s): ${kept.join("; ")}.` : head;
 }
 
-// overallPct: the supplier's discount on the whole PO, taken off the sum of the lines (which are net of their own)
-export function sumTotals(lines: PricedLine[], sstPct: string | null | undefined, overallPct: string | null | undefined = "0") {
+// overall: the supplier's discount on the whole PO (a percentage or an amount), taken off the sum of the lines (which are net of their own)
+export function sumTotals(lines: PricedLine[], sstPct: string | null | undefined, overall: Discount = {}) {
   const gross = lines.reduce((s, l) => s + (num(l.totalPrice) ?? 0), 0);
-  const subtotal = gross * (1 - pct(overallPct) / 100);
+  const subtotal = afterDiscount(gross, overall);
   const sst = (subtotal * (num(sstPct) ?? 0)) / 100;
   return { subtotal: subtotal.toFixed(2), sst: sst.toFixed(2), grandTotal: (subtotal + sst).toFixed(2) };
 }

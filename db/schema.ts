@@ -2999,6 +2999,8 @@ export const purchaseOrder = pgTable(
     // Pricing
     // the supplier's discount on the whole PO, in percent, after the lines' own; the subtotal is net of both
     discountPct: text("discount_pct").default("0"),
+    // or a fixed amount instead (0112): off this line / off the whole document, in its currency
+    discountAmt: text("discount_amt").default("0"),
     subtotal: text("subtotal").notNull().default("0"),
     sst: text("sst").default("0"),
     sstPct: text("sst_pct").default("0"),
@@ -3060,6 +3062,8 @@ export const purchaseOrderItem = pgTable(
     currency: text("currency").default("MYR"),
     // the supplier's discount on this line, in percent: the line's total is its price × quantity less this
     discountPct: text("discount_pct").default("0"),
+    // or a fixed amount instead (0112): off this line / off the whole document, in its currency
+    discountAmt: text("discount_amt").default("0"),
     totalPrice: text("total_price").default("0"),
 
     imageKey: text("image_key"), // optional R2 key for product image
@@ -3209,6 +3213,8 @@ export const purchaseRequisition = pgTable(
     // profit calculation (lib/procurement/profit.ts): expenses in MYR, and 1 <currency> = <rate> MYR
     // the supplier's discount on the whole requisition, in percent, after the lines' own
     discountPct: text("discount_pct").default("0"),
+    // or a fixed amount instead (0112): off this line / off the whole document, in its currency
+    discountAmt: text("discount_amt").default("0"),
     miscExpenses: json("misc_expenses").$type<{ description: string; amount: string }[]>(),
     exchangeRates: json("exchange_rates").$type<Record<string, string>>(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -3235,6 +3241,8 @@ export const purchaseRequisitionItem = pgTable(
     currency: text("currency").notNull().default("MYR"),
     // the supplier's discount on this line, in percent: the cost to buy is the unit cost less this (see lib/procurement/supplier-discount.ts)
     discountPct: text("discount_pct").default("0"),
+    // or a fixed amount instead (0112): off this line / off the whole document, in its currency
+    discountAmt: text("discount_amt").default("0"),
     totalEstimatedCost: text("total_estimated_cost").default("0"),
     preferredSupplierId: text("preferred_supplier_id"),
     preferredSupplierName: text("preferred_supplier_name"),

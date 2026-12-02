@@ -1,7 +1,7 @@
 "use client";
 
 import { usePoPrDetails, PrCodeTags, PrDescriptionTags, PrQtyTags, PrImageTag } from "../_shared/pr-tags";
-import { pct as discountOf } from "@/lib/procurement/supplier-discount";
+import { discountText } from "@/lib/procurement/supplier-discount";
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useSellingPrices } from "@/app/dashboard/procurement/requisition/_pricing";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
@@ -300,7 +300,7 @@ export function PurchaseOrderDetailClient({
   const [deleting, setDeleting] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   // a supplier discount on any line shows its column
-  const hasDiscount = order.items.some((i) => discountOf(i.discountPct) > 0);
+  const hasDiscount = order.items.some((i) => discountText({ pct: i.discountPct, amt: i.discountAmt }) !== "");
   // Click-to-highlight on an item row — each row toggles independently, so
   // any number can be highlighted at once. Purely a viewing aid, kept in
   // local state only (not persisted anywhere), so it resets on every refresh.
@@ -600,7 +600,7 @@ export function PurchaseOrderDetailClient({
                         <>
                           <th className="text-left pb-2 pr-3 w-12">Ccy</th>
                           <th className="text-right pb-2 pr-3 w-24">Unit Price</th>
-                          {hasDiscount && <th className="text-right pb-2 pr-3 w-14" title="The supplier's discount on the line">Disc %</th>}
+                          {hasDiscount && <th className="text-right pb-2 pr-3 w-20" title="The supplier's discount on the line">Discount</th>}
                           <th className="text-right pb-2 w-24">Total</th>
                         </>
                       )}
@@ -801,7 +801,7 @@ export function PurchaseOrderDetailClient({
                               {Number(item.unitPrice ?? 0).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
                               <CostSource code={item.productCode} cost={item.unitPrice} currency={item.currency ?? order.currency} sources={priceSources} align="right" />
                             </td>
-                            {hasDiscount && <td className="py-2 pr-3 align-top text-right tabular-nums text-muted-foreground">{discountOf(item.discountPct) > 0 ? `${discountOf(item.discountPct)}%` : "—"}</td>}
+                            {hasDiscount && <td className="py-2 pr-3 align-top text-right tabular-nums text-muted-foreground">{discountText({ pct: item.discountPct, amt: item.discountAmt }, item.currency ?? order.currency) || "—"}</td>}
                             <td className="py-2 align-top text-right tabular-nums font-medium">{Number(item.totalPrice ?? 0).toLocaleString("en-MY", { minimumFractionDigits: 2 })}</td>
                           </>
                         )}
@@ -830,7 +830,7 @@ export function PurchaseOrderDetailClient({
               organizationId={order.organizationId}
               expenses={order.miscExpenses ?? []}
               rates={order.exchangeRates ?? {}}
-              supplierDiscountPct={order.discountPct}
+              supplierDiscount={{ pct: order.discountPct, amt: order.discountAmt, currency: order.currency }}
             />
           )}
 
@@ -987,15 +987,15 @@ export function PurchaseOrderDetailClient({
             <section className="border border-border rounded-xl p-4">
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Pricing</h2>
               <div className="space-y-1.5 text-sm">
-                {discountOf(order.discountPct) > 0 && (
+                {discountText({ pct: order.discountPct, amt: order.discountAmt }) !== "" && (
                   <>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Items total</span>
                       <span className="tabular-nums">{fmt(String(order.items.reduce((s, i) => s + (parseFloat(i.totalPrice ?? "0") || 0), 0)), order.currency)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">Supplier discount ({discountOf(order.discountPct)}%)</span>
-                      <span className="tabular-nums">−{fmt(String(order.items.reduce((s, i) => s + (parseFloat(i.totalPrice ?? "0") || 0), 0) * discountOf(order.discountPct) / 100), order.currency)}</span>
+                      <span className="text-muted-foreground">Supplier discount ({discountText({ pct: order.discountPct, amt: order.discountAmt }, order.currency)})</span>
+                      <span className="tabular-nums">−{fmt(String(order.items.reduce((s, i) => s + (parseFloat(i.totalPrice ?? "0") || 0), 0) - parseFloat(order.subtotal ?? "0")), order.currency)}</span>
                     </div>
                   </>
                 )}

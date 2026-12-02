@@ -37,7 +37,7 @@ import { nanoid } from "nanoid";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { soLineQty, soLineQtyText } from "@/lib/sales-order/set-qty";
 import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull, or } from "drizzle-orm";
-import { pct } from "@/lib/procurement/supplier-discount";
+import { amt, pct } from "@/lib/procurement/supplier-discount";
 import { poGrossProfits } from "@/lib/procurement/po-profits";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
@@ -323,8 +323,9 @@ export interface PurchaseOrderItemInput {
   qty?: string;
   uom?: string;
   unitPrice?: string;
-  /** the supplier's discount on this line, in percent; totalPrice is net of it */
+  /** the supplier's discount on this line: in percent, or a fixed amount off the line; totalPrice is net of it */
   discountPct?: string;
+  discountAmt?: string;
   currency?: string;
   totalPrice?: string;
   imageKey?: string;
@@ -359,8 +360,9 @@ export interface CreatePurchaseOrderInput {
   currency?: string;
   sst?: string;
   sstPct?: string;
-  /** the supplier's discount on the whole PO, in percent, after the lines' own; subtotal is net of both */
+  /** the supplier's discount on the whole PO, after the lines' own: in percent, or a fixed amount; subtotal is net of both */
   discountPct?: string;
+  discountAmt?: string;
   subtotal?: string;
   grandTotal?: string;
   notes?: string;
@@ -421,8 +423,9 @@ export type PrForPoConversion = {
   soDeliveryAddress: string | null;
   notes: string | null;
   cpoNos: string[]; // all unique CPO numbers across items
-  /** the supplier's discount on the whole requisition, in percent, carried onto its POs */
+  /** the supplier's discount on the whole requisition (a percentage or an amount), carried onto its POs */
   discountPct: string;
+  discountAmt: string;
   exchangeRates: Record<string, string>; // the requisition's, carried onto its POs (its expenses are not: one PR may make several POs)
   items: Array<{
     id: string;
@@ -433,8 +436,9 @@ export type PrForPoConversion = {
     qty: string;
     uom: string | null;
     estimatedUnitCost: string;
-    /** the supplier's discount on the line, in percent */
+    /** the supplier's discount on the line: in percent, or a fixed amount off the line */
     discountPct: string;
+    discountAmt: string;
     currency: string;
     preferredSupplierId: string | null;
     preferredSupplierName: string | null;
@@ -525,6 +529,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
         uom: i.uom ?? null,
         estimatedUnitCost: i.estimatedUnitCost ?? "0",
         discountPct: i.discountPct ?? "0",
+        discountAmt: i.discountAmt ?? "0",
         currency: i.currency ?? "MYR",
         preferredSupplierId: i.preferredSupplierId ?? null,
         preferredSupplierName: i.preferredSupplierName ?? null,
@@ -553,6 +558,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
     notes: pr.notes,
     cpoNos,
     discountPct: pr.discountPct ?? "0",
+    discountAmt: pr.discountAmt ?? "0",
     exchangeRates: pr.exchangeRates ?? {},
     items: enrichedItems,
   };
@@ -1307,6 +1313,16 @@ async function canEditPoAcrossOrgs(
 // — every Supplier PO recorded under any org the same owner controls, not
 // just the caller's own active org. Mirrors the identical Customer PO pattern
 // in server/customer-purchase-order.ts.
+// Whether the viewer may see PO profits in any company of the owner's (the centralized list's Gross profit card)
+export async function canSeeCentralizedPoProfit(): Promise<boolean> {
+  const { orgId, userId } = await requireAccess("purchase-order:read:centralized");
+  for (const oid of await getOwnerOrgIds(orgId)) {
+    const perms = await getUserPermissions(userId, oid);
+    if (hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost")) return true;
+  }
+  return false;
+}
+
 export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchaseOrder[]> {
   const { orgId, userId } = await requireAccess("purchase-order:read:centralized");
   const ownerOrgIds = await getOwnerOrgIds(orgId);
@@ -1349,6 +1365,13 @@ export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchas
   );
   const orgPermsMap = new Map<string, string[]>([[orgId, callerPerms], ...otherOrgPermsEntries]);
   const hasCentralizedUpdate = hasAccess(callerPerms, "purchase-order:update:centralized");
+  // each company's profits are worked out only if the viewer may see them there (selling prices and costs together)
+  const profits = new Map<string, number | null>();
+  for (const [oid, perms] of orgPermsMap) {
+    if (!hasAccess(perms, "sales-order:read") || !hasAccess(perms, "purchase-order:view-cost")) continue;
+    const mine = await poGrossProfits(rows.filter((r) => r.po.organizationId === oid).map((r) => r.po), hasAccess(perms, "customer-po:read"));
+    mine.forEach((v, k) => profits.set(k, v));
+  }
   const [pendingByPo, receivedPctByPo, packingListsByPo, { customers: itemCustomersByPo, setGroupLabels: setGroupLabelsByPo }] = await Promise.all([
     getPendingReturnRepairByPo(poIds),
     getReceivedPctByPo(poIds),
@@ -1368,7 +1391,7 @@ export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchas
     pendingRepairQty: pendingByPo.get(po.id)?.pendingRepairQty ?? 0,
     receivedPct: receivedPctByPo.get(po.id) ?? 0,
     packingLists: packingListsByPo.get(po.id) ?? [],
-    grossProfit: null, // the profit card is on the company's own list only
+    grossProfit: profits.get(po.id) ?? null,
   }));
 }
 
@@ -1559,7 +1582,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
     pricing = { method: priced.method, marginPct: priced.marginPct };
     if (priced.method !== "manual") {
       poItems = priced.lines;
-      totals = sumTotals(poItems, input.sstPct, input.discountPct);
+      totals = sumTotals(poItems, input.sstPct, { pct: input.discountPct, amt: input.discountAmt });
       notes = joinNotes(notes, intercompanyPricingNote(priced.method, priced.marginPct, priced.source, priced.kept, route?.originalName));
     }
   }
@@ -1643,6 +1666,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
       sst: totals.sst,
       sstPct: input.sstPct ?? "0",
       discountPct: String(pct(input.discountPct)),
+      discountAmt: String(amt(input.discountAmt)),
       grandTotal: totals.grandTotal,
       pricingMethod: pricing?.method ?? null,
       pricingMarginPct: pricing?.marginPct ?? null,
@@ -1673,6 +1697,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
         uom: item.uom ?? null,
         unitPrice: item.unitPrice ?? "0",
         discountPct: String(pct(item.discountPct)),
+        discountAmt: String(amt(item.discountAmt)),
         currency: item.currency ?? "MYR",
         totalPrice: item.totalPrice ?? "0",
         imageKey: item.imageKey ?? null,
@@ -1958,7 +1983,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
       pricing = { method: priced.method, marginPct: priced.marginPct };
       if (priced.method !== "manual") {
         poItems = priced.lines;
-        totals = sumTotals(poItems, input.sstPct ?? existing.sstPct, input.discountPct ?? existing.discountPct);
+        totals = sumTotals(poItems, input.sstPct ?? existing.sstPct, { pct: input.discountPct ?? existing.discountPct, amt: input.discountAmt ?? existing.discountAmt });
         notes = joinNotes(notes, intercompanyPricingNote(priced.method, priced.marginPct, priced.source, priced.kept, originalSupplierName)) || null;
       }
     }
@@ -1989,6 +2014,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
       sst: totals.sst,
       sstPct: input.sstPct ?? existing.sstPct,
       discountPct: input.discountPct !== undefined ? String(pct(input.discountPct)) : existing.discountPct,
+      discountAmt: input.discountAmt !== undefined ? String(amt(input.discountAmt)) : existing.discountAmt,
       grandTotal: totals.grandTotal,
       pricingMethod: pricing?.method ?? null,
       pricingMarginPct: pricing?.marginPct ?? null,
@@ -2032,6 +2058,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
         uom: item.uom ?? null,
         unitPrice: item.unitPrice ?? "0",
         discountPct: String(pct(item.discountPct)),
+        discountAmt: String(amt(item.discountAmt)),
         currency: item.currency ?? "MYR",
         totalPrice: item.totalPrice ?? "0",
         imageKey: item.imageKey ?? null,
