@@ -501,6 +501,28 @@ export function SalesOrderDetailClient({
             ) : (
               <p className="text-sm text-muted-foreground">No customer linked</p>
             )}
+            {order.intercompanySource && (
+              <div className="mt-3 border-t border-border/50 pt-3">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">
+                  Intercompany{order.intercompanySource.poNo ? ` · from PO ${order.intercompanySource.poNo}` : ""}
+                  {order.intercompanySource.organizationName ? ` · ${order.intercompanySource.organizationName}` : ""}
+                </p>
+                {order.intercompanySource.customers.length > 0 ? (
+                  <ul className="space-y-1">
+                    {order.intercompanySource.customers.map((c, i) => (
+                      <li key={i} className="text-xs">
+                        <span className="text-muted-foreground">End customer: </span>
+                        <span className="font-medium">{c.name ?? "—"}</span>
+                        {c.organization && <span className="text-muted-foreground"> · {c.organization}</span>}
+                        {c.customerPoNos.length > 0 && <span className="ml-1 font-mono text-[11px] text-muted-foreground">({c.customerPoNos.join(", ")})</span>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted-foreground">No end customer recorded on the PO</p>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Items */}

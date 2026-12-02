@@ -280,7 +280,14 @@ export interface UpdateSalesOrderInput extends Omit<CreateSalesOrderInput, "item
   items: SalesOrderItemInput[];
 }
 
-export type SalesOrderWithItems = SalesOrderRow & SalesOrderMeta & { items: SalesOrderItem[]; cpoCustomers: CpoCustomer[] };
+/** On an intercompany SO (raised from a sibling company's PO): that PO, the company that raised it, and the customers it was for */
+export type IntercompanySource = {
+  poNo: string | null;
+  organizationName: string | null;
+  customers: { name: string | null; organization: string | null; customerPoNos: string[] }[];
+};
+
+export type SalesOrderWithItems = SalesOrderRow & SalesOrderMeta & { items: SalesOrderItem[]; cpoCustomers: CpoCustomer[]; intercompanySource: IntercompanySource | null };
 
 // ── Queries ────────────────────────────────────────────────────────────────
 
@@ -491,6 +498,34 @@ async function fetchSalesOrderWithItems(so: SalesOrderRow): Promise<SalesOrderWi
     };
   });
 
+  // from a sibling company's PO: the customers that PO's lines are for (the SO's own customer is that company)
+  let intercompanySource: IntercompanySource | null = null;
+  if (so.sourcePurchaseOrderId) {
+    const [src] = await db
+      .select({ poNo: purchaseOrder.poNo, organizationName: organization.name })
+      .from(purchaseOrder)
+      .leftJoin(organization, eq(organization.id, purchaseOrder.organizationId))
+      .where(eq(purchaseOrder.id, so.sourcePurchaseOrderId));
+    if (src) {
+      const poItems = await db
+        .select({ customerName: purchaseOrderItem.customerName, customerOrganization: purchaseOrderItem.customerOrganization, customerPoNo: purchaseOrderItem.customerPoNo })
+        .from(purchaseOrderItem)
+        .where(eq(purchaseOrderItem.purchaseOrderId, so.sourcePurchaseOrderId))
+        .orderBy(asc(purchaseOrderItem.rowNo));
+      const customers: IntercompanySource["customers"] = [];
+      for (const i of poItems) {
+        const name = i.customerName?.trim() || null;
+        const org = i.customerOrganization?.trim() || null;
+        if (!name && !org) continue;
+        let c = customers.find((x) => x.name === name && x.organization === org);
+        if (!c) customers.push((c = { name, organization: org, customerPoNos: [] }));
+        const cpo = i.customerPoNo?.trim();
+        if (cpo && !c.customerPoNos.includes(cpo)) c.customerPoNos.push(cpo);
+      }
+      intercompanySource = { poNo: src.poNo, organizationName: src.organizationName, customers };
+    }
+  }
+
   return {
     ...so,
     createdByName: nameOf(so.createdBy),
@@ -498,6 +533,7 @@ async function fetchSalesOrderWithItems(so: SalesOrderRow): Promise<SalesOrderWi
     approvedByName: nameOf(so.approvedBy ?? null),
     items: items.map((i) => ({ ...i, approvalRejectedByName: nameOf(i.approvalRejectedBy) })),
     cpoCustomers,
+    intercompanySource,
   };
 }
 
