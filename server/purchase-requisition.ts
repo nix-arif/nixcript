@@ -26,6 +26,9 @@ import { getCachedSession } from "@/lib/auth/cached-session";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { prLineQty, soLineSets, soLineQty } from "@/lib/sales-order/set-qty";
 import { prCoveredQty, remainingPerLine } from "@/lib/purchase-requisition/coverage";
+import { prGrossProfits } from "@/lib/procurement/pr-profits";
+import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
+import { hasAccess } from "@/lib/permissions/has-access";
 import { nanoid } from "nanoid";
 import { eq, and, desc, asc, inArray, notInArray, isNotNull, isNull, ne, ilike, or } from "drizzle-orm";
 import { getNumberingConfig } from "@/server/document-numbering";
@@ -113,7 +116,8 @@ export type PrItemRowEnriched = PrItemRow & {
   editedBy: string | null;
 };
 export type PrWithItems = PrRow & { items: PrItemRowEnriched[]; requestedByName: string | null; approvedByName: string | null };
-export type PrListRow = PrRow & { requestedByName: string | null; itemCount: number };
+// grossProfit: the requisition's expected profit in MYR; null when it can't be told, or the viewer may not see it
+export type PrListRow = PrRow & { requestedByName: string | null; itemCount: number; grossProfit: number | null };
 
 export interface PrItemInput {
   rowNo: number;
@@ -163,6 +167,13 @@ export interface UpdatePrInput extends CreatePrInput {
 
 // ── Queries ────────────────────────────────────────────────────────────────
 
+// Whether the viewer may see a requisition's profit: its selling prices and its costs together (as on the requisition itself)
+export async function canSeePrProfit(): Promise<boolean> {
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  const perms = await getUserPermissions(userId, orgId);
+  return hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+}
+
 export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
   const { orgId } = await requireAccess("purchase-requisition:read");
   const rows = await db
@@ -187,7 +198,10 @@ export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
     countMap.set(i.purchaseRequisitionId, (countMap.get(i.purchaseRequisitionId) ?? 0) + 1);
   }
 
-  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0 }));
+  // the profits are worked out only for someone who may see them: the figures never reach anyone else
+  const profits = (await canSeePrProfit()) ? await prGrossProfits(rows) : new Map<string, number | null>();
+
+  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: profits.get(r.id) ?? null }));
 }
 
 export async function getPurchaseRequisitionDetail(id: string): Promise<PrWithItems | null> {
@@ -292,7 +306,7 @@ export async function getPrsBySoId(soId: string): Promise<PrListRow[]> {
     countMap.set(i.purchaseRequisitionId, (countMap.get(i.purchaseRequisitionId) ?? 0) + 1);
   }
 
-  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0 }));
+  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: null }));
 }
 
 // Whether the sales order still has something to request: a line its active requisitions don't fully ask for.

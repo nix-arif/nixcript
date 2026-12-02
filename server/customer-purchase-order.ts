@@ -14,6 +14,9 @@ import {
   purchaseOrderItem,
   purchaseRequisition,
   packingListItem,
+  packingList,
+  goodsReceipt,
+  goodsReceiptItem,
   salesOrderItem,
   documentNumberingSetting,
   user,
@@ -837,6 +840,10 @@ export interface CustomerPoTrackingData {
   // Purchase requisitions raised from the SO (draft | submitted | approved | ordered | cancelled).
   requisitions: { id: string; prNo: string; status: string; createdAt: Date }[];
   dos: { id: string; doNo: string; status: string; createdAt: Date; deliveryDate: Date | null }[];
+  // Packing lists (pending | completed | cancelled) carrying lines of the supplier POs above, with which POs
+  packingLists: { id: string; packingListNo: string; status: string; createdAt: Date; expectedDate: Date | null; poNos: string[] }[];
+  // Goods receipts (confirmed | recalled …) for those supplier POs, with which POs
+  goodsReceipts: { id: string; grNo: string; status: string; receivedDate: Date; createdAt: Date; poNos: string[] }[];
   invoices: {
     id: string; invoiceNo: string; status: string; createdAt: Date;
     grandTotal: string; dueDate: Date | null; paidAt: Date | null; paidAmount: string | null;
@@ -1045,6 +1052,52 @@ async function fetchCpoTrackingData(cpo: CustomerPo, viewer: { userId: string; o
       : Promise.resolve([]),
   ]);
 
+  // Packing lists for those supplier POs: through the lines each carries
+  const poNoOf = new Map(internalPoRows.map((p) => [p.id, p.poNo ?? p.prNo ?? p.id]));
+  const plRows = internalPoRows.length > 0
+    ? await db
+        .selectDistinct({
+          id: packingList.id, packingListNo: packingList.packingListNo, status: packingList.status,
+          createdAt: packingList.createdAt, expectedDate: packingList.expectedDate, purchaseOrderId: packingListItem.purchaseOrderId,
+        })
+        .from(packingListItem)
+        .innerJoin(packingList, eq(packingList.id, packingListItem.packingListId))
+        .where(and(inArray(packingListItem.purchaseOrderId, internalPoRows.map((p) => p.id)), eq(packingList.organizationId, cpo.organizationId)))
+        .orderBy(asc(packingList.createdAt))
+    : [];
+  const packingListRows: CustomerPoTrackingData["packingLists"] = [];
+  for (const r of plRows) {
+    const have = packingListRows.find((x) => x.id === r.id);
+    const poNo = r.purchaseOrderId ? poNoOf.get(r.purchaseOrderId) : undefined;
+    if (have) { if (poNo && !have.poNos.includes(poNo)) have.poNos.push(poNo); }
+    else packingListRows.push({ id: r.id, packingListNo: r.packingListNo, status: r.status, createdAt: r.createdAt, expectedDate: r.expectedDate, poNos: poNo ? [poNo] : [] });
+  }
+
+  // Goods receipts for them: on the PO itself, or through a line of it
+  const poIds = internalPoRows.map((p) => p.id);
+  const grRows = poIds.length > 0
+    ? await db
+        .selectDistinct({
+          id: goodsReceipt.id, grNo: goodsReceipt.grNo, status: goodsReceipt.status, receivedDate: goodsReceipt.receivedDate,
+          createdAt: goodsReceipt.createdAt, purchaseOrderId: goodsReceipt.purchaseOrderId,
+        })
+        .from(goodsReceipt)
+        .where(and(
+          eq(goodsReceipt.organizationId, cpo.organizationId),
+          or(
+            inArray(goodsReceipt.purchaseOrderId, poIds),
+            inArray(goodsReceipt.id, db.select({ id: goodsReceiptItem.goodsReceiptId }).from(goodsReceiptItem)
+              .innerJoin(purchaseOrderItem, eq(purchaseOrderItem.id, goodsReceiptItem.purchaseOrderItemId))
+              .where(inArray(purchaseOrderItem.purchaseOrderId, poIds))),
+          ),
+        ))
+        .orderBy(asc(goodsReceipt.receivedDate))
+    : [];
+  const goodsReceiptRows: CustomerPoTrackingData["goodsReceipts"] = grRows.map((g) => ({
+    id: g.id, grNo: g.grNo, status: g.status, receivedDate: g.receivedDate, createdAt: g.createdAt,
+    poNos: g.purchaseOrderId && poNoOf.get(g.purchaseOrderId) ? [poNoOf.get(g.purchaseOrderId)!] : [],
+  }));
+
   let intercompany: IntercompanyLeg[] = [];
   // Cancelled POs included: a cancel doesn't reach the sibling's SO, and a
   // still-open SO behind a cancelled PO is exactly what the trail should show.
@@ -1071,6 +1124,8 @@ async function fetchCpoTrackingData(cpo: CustomerPo, viewer: { userId: string; o
     so,
     internalPos: internalPoRows,
     requisitions: requisitionRows,
+    packingLists: packingListRows,
+    goodsReceipts: goodsReceiptRows,
     dos: dosRows,
     invoices: invoiceRows,
     intercompany,

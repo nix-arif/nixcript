@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  BoxesIcon,
+  ClipboardCheckIcon,
   CheckCircle2Icon,
   FileTextIcon,
   InboxIcon,
@@ -40,6 +42,10 @@ function buildTrail(t: CustomerPoTrackingData): HistoryEvent[] {
     ev.push({ doc: `pr:${r.id}`, at: new Date(r.createdAt), stage: STAGE.requisition, title: `Purchase requisition ${r.prNo}`, detail: word(r.status), tone: r.status === "cancelled" ? "red" : "slate", icon: <FileTextIcon className={icon} /> });
   for (const p of t.internalPos)
     ev.push({ doc: `po:${p.id}`, at: new Date(p.createdAt), stage: STAGE.supplierPo, title: `Supplier PO ${p.poNo ?? p.prNo ?? ""}`.trim(), detail: word(p.status), tone: "amber", icon: <PackageIcon className={icon} /> });
+  for (const pl of t.packingLists)
+    ev.push({ doc: `pl:${pl.id}`, at: new Date(pl.createdAt), stage: STAGE.packingList, title: `Packing list ${pl.packingListNo}`, detail: [word(pl.status), pl.poNos.length > 0 ? `for ${pl.poNos.join(", ")}` : null].filter(Boolean).join(" · "), tone: pl.status === "cancelled" ? "red" : "amber", icon: <BoxesIcon className={icon} /> });
+  for (const g of t.goodsReceipts)
+    ev.push({ doc: `gr:${g.id}`, at: new Date(g.receivedDate), stage: STAGE.goodsReceipt, title: `Goods received ${g.grNo}`, detail: word(g.status), tone: g.status === "recalled" ? "red" : "green", icon: <ClipboardCheckIcon className={icon} /> });
   for (const d of t.dos)
     ev.push({ doc: `do:${d.id}`, at: new Date(d.createdAt), stage: STAGE.delivery, title: `Delivery order ${d.doNo}`, detail: word(d.status), tone: "amber", icon: <TruckIcon className={icon} /> });
   for (const i of t.invoices) {

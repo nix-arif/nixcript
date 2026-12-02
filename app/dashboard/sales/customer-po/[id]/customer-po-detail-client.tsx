@@ -9,7 +9,7 @@ import {
   FileTextIcon, PackageIcon, TruckIcon, ReceiptIcon,
   BanknoteIcon, PencilIcon, LinkIcon, DatabaseIcon,
   BuildingIcon, UserIcon, PaperclipIcon,
-  LayersIcon, AlertTriangleIcon, RouteIcon,
+  LayersIcon, AlertTriangleIcon, RouteIcon, BoxesIcon, ClipboardCheckIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AmendmentHistory } from "@/components/amendment-history";
@@ -59,7 +59,7 @@ export function CustomerPoDetailClient({
   const showEdit = editHref !== undefined || can("customer-po:update");
   const resolvedEditHref = editHref ?? `/dashboard/sales/customer-po/${cpo.id}/edit`;
 
-  const { prOpenCount, activeSpoList, soState, prState, spoState, doState, invState, pmt } = trailStates(data);
+  const { prOpenCount, activeSpoList, livePls, liveGrs, soState, prState, spoState, plState, grState, doState, invState, pmt } = trailStates(data);
   const resolvedTrailHref = trailHref ?? `/dashboard/sales/customer-po/${cpo.id}/trail`;
 
   const cpoStatusCfg = CPO_STATUS[cpo.status] ?? CPO_STATUS.received;
@@ -175,6 +175,10 @@ export function CustomerPoDetailClient({
               note={prOpenCount > 0 ? `${prOpenCount} open` : undefined} />
             <ProgressRow icon={PackageIcon} label="Supplier PO" state={spoState}
               note={activeSpoList.length > 0 ? `${activeSpoList.length} PO${activeSpoList.length > 1 ? "s" : ""}` : undefined} />
+            <ProgressRow icon={BoxesIcon} label="Packing List" state={plState}
+              note={livePls.length > 0 ? `${livePls.filter((p) => p.status === "completed").length}/${livePls.length} completed` : undefined} />
+            <ProgressRow icon={ClipboardCheckIcon} label="Goods Receipt" state={grState}
+              note={liveGrs.length > 0 ? `${liveGrs.length} receipt${liveGrs.length > 1 ? "s" : ""}` : undefined} />
             <ProgressRow icon={TruckIcon} label="Delivery" state={doState}
               note={dos.length > 0 ? `${dos.filter((d) => d.status === "delivered").length}/${dos.length} delivered` : undefined} />
             <ProgressRow icon={ReceiptIcon} label="Invoice" state={invState}

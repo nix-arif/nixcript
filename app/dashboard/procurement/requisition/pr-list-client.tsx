@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
 import { Highlight } from "@/components/highlight";
-import { CategoryFilter, CategoryTags, RecordCount, PR_STATS, StatCards, useListFilters } from "@/components/list-stat-filters";
+import { CategoryFilter, CategoryTags, RecordCount, prStats, StatCards, useListFilters } from "@/components/list-stat-filters";
 import type { CategoryOption } from "@/server/document-category-chain";
 import { PlusIcon, SearchIcon, TrashIcon, FileTextIcon, LinkIcon, ShoppingCartIcon, ArrowRightIcon, BuildingIcon, CalendarIcon, RefreshCwIcon, FlaskConicalIcon } from "lucide-react";
 
@@ -41,16 +41,18 @@ interface Props {
   permissions: string[];
   /** This company's categories, for the filter chips */
   categories?: CategoryOption[];
+  /** may see selling prices and costs together: the Gross profit card */
+  canSeeProfit?: boolean;
 }
 
-export function PrListClient({ requisitions, pendingSos, permissions, categories = [] }: Props) {
+export function PrListClient({ requisitions, pendingSos, permissions, categories = [], canSeeProfit = false }: Props) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const canCreate  = hasAccess(permissions, "purchase-requisition:create");
   const canDelete  = hasAccess(permissions, "purchase-requisition:delete");
-  const f = useListFilters(requisitions, categories, PR_STATS);
+  const f = useListFilters(requisitions, categories, prStats(canSeeProfit));
   const q = search.trim().toLowerCase();
   const filtered = f.inScope.filter((r) =>
     f.inBucketNow(r) && (!q ||

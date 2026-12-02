@@ -1,7 +1,7 @@
 "use client";
 
-// The Customer PO's fulfilment trail — CPO → SO → PR → Supplier PO → DO →
-// Invoice → Payment — on its own page (/dashboard/sales/customer-po/<id>/trail
+// The Customer PO's fulfilment trail — CPO → SO → PR → Supplier PO → Packing List →
+// Goods Receipt → DO → Invoice → Payment — on its own page (/dashboard/sales/customer-po/<id>/trail
 // and the centralized twin). The detail page keeps only the compact Progress
 // summary, built from the same trailStates() so the two never disagree.
 
@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   ArrowLeftIcon, CheckIcon, AlertCircleIcon,
-  FileTextIcon, PackageIcon, TruckIcon, ReceiptIcon,
+  FileTextIcon, PackageIcon, TruckIcon, ReceiptIcon, BoxesIcon, ClipboardCheckIcon,
   BanknoteIcon, ExternalLinkIcon, PlusIcon, Link2Icon,
   MoreHorizontalIcon, RotateCcwIcon, XIcon, TrashIcon, Loader2Icon,
 } from "lucide-react";
@@ -69,6 +69,17 @@ const PO_STATUS: Record<string, { label: string; color: string }> = {
   acknowledged: { label: "Acknowledged", color: "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400" },
   received:     { label: "Received",     color: "bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
 };
+
+const PL_STATUS: Record<string, { label: string; color: string }> = {
+  pending:   { label: "Pending",   color: "bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400" },
+  completed: { label: "Completed", color: "bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
+  cancelled: { label: "Cancelled", color: "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400" },
+};
+const GR_STATUS: Record<string, { label: string; color: string }> = {
+  confirmed: { label: "Received", color: "bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
+  recalled:  { label: "Recalled", color: "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-400" },
+};
+const plainStatus = (s: string) => ({ label: s.replace(/[-_]/g, " ").replace(/^\w/, (c) => c.toUpperCase()), color: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400" });
 
 const PR_STATUS: Record<string, { label: string; color: string }> = {
   draft:     { label: "Draft",     color: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400" },
@@ -265,7 +276,7 @@ function paymentState(invoices: Data["invoices"]): {
 
 // ── Step states (shared with the detail page's Progress summary) ───────────
 export function trailStates(data: Data) {
-  const { cpo, so, internalPos, requisitions, dos, invoices } = data;
+  const { cpo, so, internalPos, requisitions, dos, invoices, packingLists, goodsReceipts } = data;
 
   // Requisitions: the purchase_requisition table (PRs raised from the SO),
   // plus legacy ones kept as draft/submitted rows of purchase_order.
@@ -299,6 +310,16 @@ export function trailStates(data: Data) {
     : activeSpoList.length === 0 ? "warn"
     : activeSpoList.every((p) => p.status === "fulfilled") ? "done"
     : "active";
+  const livePls = packingLists.filter((p) => p.status !== "cancelled");
+  const plState:  StepState = packingLists.length === 0 ? "pending"
+    : livePls.length === 0 ? "warn"
+    : livePls.every((p) => p.status === "completed") ? "done"
+    : "active";
+  const liveGrs = goodsReceipts.filter((g) => g.status !== "recalled");
+  const grState:  StepState = goodsReceipts.length === 0 ? "pending"
+    : liveGrs.length === 0 ? "warn"
+    : activeSpoList.length > 0 && activeSpoList.every((p) => p.status === "fulfilled") ? "done"
+    : "active";
   const doState:  StepState = dos.length === 0 ? "pending"
     : dos.every((d) => d.status === "delivered") ? "done"
     : "active";
@@ -308,7 +329,7 @@ export function trailStates(data: Data) {
     : invoices.some((i) => i.status === "overdue") ? "warn"
     : "active";
 
-  return { prList, prOpenCount, spoList, activeSpoList, cpoState, soState, prState, spoState, doState, invState, pmt };
+  return { prList, prOpenCount, spoList, activeSpoList, livePls, liveGrs, cpoState, soState, prState, spoState, plState, grState, doState, invState, pmt };
 }
 
 // ── Intercompany legs ──────────────────────────────────────────────────────
@@ -449,7 +470,7 @@ export function FulfilmentTrailClient({
   const { cpo, so, dos, invoices } = data;
   const snap = cpo.customerSnapshot as { name?: string; organizationName?: string } | null;
   const can = (p: string) => permissions.includes("*") || permissions.includes(p);
-  const { prList, spoList, activeSpoList, cpoState, soState, prState, spoState, doState, invState, pmt } = trailStates(data);
+  const { prList, spoList, activeSpoList, cpoState, soState, prState, spoState, plState, grState, doState, invState, pmt } = trailStates(data);
   const cpoStatusCfg = CPO_STATUS[cpo.status] ?? CPO_STATUS.received;
 
   return (
@@ -583,7 +604,53 @@ export function FulfilmentTrailClient({
             )}
           </TrailStep>
 
-          {/* Step 4b — where a Supplier PO went to a sibling org */}
+          {/* Step 4a — Packing Lists */}
+          <TrailStep state={plState} icon={BoxesIcon} label="Packing List">
+            {data.packingLists.length === 0 ? (
+              <PendingCard label="No packing list yet" />
+            ) : (
+              <div className="space-y-1.5">
+                {data.packingLists.map((pl) => {
+                  const cfg = PL_STATUS[pl.status] ?? plainStatus(pl.status);
+                  return (
+                    <DocCard
+                      key={pl.id}
+                      docNo={pl.packingListNo}
+                      statusLabel={cfg.label}
+                      statusColor={cfg.color}
+                      meta={<span>{fmtDate(pl.createdAt)}{pl.poNos.length > 0 && <> · for {pl.poNos.join(", ")}</>}{pl.status === "pending" && pl.expectedDate && <> · expected {fmtDate(pl.expectedDate)}</>}</span>}
+                      onClick={() => router.push(`/dashboard/procurement/packing-list/${pl.id}`)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </TrailStep>
+
+          {/* Step 4b — Goods Receipts */}
+          <TrailStep state={grState} icon={ClipboardCheckIcon} label="Goods Receipt">
+            {data.goodsReceipts.length === 0 ? (
+              <PendingCard label="Nothing received yet" />
+            ) : (
+              <div className="space-y-1.5">
+                {data.goodsReceipts.map((g) => {
+                  const cfg = GR_STATUS[g.status] ?? plainStatus(g.status);
+                  return (
+                    <DocCard
+                      key={g.id}
+                      docNo={g.grNo}
+                      statusLabel={cfg.label}
+                      statusColor={cfg.color}
+                      meta={<span>{fmtDate(g.receivedDate)}{g.poNos.length > 0 && <> · for {g.poNos.join(", ")}</>}</span>}
+                      onClick={() => router.push(`/dashboard/procurement/goods-receipt/${g.id}`)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </TrailStep>
+
+          {/* Step 4c — where a Supplier PO went to a sibling org */}
           {data.intercompany.map((leg, i) => (
             <TrailStep key={`${leg.viaPoNo}-${i}`} state={legState(leg)} icon={Link2Icon} label={`Intercompany · ${leg.organizationName}`}>
               <IntercompanyLegBody leg={leg} />

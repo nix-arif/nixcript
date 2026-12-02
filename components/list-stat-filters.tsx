@@ -17,7 +17,11 @@ import type { CategoryOption } from "@/server/document-category-chain";
 type Row = { categoryIds: unknown };
 
 /** One stat card: what it counts, and the value it sums (left out: the card shows its hint) */
-export type StatCard<T> = { key: string; label: string; hint: string; tone?: string; test: (p: T, monthStart: number) => boolean; noValue?: boolean };
+export type StatCard<T> = {
+  key: string; label: string; hint: string; tone?: string; test: (p: T, monthStart: number) => boolean; noValue?: boolean;
+  /** a figure of its own instead of the count (e.g. a profit), with `sub` under it; the hint stays the tooltip */
+  figure?: (rows: T[]) => { text: string; sub: string };
+};
 /** money: what a row adds to a card's value (null: not counted, e.g. a price the viewer can't see); left out: the cards show their hints */
 /** date: the row's date the date filter goes by, and what to call it ("received", "created"…) */
 export type StatConfig<T> = {
@@ -83,20 +87,40 @@ export const SO_STATS: StatConfig<SoLike> = {
 // ── Purchase requisitions (no amounts: the cards show what each means) ─────
 type PrLike = Row & { status: string; createdAt: Date | string };
 const prLive = (p: PrLike) => !["draft", "cancelled", "rejected"].includes(p.status);
-export const PR_STATS: StatConfig<PrLike> = {
+type PrProfitLike = PrLike & { grossProfit?: number | null };
+const rmText = (v: number) => `${v < 0 ? "−" : ""}RM ${Math.abs(v).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`;
+const PR_CARDS: StatCard<PrProfitLike>[] = [
+  { key: "all", label: "Requisitions", hint: "Submitted, not cancelled", test: prLive },
+  { key: "submitted", label: "Awaiting approval", hint: "Submitted, not approved yet", tone: "text-purple-600 dark:text-purple-400", test: (p) => p.status === "submitted" },
+  { key: "approved", label: "Ready to order", hint: "Approved: raise the supplier PO", tone: "text-blue-600 dark:text-blue-400", test: (p) => p.status === "approved" },
+  { key: "partly", label: "Partly ordered", hint: "Some lines on a supplier PO", tone: "text-cyan-600 dark:text-cyan-400", test: (p) => p.status === "partially_ordered" },
+  { key: "ordered", label: "Fully ordered", hint: "Every line on a supplier PO", tone: "text-green-600 dark:text-green-400", test: (p) => p.status === "ordered" },
+  { key: "thisMonth", label: "This month", hint: "Raised this month", test: (p, m) => prLive(p) && dateOf(p.createdAt) >= m },
+  { key: "draft", label: "Drafts", hint: "Not submitted yet", tone: "text-muted-foreground", test: (p) => p.status === "draft" },
+];
+// The expected profit of the requisitions in view (their sales order's selling prices less what they cost to buy, in MYR).
+// canSeeProfit: the viewer may see selling prices and costs together; without it the card is not there at all.
+export const prStats = (canSeeProfit: boolean): StatConfig<PrProfitLike> => ({
   noun: "requisition",
   date: (p) => p.createdAt,
   dateLabel: "Raised",
-  cards: [
-    { key: "all", label: "Requisitions", hint: "Submitted, not cancelled", test: prLive },
-    { key: "submitted", label: "Awaiting approval", hint: "Submitted, not approved yet", tone: "text-purple-600 dark:text-purple-400", test: (p) => p.status === "submitted" },
-    { key: "approved", label: "Ready to order", hint: "Approved: raise the supplier PO", tone: "text-blue-600 dark:text-blue-400", test: (p) => p.status === "approved" },
-    { key: "partly", label: "Partly ordered", hint: "Some lines on a supplier PO", tone: "text-cyan-600 dark:text-cyan-400", test: (p) => p.status === "partially_ordered" },
-    { key: "ordered", label: "Fully ordered", hint: "Every line on a supplier PO", tone: "text-green-600 dark:text-green-400", test: (p) => p.status === "ordered" },
-    { key: "thisMonth", label: "This month", hint: "Raised this month", test: (p, m) => prLive(p) && dateOf(p.createdAt) >= m },
-    { key: "draft", label: "Drafts", hint: "Not submitted yet", tone: "text-muted-foreground", test: (p) => p.status === "draft" },
-  ],
-};
+  cards: canSeeProfit
+    ? [
+        ...PR_CARDS,
+        {
+          key: "profit", label: "Gross profit", hint: "Expected profit of the requisitions, before SST", tone: "text-emerald-600 dark:text-emerald-400", test: prLive,
+          figure: (rows) => {
+            const known = rows.filter((r) => r.grossProfit != null);
+            const left = rows.length - known.length;
+            return {
+              text: rmText(known.reduce((s, r) => s + (r.grossProfit ?? 0), 0)),
+              sub: left > 0 ? `${left} not counted: no sales order or exchange rate` : `${rows.length} requisition${rows.length === 1 ? "" : "s"}`,
+            };
+          },
+        },
+      ]
+    : PR_CARDS,
+});
 
 // ── Supplier POs ──────────────────────────────────────────────────────────
 type PoLike = Row & { status: string; createdAt: Date | string; poDate: string | null; grandTotal: string | null; currency: string | null; receivedPct: number; pendingReturnQty: number; pendingRepairQty: number };
@@ -241,7 +265,7 @@ type Filters<T extends Row> = ReturnType<typeof useListFilters<T>>;
 export function StatCards<T extends Row>({ f }: { f: Filters<T> }) {
   const n = f.stats.cards.length;
   return (
-    <div className={cn("mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3", n >= 7 ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
+    <div className={cn("mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3", n >= 8 ? "lg:grid-cols-4 xl:grid-cols-8" : n >= 7 ? "lg:grid-cols-7" : "lg:grid-cols-6")}>
       {f.stats.cards.map((b) => {
         const rows = f.inScope.filter((p) => b.test(p, f.monthStart));
         const on = f.bucket === b.key;
@@ -255,8 +279,13 @@ export function StatCards<T extends Row>({ f }: { f: Filters<T> }) {
             className={cn("rounded-xl border p-3 text-left transition-colors hover:bg-muted/30", on ? "border-primary bg-primary/5" : "border-border")}
           >
             <div className="text-[11px] font-medium text-muted-foreground">{b.label}</div>
-            <div className={cn("text-xl font-semibold tabular-nums", rows.length > 0 && b.tone)}>{rows.length}</div>
             {(() => {
+              const fig = b.figure?.(rows);
+              return <div className={cn("truncate font-semibold tabular-nums", fig ? "text-lg leading-7" : "text-xl", (rows.length > 0 || fig) && b.tone)} title={fig ? `${fig.text} · ${b.hint}` : undefined}>{fig ? fig.text : rows.length}</div>;
+            })()}
+            {(() => {
+              const fig = b.figure?.(rows);
+              if (fig) return <div className="truncate text-[11px] tabular-nums text-muted-foreground" title={`${fig.sub} · ${b.hint}`}>{fig.sub}</div>;
               const money = f.stats.money;
               const text = b.noValue || !money || (rows.length > 0 && rows.every((r) => !money(r))) ? b.hint : valueText(rows, money);
               return <div className="truncate text-[11px] tabular-nums text-muted-foreground" title={text === b.hint ? b.hint : `${text} · ${b.hint}`}>{text}</div>;
