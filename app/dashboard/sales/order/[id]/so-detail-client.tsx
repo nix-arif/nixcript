@@ -779,7 +779,7 @@ export function SalesOrderDetailClient({
                               )}
                               {((item as any).codeSource ?? []).includes("so") && (
                                 <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
-                                  <PencilIcon className="w-3 h-3 shrink-0" />{(item as any).soEditedBy || "?"} edit SO
+                                  <PencilIcon className="w-3 h-3 shrink-0" />{(item as any).soEditedBy || order.createdByName || "user"} edit SO
                                 </span>
                               )}
                               {showSourcing && (
@@ -813,7 +813,7 @@ export function SalesOrderDetailClient({
                                         </span>
                                       ) : item.designBrandSource === "user" ? (
                                         <span className="inline-flex items-center gap-1 w-fit text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                                          <PencilIcon className="w-3 h-3 shrink-0" />{item.soEditedBy || "?"} edit SO
+                                          <PencilIcon className="w-3 h-3 shrink-0" />{item.soEditedBy || order.createdByName || "user"} edit SO
                                         </span>
                                       ) : null}
                                     </div>
@@ -828,7 +828,7 @@ export function SalesOrderDetailClient({
                                     <div className="flex flex-col gap-0.5">
                                       <span className="font-mono text-muted-foreground">{item.designBrandCode}</span>
                                       <span className="inline-flex items-center gap-1 w-fit text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                                        <PencilIcon className="w-3 h-3 shrink-0" />{item.soEditedBy || "?"} edit SO
+                                        <PencilIcon className="w-3 h-3 shrink-0" />{item.soEditedBy || order.createdByName || "user"} edit SO
                                       </span>
                                     </div>
                                   ) : (
@@ -847,7 +847,7 @@ export function SalesOrderDetailClient({
                                         </span>
                                       ) : item.privateLabelSource === "user" ? (
                                         <span className="inline-flex items-center gap-1 w-fit text-[10px] px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800">
-                                          <PencilIcon className="w-3 h-3 shrink-0" />{item.soEditedBy || "?"} edit SO
+                                          <PencilIcon className="w-3 h-3 shrink-0" />{item.soEditedBy || order.createdByName || "user"} edit SO
                                         </span>
                                       ) : null}
                                     </div>
@@ -910,7 +910,7 @@ export function SalesOrderDetailClient({
                                       {((item as any).descriptionSource ?? []).includes("so") && (
                                         <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
                                           <PencilIcon className="w-3 h-3 shrink-0" />
-                                          {item.soEditedBy || "?"} edit SO
+                                          {item.soEditedBy || order.createdByName || "user"} edit SO
                                         </span>
                                       )}
                                     </div>
@@ -961,7 +961,7 @@ export function SalesOrderDetailClient({
                               )}
                               {((item as any).qtySource ?? []).includes("so") && (
                                 <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
-                                  <PencilIcon className="w-3 h-3 shrink-0" />{(item as any).soEditedBy || "?"} edit SO
+                                  <PencilIcon className="w-3 h-3 shrink-0" />{(item as any).soEditedBy || order.createdByName || "user"} edit SO
                                 </span>
                               )}
                             </td>
@@ -1003,7 +1003,7 @@ export function SalesOrderDetailClient({
                               )}
                               {((item as any).unitPriceSource ?? []).includes("so") && (
                                 <span className="inline-flex items-center gap-1 mt-0.5 text-[10px] px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-800">
-                                  <PencilIcon className="w-3 h-3 shrink-0" />{(item as any).soEditedBy || "?"} edit SO
+                                  <PencilIcon className="w-3 h-3 shrink-0" />{(item as any).soEditedBy || order.createdByName || "user"} edit SO
                                 </span>
                               )}
                             </td>

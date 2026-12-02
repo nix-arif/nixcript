@@ -1890,7 +1890,8 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
                             designBrandCode: item.designBrandCode?.trim() ? item.designBrandCode : (p.designBrandCode ?? ""),
                             privateLabelCode: item.privateLabelCode?.trim() ? item.privateLabelCode : (p.privateLabelCode ?? ""),
                             _codeSource: ["so"],
-                          } : { productId: undefined, productCode: code, _codeSource: ["so"] })}
+                            _soEditedBy: currentUserName || "user",
+                          } : { productId: undefined, productCode: code, _codeSource: ["so"], _soEditedBy: currentUserName || "user" })}
                         />
                       ) : (
                         <>

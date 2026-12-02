@@ -286,6 +286,9 @@ async function soDetails(orgId: string, salesOrderId: string, lines: PrSellingLi
   // a trading company's sales orders show no sourcing
   const [profile] = await db.select({ businessType: organizationProfile.businessType }).from(organizationProfile).where(eq(organizationProfile.organizationId, orgId));
   const showSourcing = (profile?.businessType ?? "trading") !== "trading";
+  // a line marked as edited on the order without the editor's name: the order's creator is the nearest answer
+  const [creator] = await db.select({ name: user.name }).from(salesOrder).innerJoin(user, eq(user.id, salesOrder.createdBy)).where(eq(salesOrder.id, salesOrderId));
+  const soEditor = (line: { soEditedBy: string | null }) => line.soEditedBy || creator?.name || "user";
   const out: Record<string, PrSoDetails> = {};
   for (const l of lines) {
     const line = soLineFor(soLines, l.productCode, l.cpoNo);
@@ -298,7 +301,7 @@ async function soDetails(orgId: string, salesOrderId: string, lines: PrSellingLi
         fromQuotation: from.includes("quotation"),
         fromCpo: from.includes("cpo"),
         cpoEditedBy: from.includes("user") ? line.editedBy || "?" : null,
-        soEditedBy: from.includes("so") ? line.soEditedBy || "?" : null,
+        soEditedBy: from.includes("so") ? soEditor(line) : null,
       };
     };
     out[l.key] = {
@@ -310,7 +313,7 @@ async function soDetails(orgId: string, salesOrderId: string, lines: PrSellingLi
       },
       brandName: oem?.brandName ?? null, brandCode: oem?.brandCode ?? null, embossCode: oem?.embossCode ?? null,
       cpoEditedBy: sources.includes("user") ? line.editedBy || "?" : null,
-      soEditedBy: sources.includes("so") ? line.soEditedBy || "?" : null,
+      soEditedBy: sources.includes("so") ? soEditor(line) : null,
     };
   }
   return out;
