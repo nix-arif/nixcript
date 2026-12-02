@@ -86,9 +86,36 @@ export async function getPoSupplierQuotationUploadUrl(
   return { key, uploadUrl };
 }
 
-export async function getPoSupplierQuotationDownloadUrl(key: string): Promise<string> {
-  const cmd = new GetObjectCommand({ Bucket: SUPPLIER_QUOTATION_BUCKET, Key: key });
-  return getSignedUrl(s3, cmd, { expiresIn: 3600 });
+// The supplier's quotation PDF attached to a PO, as a short-lived download link. Only for someone who may read the PO:
+// in their own company, or (with the centralized permission) in any company of the owner's.
+export async function getPoSupplierQuotationUrl(poId: string): Promise<{ url: string; fileName: string } | null> {
+  const find = async (orgIds: string[]) => {
+    const [po] = await db
+      .select({ key: purchaseOrder.supplierQuotationKey })
+      .from(purchaseOrder)
+      .where(and(eq(purchaseOrder.id, poId), inArray(purchaseOrder.organizationId, orgIds)));
+    return po?.key ?? null;
+  };
+  let key: string | null = null;
+  try {
+    const { orgId } = await requireAccess("purchase-order:read");
+    key = await find([orgId]);
+  } catch { /* not allowed to read in this company: the centralized permission, below */ }
+  if (!key) {
+    try {
+      const { orgId } = await requireAccess("purchase-order:read:centralized");
+      key = await find(await getOwnerOrgIds(orgId));
+    } catch { /* no permission */ }
+  }
+  if (!key) return null;
+  // the stored name is "<random id>-<the file's own name>"
+  const fileName = (key.split("/").pop() ?? "supplier-quotation.pdf").replace(/^[A-Za-z0-9_-]{21}-/, "");
+  const url = await getSignedUrl(
+    s3,
+    new GetObjectCommand({ Bucket: SUPPLIER_QUOTATION_BUCKET, Key: key, ResponseContentDisposition: `attachment; filename="${fileName.replace(/"/g, "")}"` }),
+    { expiresIn: 600 },
+  );
+  return { url, fileName };
 }
 
 // ── R2 procurement item images (PO/PR attachments — isolated from product catalog) ──

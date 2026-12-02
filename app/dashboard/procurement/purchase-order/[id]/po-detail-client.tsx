@@ -25,6 +25,7 @@ import {
   cancelPurchaseOrder,
   deletePurchaseOrder,
   updatePurchaseOrderNumber,
+  getPoSupplierQuotationUrl,
   type PurchaseOrderWithItems,
 } from "@/server/purchase-order";
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,7 @@ import {
   ArrowLeftIcon, BuildingIcon, CalendarIcon, PackageIcon,
   CheckIcon, XIcon, ArchiveIcon, PrinterIcon, RotateCcwIcon,
   ClipboardListIcon, TruckIcon, LinkIcon, ImageIcon, PencilIcon, SendIcon,
-  DatabaseIcon, FileSpreadsheetIcon, TagIcon, PlusIcon, Trash2Icon, AlertCircleIcon,
+  DatabaseIcon, FileSpreadsheetIcon, TagIcon, PlusIcon, Trash2Icon, AlertCircleIcon, DownloadIcon, FileTextIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCatalogImageSrc } from "../_shared/po-item-fields";
@@ -299,6 +300,19 @@ export function PurchaseOrderDetailClient({
   const [pdfWithImages, setPdfWithImages] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingQuotation, setDownloadingQuotation] = useState(false);
+  async function downloadQuotation() {
+    setDownloadingQuotation(true);
+    try {
+      const file = await getPoSupplierQuotationUrl(order.id);
+      if (!file) { toast.error("The supplier quotation could not be found"); return; }
+      window.location.href = file.url; // the link downloads the file under its own name; the page stays
+    } catch {
+      toast.error("Could not prepare the download. Please try again.");
+    } finally {
+      setDownloadingQuotation(false);
+    }
+  }
   // a supplier discount on any line shows its column
   const hasDiscount = order.items.some((i) => discountText({ pct: i.discountPct, amt: i.discountAmt }) !== "");
   // Click-to-highlight on an item row — each row toggles independently, so
@@ -541,6 +555,21 @@ export function PurchaseOrderDetailClient({
         <div className="lg:col-span-2 space-y-5">
           <AmendmentHistory docType="po" docId={order.id} />
           <DocumentCategoriesCard kind="po" docId={order.id} />
+          {/* the supplier's own quotation, attached when the PO was made: for someone who may see prices */}
+          {order.supplierQuotationKey && !hidePricing && (
+            <section className="border border-border rounded-xl p-4">
+              <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Supplier quotation</h2>
+              <div className="flex items-center gap-3">
+                <FileTextIcon className="w-4 h-4 text-muted-foreground shrink-0" />
+                <span className="min-w-0 flex-1 truncate text-sm" title={order.supplierQuotationKey.split("/").pop()?.replace(/^[A-Za-z0-9_-]{21}-/, "")}>
+                  {order.supplierQuotationKey.split("/").pop()?.replace(/^[A-Za-z0-9_-]{21}-/, "") ?? "Supplier quotation.pdf"}
+                </span>
+                <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" disabled={downloadingQuotation} onClick={downloadQuotation}>
+                  <DownloadIcon className="w-3.5 h-3.5" /> {downloadingQuotation ? "Preparing…" : "Download"}
+                </Button>
+              </div>
+            </section>
+          )}
           {snap && (
             <section className="border border-border rounded-xl p-4">
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Supplier</h2>
