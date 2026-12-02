@@ -2481,7 +2481,7 @@ export type PurchaseOrderHistory = {
     supplierName: string | null; createdAt: Date; createdByName: string | null;
     approvedAt: Date | null; approvedByName: string | null; updatedAt: Date;
   };
-  cpos: { customerPoNo: string; receivedDate: Date | null; createdAt: Date }[];
+  cpos: { id: string; customerPoNo: string; receivedDate: Date | null; createdAt: Date }[];
   so: { soNo: string; status: string; createdAt: Date } | null;
   pr: { prNo: string; status: string; createdAt: Date } | null;
   /** The sibling company's SO raised from this PO (intercompany) */
@@ -2511,7 +2511,7 @@ async function purchaseOrderHistoryIn(allowedOrgIds: string[], poId: string): Pr
   const userIds = [po.createdBy, po.approvedBy].filter((v): v is string => !!v);
   const [users, cpos, pr, icSos, pls, grs] = await Promise.all([
     db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds)),
-    db.select({ customerPoNo: customerPurchaseOrder.customerPoNo, receivedDate: customerPurchaseOrder.receivedDate, createdAt: customerPurchaseOrder.createdAt })
+    db.select({ id: customerPurchaseOrder.id, customerPoNo: customerPurchaseOrder.customerPoNo, receivedDate: customerPurchaseOrder.receivedDate, createdAt: customerPurchaseOrder.createdAt })
       .from(purchaseOrderCustomerPo)
       .innerJoin(customerPurchaseOrder, eq(customerPurchaseOrder.id, purchaseOrderCustomerPo.customerPoId))
       .where(eq(purchaseOrderCustomerPo.purchaseOrderId, poId)),

@@ -7,6 +7,8 @@
 // Supplier PO list (po-trail-hover.tsx).
 
 import { useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { ChevronDownIcon } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
 
@@ -40,7 +42,9 @@ export const STAGE = {
   payment: 10,
   closing: 99,        // cancelled, fulfilled, last edited
 } as const;
-export type HistoryEvent = { at: Date; stage: number; title: string; detail?: string; tone: HistoryTone; icon: React.ReactNode };
+// doc: events with the same key are one document: its main event is the row, its `step` events (submitted, approved,
+// Rev 1 …) are small badges on it that open to their detail. An event without a doc is a row of its own.
+export type HistoryEvent = { at: Date; stage: number; title: string; detail?: string; tone: HistoryTone; icon: React.ReactNode; doc?: string; step?: boolean };
 
 const TONE: Record<HistoryTone, string> = {
   blue: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
@@ -56,8 +60,32 @@ export const historyMoney = (v: string | number | null | undefined) =>
   `RM ${Number(v ?? 0).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`;
 const when = (d: Date) =>
   d.toLocaleString("en-MY", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const day = (d: Date) => d.toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" });
+
+type Row = { main: HistoryEvent; steps: HistoryEvent[] };
+
+// One row per document, in chain order (then date); its later steps hang off it, in date order
+function toRows(events: HistoryEvent[]): Row[] {
+  const sorted = [...events].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const rows: Row[] = [];
+  const byDoc = new Map<string, Row>();
+  for (const e of sorted) {
+    if (e.step) continue;
+    const row: Row = { main: e, steps: [] };
+    rows.push(row);
+    if (e.doc) byDoc.set(e.doc, row);
+  }
+  for (const e of sorted) {
+    if (!e.step) continue;
+    const row = e.doc ? byDoc.get(e.doc) : undefined;
+    if (row) row.steps.push(e);
+    else rows.push({ main: { ...e, step: false }, steps: [] }); // a step whose document isn't listed stands alone
+  }
+  return rows.sort((a, b) => a.main.stage - b.main.stage || a.main.at.getTime() - b.main.at.getTime());
+}
 
 function Timeline({ state }: { state: "loading" | "error" | HistoryEvent[] | null }) {
+  const [open, setOpen] = useState<Set<number>>(new Set());
   if (state === "loading")
     return (
       <div className="space-y-3 animate-pulse" aria-label="Loading">
@@ -72,30 +100,62 @@ function Timeline({ state }: { state: "loading" | "error" | HistoryEvent[] | nul
   if (state === "error" || !state)
     return <p className="text-xs text-muted-foreground">The history could not be loaded.</p>;
 
-  const events = [...state].sort((a, b) => a.stage - b.stage || a.at.getTime() - b.at.getTime());
+  const rows = toRows(state);
+  const toggle = (i: number) => setOpen((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   return (
-    <ol className="relative space-y-3.5">
+    <ol className="relative space-y-3">
       <span aria-hidden className="absolute left-3 top-3 bottom-3 w-px bg-border" />
-      {events.map((e, i) => (
-        <li key={i} className="relative flex gap-3">
-          <span className={cn("relative z-10 flex size-6 shrink-0 items-center justify-center rounded-full ring-4 ring-popover", TONE[e.tone])}>
-            {e.icon}
-          </span>
-          <div className="min-w-0 flex-1 pt-0.5">
-            <div className="text-[13px] font-medium leading-tight truncate">{e.title}</div>
-            {e.detail && <div className="text-[11px] text-muted-foreground leading-tight mt-0.5 truncate">{e.detail}</div>}
-            <div className="text-[10px] text-muted-foreground/80 tabular-nums mt-0.5">{when(e.at)}</div>
-          </div>
-        </li>
-      ))}
+      {rows.map(({ main: e, steps }, i) => {
+        const expanded = open.has(i);
+        return (
+          <li key={i} className="relative flex gap-3">
+            <span className={cn("relative z-10 flex size-6 shrink-0 items-center justify-center rounded-full ring-4 ring-popover", TONE[e.tone])}>
+              {e.icon}
+            </span>
+            <div className="min-w-0 flex-1 pt-0.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 break-words text-[13px] font-medium leading-snug">{e.title}</div>
+                <div className="shrink-0 text-[10px] tabular-nums text-muted-foreground/80 pt-0.5" title={when(e.at)}>{day(e.at)}</div>
+              </div>
+              {e.detail && <div className="mt-0.5 break-words text-[11px] leading-snug text-muted-foreground">{e.detail}</div>}
+              {steps.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => toggle(i)}
+                    aria-expanded={expanded}
+                    className="mt-1 flex flex-wrap items-center gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    {steps.map((st, k) => (
+                      <span key={k} className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none", TONE[st.tone])}>{st.title}</span>
+                    ))}
+                    <ChevronDownIcon className={cn("size-3 text-muted-foreground transition-transform", expanded && "rotate-180")} aria-hidden />
+                    <span className="sr-only">{expanded ? "Hide details" : "Show details"}</span>
+                  </button>
+                  {expanded && (
+                    <ul className="mt-1.5 space-y-1.5 border-l border-border pl-2.5">
+                      {steps.map((st, k) => (
+                        <li key={k}>
+                          <div className="text-[11px] font-medium leading-snug">{st.title} <span className="font-normal tabular-nums text-muted-foreground/80">· {when(st.at)}</span></div>
+                          {st.detail && <div className="break-words text-[11px] leading-snug text-muted-foreground">{st.detail}</div>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </div>
+          </li>
+        );
+      })}
     </ol>
   );
 }
 
-/** Wraps a list row: hovering it shows `label`'s history, from `load` (called once). */
+/** Wraps a list row: hovering it shows `label`'s history, from `load` (called once). `footer`: a link to the full trail. */
 export function HistoryHover({
-  label, load, children,
-}: { label: string; load: () => Promise<HistoryEvent[] | null>; children: React.ReactElement }) {
+  label, load, footer, children,
+}: { label: string; load: () => Promise<HistoryEvent[] | null>; footer?: { href: string; label?: string } | null; children: React.ReactElement }) {
   const large = useLargeScreen();
   const [state, setState] = useState<"loading" | "error" | HistoryEvent[] | null>(null);
 
@@ -111,12 +171,24 @@ export function HistoryHover({
   return (
     <HoverCard openDelay={450} closeDelay={80} onOpenChange={onOpenChange}>
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent className="w-80 p-4" side="bottom" collisionPadding={16}>
-        <div className="mb-3 flex items-center justify-between gap-2">
+      {/* never taller than the room on screen: the list inside scrolls */}
+      <HoverCardContent
+        className="flex w-[23rem] max-h-[var(--radix-hover-card-content-available-height)] flex-col gap-0 p-0"
+        side="bottom"
+        collisionPadding={16}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-3 pt-4">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">History</div>
-          <div className="font-mono text-[11px] text-muted-foreground truncate">{label}</div>
+          <div className="truncate font-mono text-[11px] text-muted-foreground">{label}</div>
         </div>
-        <Timeline state={state} />
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          <Timeline state={state} />
+        </div>
+        {footer && (
+          <div className="shrink-0 border-t border-border px-4 py-2">
+            <Link href={footer.href} className="text-[11px] font-medium text-primary hover:underline">{footer.label ?? "Open full trail"} →</Link>
+          </div>
+        )}
       </HoverCardContent>
     </HoverCard>
   );

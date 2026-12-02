@@ -126,6 +126,7 @@ export async function amendmentEvents(docType: DocType, docId: string, label?: s
   const rows = await getDocumentAmendments(docType, docId).catch(() => [] as AmendmentRecord[]);
   return rows.map((r) => ({
     at: new Date(r.createdAt),
+    revision: r.revision,
     title: `${label ? `${label} ` : ""}amended — Rev ${r.revision}`,
     detail: [r.reason, r.createdByName && `by ${r.createdByName}`, ...r.summary.slice(0, 3)].filter(Boolean).join(" · "),
   }));

@@ -1745,7 +1745,7 @@ export interface SalesOrderHistory {
   };
   // An intercompany SO: the sibling org's PO it was created from.
   source: { orgName: string | null; poNo: string | null } | null;
-  cpos: { customerPoNo: string; receivedDate: Date | null; createdAt: Date }[];
+  cpos: { id: string; customerPoNo: string; receivedDate: Date | null; createdAt: Date }[];
   prs: { prNo: string; status: string; createdAt: Date }[];
   pos: { poNo: string | null; prNo: string | null; status: string; createdAt: Date; supplierName: string | null }[];
   dos: { doNo: string; status: string; createdAt: Date; deliveryDate: Date | null }[];
@@ -1776,7 +1776,7 @@ async function salesOrderHistoryIn(allowedOrgIds: string[], soId: string): Promi
   const userIds = [so.createdBy, so.submittedBy, so.approvedBy].filter((v): v is string => !!v);
   const [users, cpos, prs, dos, invs, source] = await Promise.all([
     userIds.length ? db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds)) : Promise.resolve([]),
-    db.select({ customerPoNo: customerPurchaseOrder.customerPoNo, receivedDate: customerPurchaseOrder.receivedDate, createdAt: customerPurchaseOrder.createdAt })
+    db.select({ id: customerPurchaseOrder.id, customerPoNo: customerPurchaseOrder.customerPoNo, receivedDate: customerPurchaseOrder.receivedDate, createdAt: customerPurchaseOrder.createdAt })
       .from(customerPurchaseOrder).where(and(eq(customerPurchaseOrder.salesOrderId, soId), eq(customerPurchaseOrder.organizationId, orgId))),
     db.select({ id: purchaseRequisition.id, prNo: purchaseRequisition.prNo, status: purchaseRequisition.status, createdAt: purchaseRequisition.createdAt })
       .from(purchaseRequisition).where(and(eq(purchaseRequisition.salesOrderId, soId), eq(purchaseRequisition.organizationId, orgId))),
