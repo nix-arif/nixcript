@@ -12,12 +12,14 @@ import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procu
 
 const show = (n: number) => n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order" }: {
+export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order", supplierDiscountPct }: {
   /** where the selling prices come from */
   source?: "sales order" | "customer PO";
   lines: ProfitLine[];
   discountShare: number;
   canSeeProfit: boolean;
+  /** the supplier's discount on the whole document, in percent */
+  supplierDiscountPct?: string | null;
   hasSalesOrder: boolean;
   expenses: Expense[];
   rates: Rates;
@@ -25,7 +27,7 @@ export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, ex
   onExpenses?: (expenses: Expense[]) => void;
   onRates?: (rates: Rates) => void;
 }) {
-  const p = prProfit(lines, discountShare, expenses, rates);
+  const p = prProfit(lines, discountShare, expenses, rates, supplierDiscountPct);
   const edit = (i: number, patch: Partial<Expense>) => onExpenses?.(expenses.map((e, k) => (k === i ? { ...e, ...patch } : e)));
   if (!onExpenses && !canSeeProfit && expenses.length === 0 && p.foreign.length === 0) return null;
 

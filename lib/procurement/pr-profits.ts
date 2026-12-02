@@ -13,6 +13,7 @@ type PrForProfit = {
   salesOrderId: string | null;
   exchangeRates: unknown;
   miscExpenses: unknown;
+  discountPct?: string | null;
 };
 
 const norm = (c: string | null | undefined) => (c ?? "").trim().toLowerCase();
@@ -27,7 +28,7 @@ export async function prGrossProfits(prs: PrForProfit[]): Promise<Map<string, nu
   const [items, soItems, sos] = await Promise.all([
     db.select({
       prId: purchaseRequisitionItem.purchaseRequisitionId, rowNo: purchaseRequisitionItem.rowNo, qty: purchaseRequisitionItem.qty,
-      cost: purchaseRequisitionItem.estimatedUnitCost, currency: purchaseRequisitionItem.currency,
+      cost: purchaseRequisitionItem.estimatedUnitCost, discountPct: purchaseRequisitionItem.discountPct, currency: purchaseRequisitionItem.currency,
       productCode: purchaseRequisitionItem.productCode, cpoNo: purchaseRequisitionItem.cpoNo,
     }).from(purchaseRequisitionItem).where(inArray(purchaseRequisitionItem.purchaseRequisitionId, live.map((p) => p.id))),
     soIds.length > 0
@@ -57,11 +58,11 @@ export async function prGrossProfits(prs: PrForProfit[]): Promise<Map<string, nu
       const priced = sold.find((i) => Number(i.unitPrice) > 0);
       // 0: in a set priced as a whole; null: not on the sales order
       const selling = priced ? Number(priced.unitPrice) * (1 - (Number(priced.discountPct) || 0) / 100) : sold.length > 0 ? 0 : null;
-      return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, currency: l.currency, selling };
+      return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, discountPct: l.discountPct, currency: l.currency, selling };
     });
     const expenses = Array.isArray(pr.miscExpenses) ? (pr.miscExpenses as Expense[]) : [];
     const rates = (pr.exchangeRates && typeof pr.exchangeRates === "object" ? pr.exchangeRates : {}) as Rates;
-    out.set(pr.id, prProfit(lines, discountShare, expenses, rates).profit);
+    out.set(pr.id, prProfit(lines, discountShare, expenses, rates, pr.discountPct).profit);
   }
   return out;
 }

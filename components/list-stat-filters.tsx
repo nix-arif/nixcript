@@ -123,7 +123,7 @@ export const prStats = (canSeeProfit: boolean): StatConfig<PrProfitLike> => ({
 });
 
 // ── Supplier POs ──────────────────────────────────────────────────────────
-type PoLike = Row & { status: string; createdAt: Date | string; poDate: string | null; grandTotal: string | null; currency: string | null; receivedPct: number; pendingReturnQty: number; pendingRepairQty: number };
+type PoLike = Row & { status: string; createdAt: Date | string; poDate: string | null; grandTotal: string | null; currency: string | null; receivedPct: number; pendingReturnQty: number; pendingRepairQty: number; grossProfit?: number | null };
 const poIssued = (p: PoLike) => p.status === "confirmed" || p.status === "fulfilled";
 function poStats<T extends PoLike>(money: (p: T) => { amount: string | null; currency: string | null } | null): StatConfig<T> {
   return {
@@ -143,6 +143,28 @@ function poStats<T extends PoLike>(money: (p: T) => { amount: string | null; cur
   };
 }
 export const PO_STATS = poStats<PoLike>((p) => ({ amount: p.grandTotal, currency: p.currency }));
+/** The company's own list: with the Gross profit card for a viewer who may see selling prices and costs together */
+export const poStatsFor = (canSeeProfit: boolean): StatConfig<PoLike> => {
+  const base = PO_STATS;
+  if (!canSeeProfit) return base;
+  return {
+    ...base,
+    cards: [
+      ...base.cards,
+      {
+        key: "profit", label: "Gross profit", hint: "Expected profit of the issued POs, before SST", tone: "text-emerald-600 dark:text-emerald-400", test: poIssued,
+        figure: (rows) => {
+          const known = rows.filter((r) => r.grossProfit != null);
+          const left = rows.length - known.length;
+          return {
+            text: rmText(known.reduce((s, r) => s + (r.grossProfit ?? 0), 0)),
+            sub: left > 0 ? `${left} not counted: no customer order or exchange rate` : `${rows.length} supplier PO${rows.length === 1 ? "" : "s"}`,
+          };
+        },
+      },
+    ],
+  };
+};
 /** Centralized: a sibling company's PO the viewer can't edit doesn't show its amount, so it isn't added either */
 export const PO_STATS_CENTRAL = poStats<PoLike & { canEdit: boolean }>((p) => (p.canEdit ? { amount: p.grandTotal, currency: p.currency } : null));
 

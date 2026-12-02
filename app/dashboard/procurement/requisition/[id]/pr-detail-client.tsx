@@ -1,6 +1,7 @@
 "use client";
 
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
+import { lineCost, pct } from "@/lib/procurement/supplier-discount";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { CostSource, type PriceSource } from "@/components/cost-source";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
@@ -216,7 +217,8 @@ interface EditLine extends PrItemInput {
 
 // a PR line is the total to buy (its set's count is only shown: lib/sales-order/set-qty.ts prLineQty)
 function calcTotal(item: EditLine): number {
-  return (parseFloat(item.qty || "1") || 1) * (parseFloat(item.estimatedUnitCost || "0") || 0);
+  // after the supplier's discount on the line
+  return lineCost(parseFloat(item.qty || "1") || 1, item.estimatedUnitCost || "0", item.discountPct);
 }
 
 function toEditLine(item: PrWithItems["items"][number]): EditLine {
@@ -229,6 +231,7 @@ function toEditLine(item: PrWithItems["items"][number]): EditLine {
     qty: item.qty ?? "1",
     uom: item.uom ?? "",
     estimatedUnitCost: item.estimatedUnitCost ?? "0",
+    discountPct: item.discountPct ?? "0",
     currency: item.currency ?? "MYR",
     _supplierId: item.preferredSupplierId ?? undefined,
     _supplierName: item.preferredSupplierName ?? undefined,
@@ -265,6 +268,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   const [notes, setNotes] = useState(pr.notes ?? "");
   const [expenses, setExpenses] = useState<Expense[]>(pr.miscExpenses ?? []);
   const [rates, setRates] = useState<Rates>(pr.exchangeRates ?? {});
+  // the supplier's discount on the whole requisition, in percent (on top of the lines' own)
+  const [discountPct, setDiscountPct] = useState(pr.discountPct ?? "0");
   const formRef = useRef<HTMLDivElement>(null);
   const handleFieldNavKeyDown = useArrowFieldNav(formRef);
 
@@ -391,6 +396,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       notes: notes.trim() || undefined,
       miscExpenses: expenses,
       exchangeRates: rates,
+      discountPct,
       items: validLines.map((l) => ({
         rowNo: l.rowNo,
         productId: l.productId,
@@ -399,6 +405,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
         qty: l.qty,
         uom: l.uom,
         estimatedUnitCost: l.estimatedUnitCost,
+        discountPct: l.discountPct && l.discountPct !== "" ? l.discountPct : "0",
         currency: l.currency,
         preferredSupplierId: l._supplierId,
         preferredSupplierName: l._supplierName,
@@ -500,6 +507,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       return acc;
     }, {});
 
+  // a supplier discount on any line shows its column when reading
+  const hasDiscount = pr.items.some((i) => pct(i.discountPct) > 0);
   const displayItems = editing ? lines : pr.items;
 
   const [downloading, setDownloading] = useState(false);
@@ -704,6 +713,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                 <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">Selling price (CPO / SO)</th>
                 <th className="text-right py-1.5 pr-3 min-w-44 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
+                {(editing || hasDiscount) && <th className="text-right py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase" title="The supplier's discount on this line">Disc %</th>}
                 <th className="text-right py-1.5 pr-3 min-w-22 text-[10px] tracking-wider font-medium uppercase">Total</th>
                 <th className="text-left py-1.5 pr-3 min-w-32 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
                 {editing && <th className="w-8" />}
@@ -785,6 +795,14 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                         <CostSource code={line.productCode} cost={line.estimatedUnitCost} currency={line.currency} sources={priceSources} />
                       )}
                     </td>
+                    <td data-label="Disc %" className="px-2 py-1.5 text-right">
+                      <Input
+                        value={line.discountPct && line.discountPct !== "0" ? line.discountPct : ""}
+                        onChange={(e) => setLine(line._key, { discountPct: e.target.value.replace(/[^\d.]/g, "") })}
+                        inputMode="decimal" placeholder="0" aria-label={`Supplier discount on row ${line.rowNo}, in percent`}
+                        className="h-7 w-16 text-xs text-right ml-auto"
+                      />
+                    </td>
                     <td data-label="Total" className="px-3 py-2 text-right tabular-nums font-medium">
                       <LineTotal total={calcTotal(line)} currency={line.currency ?? "MYR"} qty={line.qty} price={selling[line._key]} />
                     </td>
@@ -796,7 +814,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 );
 
                 const renderReadRow = (item: PrWithItems["items"][number]) => {
-                  const total = (parseFloat(item.qty ?? "1") || 1) * (parseFloat(item.estimatedUnitCost ?? "0") || 0);
+                  const total = lineCost(parseFloat(item.qty ?? "1") || 1, item.estimatedUnitCost ?? "0", item.discountPct);
                   return (
                     <tr key={item.id} className="align-top hover:bg-muted/20 transition-colors">
                       <td className="px-3 py-2.5 text-muted-foreground">{item.rowNo}</td>
@@ -847,6 +865,9 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                           <CostSource code={item.productCode} cost={item.estimatedUnitCost} currency={item.currency} sources={priceSources} align="right" />
                         )}
                       </td>
+                      {hasDiscount && (
+                        <td data-label="Disc %" className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{pct(item.discountPct) > 0 ? `${pct(item.discountPct)}%` : "—"}</td>
+                      )}
                       <td data-label="Total" className="px-3 py-2.5 text-right tabular-nums font-medium">
                         <LineTotal total={total} currency={item.currency ?? "MYR"} qty={item.qty} price={selling[item.id]} />
                       </td>
@@ -919,10 +940,20 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
               </button>
             )}
             <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+              <label className="flex items-center gap-1.5" title="The supplier's discount on the whole requisition, after the lines' own">
+                Supplier discount
+                <Input
+                  value={discountPct && discountPct !== "0" ? discountPct : ""}
+                  onChange={(e) => setDiscountPct(e.target.value.replace(/[^\d.]/g, "") || "0")}
+                  inputMode="decimal" placeholder="0" aria-label="Supplier discount on the whole requisition, in percent"
+                  className="h-7 w-14 text-xs text-right"
+                />
+                %
+              </label>
               {Object.entries(totalsByCurrency).map(([ccy, amt]) => (
                 <span key={ccy}>
                   <span className="font-medium text-foreground">{ccy}</span>{" "}
-                  <span className="font-semibold text-foreground">{amt.toLocaleString("en-MY", { minimumFractionDigits: 2 })}</span>
+                  <span className="font-semibold text-foreground">{(amt * (1 - pct(discountPct) / 100)).toLocaleString("en-MY", { minimumFractionDigits: 2 })}</span>
                 </span>
               ))}
             </div>
@@ -934,13 +965,15 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
               {(() => {
                 const totals = pr.items.reduce<Record<string, number>>((acc, i) => {
                   const ccy = i.currency ?? "MYR";
-                  acc[ccy] = (acc[ccy] ?? 0) + (parseFloat(i.qty ?? "1") || 1) * (parseFloat(i.estimatedUnitCost ?? "0") || 0);
+                  acc[ccy] = (acc[ccy] ?? 0) + lineCost(parseFloat(i.qty ?? "1") || 1, i.estimatedUnitCost ?? "0", i.discountPct);
                   return acc;
                 }, {});
+                const overall = pct(pr.discountPct);
                 return Object.entries(totals).map(([ccy, amt]) => (
                   <span key={ccy}>
+                    {overall > 0 && <span className="mr-1">after {overall}% supplier discount</span>}
                     <span className="font-medium text-foreground">{ccy}</span>{" "}
-                    <span className="font-semibold text-foreground">{amt.toLocaleString("en-MY", { minimumFractionDigits: 2 })}</span>
+                    <span className="font-semibold text-foreground">{(amt * (1 - overall / 100)).toLocaleString("en-MY", { minimumFractionDigits: 2 })}</span>
                   </span>
                 ));
               })()}
@@ -950,12 +983,13 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       </div>
 
       <PrProfit
-        lines={(editing ? lines.filter((l) => l.description || l.productCode).map((l) => ({ key: l._key, rowNo: l.rowNo, qty: l.qty, cost: l.estimatedUnitCost, currency: l.currency }))
-          : pr.items.map((i) => ({ key: i.id, rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, currency: i.currency })))
+        lines={(editing ? lines.filter((l) => l.description || l.productCode).map((l) => ({ key: l._key, rowNo: l.rowNo, qty: l.qty, cost: l.estimatedUnitCost, discountPct: l.discountPct, currency: l.currency }))
+          : pr.items.map((i) => ({ key: i.id, rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, discountPct: i.discountPct, currency: i.currency })))
           .map(({ key, ...l }) => ({ ...l, selling: selling[key]?.so ? Number(selling[key].so!.price) : selling[key]?.onSo ? 0 : null }))}
         discountShare={profit.discountShare} canSeeProfit={profit.canSeeProfit} hasSalesOrder={!!pr.salesOrderId}
         expenses={editing ? expenses : pr.miscExpenses ?? []} rates={editing ? rates : pr.exchangeRates ?? {}}
         onExpenses={editing ? setExpenses : undefined} onRates={editing ? setRates : undefined}
+        supplierDiscountPct={editing ? discountPct : pr.discountPct}
       />
 
       {/* Notes */}

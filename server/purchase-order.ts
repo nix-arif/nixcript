@@ -37,6 +37,8 @@ import { nanoid } from "nanoid";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { soLineQty, soLineQtyText } from "@/lib/sales-order/set-qty";
 import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull, or } from "drizzle-orm";
+import { pct } from "@/lib/procurement/supplier-discount";
+import { poGrossProfits } from "@/lib/procurement/po-profits";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
@@ -321,6 +323,8 @@ export interface PurchaseOrderItemInput {
   qty?: string;
   uom?: string;
   unitPrice?: string;
+  /** the supplier's discount on this line, in percent; totalPrice is net of it */
+  discountPct?: string;
   currency?: string;
   totalPrice?: string;
   imageKey?: string;
@@ -355,6 +359,8 @@ export interface CreatePurchaseOrderInput {
   currency?: string;
   sst?: string;
   sstPct?: string;
+  /** the supplier's discount on the whole PO, in percent, after the lines' own; subtotal is net of both */
+  discountPct?: string;
   subtotal?: string;
   grandTotal?: string;
   notes?: string;
@@ -415,6 +421,8 @@ export type PrForPoConversion = {
   soDeliveryAddress: string | null;
   notes: string | null;
   cpoNos: string[]; // all unique CPO numbers across items
+  /** the supplier's discount on the whole requisition, in percent, carried onto its POs */
+  discountPct: string;
   exchangeRates: Record<string, string>; // the requisition's, carried onto its POs (its expenses are not: one PR may make several POs)
   items: Array<{
     id: string;
@@ -425,6 +433,8 @@ export type PrForPoConversion = {
     qty: string;
     uom: string | null;
     estimatedUnitCost: string;
+    /** the supplier's discount on the line, in percent */
+    discountPct: string;
     currency: string;
     preferredSupplierId: string | null;
     preferredSupplierName: string | null;
@@ -514,6 +524,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
         qty: i.qty ?? "1", // a PR line is the total to buy (lib/sales-order/set-qty.ts prLineQty)
         uom: i.uom ?? null,
         estimatedUnitCost: i.estimatedUnitCost ?? "0",
+        discountPct: i.discountPct ?? "0",
         currency: i.currency ?? "MYR",
         preferredSupplierId: i.preferredSupplierId ?? null,
         preferredSupplierName: i.preferredSupplierName ?? null,
@@ -541,6 +552,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
     soDeliveryAddress: soRow[0]?.deliveryAddress ?? null,
     notes: pr.notes,
     cpoNos,
+    discountPct: pr.discountPct ?? "0",
     exchangeRates: pr.exchangeRates ?? {},
     items: enrichedItems,
   };
@@ -859,6 +871,8 @@ export type PurchaseOrderListRow = PurchaseOrderRow & {
   receivedPct: number;
   /** Packing lists (not cancelled) that carry lines of this PO */
   packingLists: { id: string; packingListNo: string; supplierRefNo: string | null; status: string }[];
+  /** the PO's expected profit in MYR; null when it can't be told, or the viewer may not see it (see canSeePoProfit) */
+  grossProfit: number | null;
 };
 
 // The end-customer(s) a PO's lines are ultimately destined for (e.g. a
@@ -1135,8 +1149,15 @@ export async function getPendingPrsForPoConversion(): Promise<PendingPrRow[]> {
   });
 }
 
+// Whether the viewer may see a PO's profit: its selling prices and its costs together (as on the PO itself)
+export async function canSeePoProfit(): Promise<boolean> {
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  const perms = await getUserPermissions(userId, orgId);
+  return hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+}
+
 export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
-  const { orgId } = await requireAccess("purchase-order:read");
+  const { orgId, userId } = await requireAccess("purchase-order:read");
 
   const rows = await db
     .select()
@@ -1168,6 +1189,11 @@ export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
     getItemCustomersByPo(poIds),
   ]);
 
+  // the profits are worked out only for someone who may see them: the figures never reach anyone else
+  const perms = await getUserPermissions(userId, orgId);
+  const mayProfit = hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+  const profits = mayProfit ? await poGrossProfits(rows, hasAccess(perms, "customer-po:read")) : new Map<string, number | null>();
+
   return rows.map((r) => ({
     ...r,
     createdByName: nameOf(r.createdBy),
@@ -1178,6 +1204,7 @@ export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
     pendingRepairQty: pendingByPo.get(r.id)?.pendingRepairQty ?? 0,
     receivedPct: receivedPctByPo.get(r.id) ?? 0,
     packingLists: packingListsByPo.get(r.id) ?? [],
+    grossProfit: profits.get(r.id) ?? null,
   }));
 }
 
@@ -1341,6 +1368,7 @@ export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchas
     pendingRepairQty: pendingByPo.get(po.id)?.pendingRepairQty ?? 0,
     receivedPct: receivedPctByPo.get(po.id) ?? 0,
     packingLists: packingListsByPo.get(po.id) ?? [],
+    grossProfit: null, // the profit card is on the company's own list only
   }));
 }
 
@@ -1531,7 +1559,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
     pricing = { method: priced.method, marginPct: priced.marginPct };
     if (priced.method !== "manual") {
       poItems = priced.lines;
-      totals = sumTotals(poItems, input.sstPct);
+      totals = sumTotals(poItems, input.sstPct, input.discountPct);
       notes = joinNotes(notes, intercompanyPricingNote(priced.method, priced.marginPct, priced.source, priced.kept, route?.originalName));
     }
   }
@@ -1614,6 +1642,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
       subtotal: totals.subtotal,
       sst: totals.sst,
       sstPct: input.sstPct ?? "0",
+      discountPct: String(pct(input.discountPct)),
       grandTotal: totals.grandTotal,
       pricingMethod: pricing?.method ?? null,
       pricingMarginPct: pricing?.marginPct ?? null,
@@ -1643,6 +1672,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
         qty: item.qty ?? "1",
         uom: item.uom ?? null,
         unitPrice: item.unitPrice ?? "0",
+        discountPct: String(pct(item.discountPct)),
         currency: item.currency ?? "MYR",
         totalPrice: item.totalPrice ?? "0",
         imageKey: item.imageKey ?? null,
@@ -1928,7 +1958,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
       pricing = { method: priced.method, marginPct: priced.marginPct };
       if (priced.method !== "manual") {
         poItems = priced.lines;
-        totals = sumTotals(poItems, input.sstPct ?? existing.sstPct);
+        totals = sumTotals(poItems, input.sstPct ?? existing.sstPct, input.discountPct ?? existing.discountPct);
         notes = joinNotes(notes, intercompanyPricingNote(priced.method, priced.marginPct, priced.source, priced.kept, originalSupplierName)) || null;
       }
     }
@@ -1958,6 +1988,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
       subtotal: totals.subtotal,
       sst: totals.sst,
       sstPct: input.sstPct ?? existing.sstPct,
+      discountPct: input.discountPct !== undefined ? String(pct(input.discountPct)) : existing.discountPct,
       grandTotal: totals.grandTotal,
       pricingMethod: pricing?.method ?? null,
       pricingMarginPct: pricing?.marginPct ?? null,
@@ -2000,6 +2031,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
         qty: item.qty ?? "1",
         uom: item.uom ?? null,
         unitPrice: item.unitPrice ?? "0",
+        discountPct: String(pct(item.discountPct)),
         currency: item.currency ?? "MYR",
         totalPrice: item.totalPrice ?? "0",
         imageKey: item.imageKey ?? null,

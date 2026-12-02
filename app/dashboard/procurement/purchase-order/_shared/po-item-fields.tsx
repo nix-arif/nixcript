@@ -12,6 +12,7 @@
 // the gap was purely that the edit form never read or displayed them.
 
 import { usePoPrDetails, PrCodeTags, PrDescriptionTags, PrQtyTags, PrImageTag } from "./pr-tags";
+import { lineCost, pct } from "@/lib/procurement/supplier-discount";
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { useState, useRef, useEffect } from "react";
@@ -78,16 +79,18 @@ export const newLine = (rowNo: number, key?: string): LineItem => ({
   privateLabelSource: undefined,
 });
 
+// a line's total is its price × quantity less the supplier's discount on it
 export function calcLine(item: LineItem): LineItem {
-  const qty = parseFloat(item.qty || "0") || 0;
-  const up = parseFloat(item.unitPrice || "0") || 0;
-  return { ...item, totalPrice: (qty * up).toFixed(2) };
+  return { ...item, totalPrice: lineCost(item.qty || "0", item.unitPrice || "0", item.discountPct).toFixed(2) };
 }
 
-export function calcTotals(items: LineItem[], sstPct: string) {
-  const subtotal = items.reduce((s, i) => s + parseFloat(i.totalPrice || "0"), 0);
+// overallPct: the supplier's discount on the whole PO, taken off the sum of the lines; the SST is on what is left
+export function calcTotals(items: LineItem[], sstPct: string, overallPct: string = "0") {
+  const gross = items.reduce((s, i) => s + parseFloat(i.totalPrice || "0"), 0);
+  const discAmt = gross * (pct(overallPct) / 100);
+  const subtotal = gross - discAmt;
   const sstAmt = (subtotal * (parseFloat(sstPct) || 0)) / 100;
-  return { subtotal, sstAmt, grand: subtotal + sstAmt };
+  return { gross, discAmt, subtotal, sstAmt, grand: subtotal + sstAmt };
 }
 
 export function detectCurrency(items: { currency?: string | null }[]): string {
@@ -547,7 +550,7 @@ export function useUpdateItem(setItems: Dispatch<SetStateAction<LineItem[]>>) {
       prev.map((i) => {
         if (i._key !== key) return i;
         const updated = { ...i, ...patch };
-        return ["qty", "unitPrice"].some((k) => k in patch) ? calcLine(updated) : updated;
+        return ["qty", "unitPrice", "discountPct"].some((k) => k in patch) ? calcLine(updated) : updated;
       }),
     );
   };
@@ -824,6 +827,7 @@ export function PoItemsTable({
                 <th className="text-left px-2 py-2 font-medium min-w-16">UOM</th>
                 <th className="text-left px-2 py-2 font-medium min-w-32">Selling price (CPO / SO)</th>
                 <th className="text-left px-2 py-2 font-medium min-w-40">Unit Price</th>
+                <th className="text-left px-2 py-2 font-medium min-w-16" title="The supplier's discount on this line">Disc %</th>
                 <th className="text-right px-2 py-2 font-medium min-w-24">Total</th>
                 <th className="w-8" />
               </tr>
@@ -1159,6 +1163,18 @@ export function PoItemsTable({
                         {/^[a-z]/.test(item._priceSource) ? item._priceSource : `last paid · ${item._priceSource}`}
                       </p>
                     )}
+                  </td>
+
+                  {/* Supplier's discount on the line */}
+                  <td data-label="Disc %" className="px-2 py-1.5">
+                    <Input
+                      value={item.discountPct && item.discountPct !== "0" ? item.discountPct : ""}
+                      onChange={(e) => updateItem(item._key, { discountPct: e.target.value.replace(/[^\d.]/g, "") })}
+                      inputMode="decimal"
+                      aria-label={`Supplier discount on row ${item.rowNo}, in percent`}
+                      className="h-7 w-16 text-xs text-right"
+                      placeholder="0"
+                    />
                   </td>
 
                   {/* Total */}

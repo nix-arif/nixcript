@@ -1,6 +1,7 @@
 "use client";
 
 import { navigateBack } from "@/hooks/use-back";
+import { lineCost } from "@/lib/procurement/supplier-discount";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -90,8 +91,10 @@ function prItemToLine(pi: PrForPoConversion["items"][number], index: number): Li
     qty: pi.qty,
     uom: pi.uom ?? "",
     unitPrice: pi.estimatedUnitCost,
+    // the supplier's discount from the requisition
+    discountPct: pi.discountPct ?? "0",
     currency: pi.currency,
-    totalPrice: (parseFloat(pi.qty) * parseFloat(pi.estimatedUnitCost)).toFixed(2),
+    totalPrice: lineCost(pi.qty, pi.estimatedUnitCost, pi.discountPct).toFixed(2),
     imageKey: pi.imageKey ?? undefined,
     _imageInherited: !!pi.imageKey,
     _imagePreviewUrl: pi.imageUrl ?? undefined,
@@ -165,6 +168,8 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   const [manualPoNo, setManualPoNo] = useState("");
   const [importingSheet, setImportingSheet] = useState(false);
   const [sstPct, setSstPct] = useState("0");
+  // the supplier's discount on the whole PO, in percent
+  const [discountPct, setDiscountPct] = useState(prData?.discountPct ?? "0");
   const [currency, setCurrency] = useState(() => {
     if (prData) return detectCurrency(prData.items);
     return "MYR";
@@ -605,7 +610,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       }
     }
 
-    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct);
+    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
 
     // In PR mode: collect unique CPO IDs from item-level cpoId fields
     const prModeCpoIds = isPrMode
@@ -626,6 +631,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       currency,
       subtotal: subtotal.toFixed(2),
       sstPct,
+      discountPct,
       sst: sstAmt.toFixed(2),
       grandTotal: grand.toFixed(2),
       notes: notes || undefined,
@@ -726,7 +732,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
     }
   }
 
-  const { subtotal, sstAmt, grand } = calcTotals(items, sstPct);
+  const { gross, discAmt, subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
 
   const backHref = backHrefProp
     ?? (isPrMode
@@ -1179,6 +1185,23 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
           <h2 className="text-sm font-semibold mb-3">Pricing</h2>
           <div className="flex justify-end">
             <div className="w-64 space-y-2 text-sm">
+              <div className="flex justify-between text-muted-foreground">
+                <span>Items total</span>
+                <span className="tabular-nums font-mono">{fmt(gross, currency)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground shrink-0" title="The supplier's discount on the whole PO, after the lines' own">Supplier discount</span>
+                <div className="flex items-center gap-1">
+                  <Input
+                    value={discountPct && discountPct !== "0" ? discountPct : ""}
+                    onChange={(e) => setDiscountPct(e.target.value.replace(/[^\d.]/g, "") || "0")}
+                    inputMode="decimal" placeholder="0" aria-label="Supplier discount on the whole PO, in percent"
+                    className="h-7 w-16 text-xs text-right"
+                  />
+                  <span className="text-muted-foreground text-xs">%</span>
+                </div>
+                <span className="tabular-nums font-mono text-muted-foreground">{discAmt > 0 ? "−" : ""}{fmt(discAmt, currency)}</span>
+              </div>
               <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal</span>
                 <span className="tabular-nums font-mono">{fmt(subtotal, currency)}</span>

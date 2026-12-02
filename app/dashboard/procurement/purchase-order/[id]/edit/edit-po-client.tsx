@@ -165,6 +165,8 @@ export function EditPurchaseOrderClient({
   const [deliveryAddress, setDeliveryAddress] = useState(order.deliveryAddress ?? "");
   const [notes, setNotes] = useState(order.notes ?? "");
   const [sstPct, setSstPct] = useState(order.sstPct ?? "0");
+  // the supplier's discount on the whole PO, in percent
+  const [discountPct, setDiscountPct] = useState(order.discountPct ?? "0");
   const [currency, setCurrency] = useState(order.currency ?? "MYR");
 
   function handleCurrencyChange(next: string) {
@@ -281,7 +283,7 @@ export function EditPurchaseOrderClient({
   // The PO as it would be saved (null while it can't be yet)
   function buildEditInput(): Parameters<typeof updateFn>[0] | null {
     if (!supplierId || !items.some((i) => i.description || i.productCode) || items.some((i) => i._imageUploading)) return null;
-    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct);
+    const { subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
     return {
       id: order.id,
       supplierId,
@@ -295,6 +297,7 @@ export function EditPurchaseOrderClient({
       currency,
       subtotal: subtotal.toFixed(2),
       sstPct,
+      discountPct,
       sst: sstAmt.toFixed(2),
       grandTotal: grand.toFixed(2),
       notes: notes || undefined,
@@ -361,7 +364,7 @@ export function EditPurchaseOrderClient({
   }
 
   const existingPdfName = pdfKey?.split("/").pop();
-  const { subtotal, sstAmt, grand } = calcTotals(items, sstPct);
+  const { gross, discAmt, subtotal, sstAmt, grand } = calcTotals(items, sstPct, discountPct);
 
   return (
     <div className="p-6">
@@ -652,6 +655,23 @@ export function EditPurchaseOrderClient({
           <h2 className="text-sm font-semibold mb-3">Pricing</h2>
           <div className="flex justify-end">
             <div className="w-64 space-y-2 text-sm">
+              <div className="flex justify-between text-muted-foreground">
+                <span>Items total</span>
+                <span className="tabular-nums font-mono">{fmt(gross, currency)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground shrink-0" title="The supplier's discount on the whole PO, after the lines' own">Supplier discount</span>
+                <div className="flex items-center gap-1">
+                  <Input
+                    value={discountPct && discountPct !== "0" ? discountPct : ""}
+                    onChange={(e) => setDiscountPct(e.target.value.replace(/[^\d.]/g, "") || "0")}
+                    inputMode="decimal" placeholder="0" aria-label="Supplier discount on the whole PO, in percent"
+                    className="h-7 w-16 text-xs text-right"
+                  />
+                  <span className="text-muted-foreground text-xs">%</span>
+                </div>
+                <span className="tabular-nums font-mono text-muted-foreground">{discAmt > 0 ? "−" : ""}{fmt(discAmt, currency)}</span>
+              </div>
               <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal</span>
                 <span className="tabular-nums font-mono">{fmt(subtotal, currency)}</span>

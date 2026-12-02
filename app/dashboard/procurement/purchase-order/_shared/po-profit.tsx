@@ -13,11 +13,12 @@ type ProfitItem = {
   description?: string | null;
   qty?: string | null;
   unitPrice?: string | null;
+  discountPct?: string | null;
   currency?: string | null;
   customerPoNo?: string | null;
 };
 
-export function PoProfit({ items, currency, salesOrderId, customerPoIds, organizationId, expenses, rates, onExpenses, onRates }: {
+export function PoProfit({ items, currency, salesOrderId, customerPoIds, organizationId, expenses, rates, onExpenses, onRates, supplierDiscountPct }: {
   items: ProfitItem[];
   currency: string;
   salesOrderId?: string | null;
@@ -25,6 +26,8 @@ export function PoProfit({ items, currency, salesOrderId, customerPoIds, organiz
   organizationId?: string;
   expenses: Expense[];
   rates: Rates;
+  /** the supplier's discount on the whole PO, in percent */
+  supplierDiscountPct?: string | null;
   /** absent: read only (a saved PO) */
   onExpenses?: (expenses: Expense[]) => void;
   onRates?: (rates: Rates) => void;
@@ -44,11 +47,11 @@ export function PoProfit({ items, currency, salesOrderId, customerPoIds, organiz
         const sold = fromCpo
           ? s?.cpo && s.cpo.currency === "MYR" ? Number(s.cpo.price) : null
           : s?.so ? Number(s.so.price) : s?.onSo ? 0 : null;
-        return { rowNo: i.rowNo, qty: i.qty, cost: i.unitPrice, currency: i.currency ?? currency, selling: sold };
+        return { rowNo: i.rowNo, qty: i.qty, cost: i.unitPrice, discountPct: i.discountPct, currency: i.currency ?? currency, selling: sold };
       })}
       source={salesOrderId ? "sales order" : "customer PO"}
       discountShare={context.discountShare} canSeeProfit={context.canSeeProfit} hasSalesOrder={!!salesOrderId || fromCpo}
-      expenses={expenses} rates={rates} onExpenses={onExpenses} onRates={onRates}
+      expenses={expenses} rates={rates} onExpenses={onExpenses} onRates={onRates} supplierDiscountPct={supplierDiscountPct}
     />
   );
 }

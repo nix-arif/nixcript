@@ -22,7 +22,7 @@ import {
   ArrowUpDownIcon, CheckIcon, TagIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CategoryFilter, CategoryTags, RecordCount, PO_STATS, StatCards, useListFilters } from "@/components/list-stat-filters";
+import { CategoryFilter, CategoryTags, RecordCount, poStatsFor, StatCards, useListFilters } from "@/components/list-stat-filters";
 import type { CategoryOption } from "@/server/document-category-chain";
 
 type SortKey = "date" | "poNo" | "supplier" | "amount";
@@ -114,9 +114,11 @@ interface Props {
   currentUserId: string;
   /** This company's categories, for the filter chips */
   categories?: CategoryOption[];
+  /** may see selling prices and costs together: the Gross profit card */
+  canSeeProfit?: boolean;
 }
 
-export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions, currentUserId, categories = [] }: Props) {
+export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions, currentUserId, categories = [], canSeeProfit = false }: Props) {
   const router = useRouter();
   // kept for the back button: coming back from a PO shows the list as it was left
   const [search, setSearch] = usePersistedState("spo-list:search", "");
@@ -130,7 +132,7 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
   // Only show real supplier POs (confirmed/fulfilled/cancelled)
   const poOnly = initialOrders.filter((o) => PO_STATUSES.has(o.status));
 
-  const f = useListFilters(poOnly, categories, PO_STATS, false, "spo-list");
+  const f = useListFilters(poOnly, categories, poStatsFor(canSeeProfit), false, "spo-list");
 
   const revs = useRevisions("po", initialOrders.map((x) => x.id)); // amended: Rev N by the number
   const filtered = sortOrders(f.inScope.filter((o) => {
