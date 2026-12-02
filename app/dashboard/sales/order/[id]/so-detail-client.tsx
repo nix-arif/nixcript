@@ -105,10 +105,13 @@ export function SalesOrderDetailClient({
   recallDrafts = [],
   deleteBlocker = null,
   cancelBlocker = null,
+  hasLinesToRequisition = true,
 }: {
   // Why Cancel isn't offered (live documents raised from it, or — for an
   // intercompany SO — the buyer's PO still live). Hidden when set.
   cancelBlocker?: string | null;
+  // False once its requisitions already ask for every line: no "Raise requisition" then
+  hasLinesToRequisition?: boolean;
   order: SalesOrderWithItems;
   linkedQuotations?: QuotationBasic[];
   linkedDos: { id: string; doNo: string; customerPoId: string | null; customerPoNo: string | null; status: string }[];
@@ -412,7 +415,7 @@ export function SalesOrderDetailClient({
                 <PrinterIcon className="w-3.5 h-3.5" /> PDF
               </Button>
             )}
-            {status === "confirmed" && can("purchase-requisition:create") && (
+            {status === "confirmed" && hasLinesToRequisition && can("purchase-requisition:create") && (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => router.push(`/dashboard/procurement/requisition/create?soId=${order.id}`)}>
                 <ShoppingCartIcon className="w-3.5 h-3.5" /> Raise Requisition
               </Button>
@@ -1338,7 +1341,7 @@ export function SalesOrderDetailClient({
               {/* Insufficient stock — narrow recovery actions */}
               {stockStatus === "insufficient" && (
                 <div className="flex gap-2">
-                  {can("purchase-requisition:create") && (
+                  {hasLinesToRequisition && can("purchase-requisition:create") && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -1372,7 +1375,7 @@ export function SalesOrderDetailClient({
                   <ShoppingCartIcon className="w-3.5 h-3.5" />
                   Purchase Requisitions
                 </h2>
-                {can("purchase-requisition:create") && (
+                {hasLinesToRequisition && can("purchase-requisition:create") && (
                   <button
                     onClick={() => router.push(`/dashboard/procurement/requisition/create?soId=${order.id}`)}
                     className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline"

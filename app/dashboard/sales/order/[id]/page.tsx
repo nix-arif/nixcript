@@ -2,7 +2,7 @@ import { requirePermission } from "@/lib/auth/require-permission";
 import { getSalesOrderDetail, getSalesOrderRecallPlan, getSalesOrderDeleteBlockers, getSalesOrderCancelBlocker } from "@/server/sales-order";
 import { getQuotationBasic, type QuotationBasic } from "@/server/quotation";
 import { getDeliveryOrdersBySoId, getSoItemDeliveredQtys } from "@/server/delivery-order";
-import { getPrsBySoId } from "@/server/purchase-requisition";
+import { getPrsBySoId, soHasLinesToRequisition } from "@/server/purchase-requisition";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { getOrganizationProfile } from "@/server/organization-profile";
 import { redirect } from "next/navigation";
@@ -29,7 +29,7 @@ export default async function SalesOrderDetailPage({ params, searchParams }: { p
     return [...ids];
   })();
 
-  const [linkedQuotations, linkedDos, linkedPrs, itemDeliveredQtys, recallPlan, deleteBlockers, cancelBlocker] = await Promise.all([
+  const [linkedQuotations, linkedDos, linkedPrs, itemDeliveredQtys, recallPlan, deleteBlockers, cancelBlocker, hasLinesToRequisition] = await Promise.all([
     Promise.all(allQuotationIds.map((qId) => getQuotationBasic(qId).catch(() => null))).then(
       (results) => results.filter((q): q is QuotationBasic => q !== null)
     ),
@@ -39,7 +39,9 @@ export default async function SalesOrderDetailPage({ params, searchParams }: { p
     order.status === "confirmed" ? getSalesOrderRecallPlan(id).catch(() => ({ blockers: ["couldn't check what was raised from it"], drafts: [] as string[] })) : Promise.resolve({ blockers: [] as string[], drafts: [] as string[] }),
     ["draft", "pending-do", "pending-pr", "cancelled"].includes(order.status) ? getSalesOrderDeleteBlockers([id]).catch(() => ({} as Record<string, string>)) : Promise.resolve({} as Record<string, string>),
     !["draft", "pending-do", "pending-pr", "fulfilled", "cancelled"].includes(order.status) ? getSalesOrderCancelBlocker(id).catch(() => null) : Promise.resolve(null),
+    // "Raise requisition" is offered only while something is left to request
+    order.status === "confirmed" ? soHasLinesToRequisition(id).catch(() => true) : Promise.resolve(true),
   ]);
 
-  return <SalesOrderDetailClient order={order} linkedQuotations={linkedQuotations} linkedDos={linkedDos} linkedPrs={linkedPrs} permissions={permissions} currentUserId={session.user.id} draftRedirected={draft === "1"} itemDeliveredQtys={itemDeliveredQtys} businessType={profile?.businessType ?? "trading"} recallBlockers={recallPlan.blockers} recallDrafts={recallPlan.drafts} deleteBlocker={deleteBlockers[id] ?? null} cancelBlocker={cancelBlocker} />;
+  return <SalesOrderDetailClient order={order} linkedQuotations={linkedQuotations} linkedDos={linkedDos} linkedPrs={linkedPrs} permissions={permissions} currentUserId={session.user.id} draftRedirected={draft === "1"} itemDeliveredQtys={itemDeliveredQtys} businessType={profile?.businessType ?? "trading"} recallBlockers={recallPlan.blockers} recallDrafts={recallPlan.drafts} deleteBlocker={deleteBlockers[id] ?? null} cancelBlocker={cancelBlocker} hasLinesToRequisition={hasLinesToRequisition} />;
 }

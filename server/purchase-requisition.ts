@@ -295,6 +295,21 @@ export async function getPrsBySoId(soId: string): Promise<PrListRow[]> {
   return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0 }));
 }
 
+// Whether the sales order still has something to request: a line its active requisitions don't fully ask for.
+// The same test the "Raise requisition" form uses to decide which lines to offer.
+export async function soHasLinesToRequisition(soId: string): Promise<boolean> {
+  const { orgId } = await requireAccess("purchase-requisition:read");
+  const items = await db
+    .select({ id: salesOrderItem.id, productCode: salesOrderItem.productCode, description: salesOrderItem.description, qty: salesOrderItem.qty, setGroupId: salesOrderItem.setGroupId, setQty: salesOrderItem.setQty, prExcluded: salesOrderItem.prExcluded })
+    .from(salesOrderItem)
+    .innerJoin(salesOrder, eq(salesOrder.id, salesOrderItem.salesOrderId))
+    .where(and(eq(salesOrderItem.salesOrderId, soId), eq(salesOrder.organizationId, orgId)));
+  const live = items.filter((i) => !i.prExcluded && (i.description || i.productCode));
+  if (live.length === 0) return false;
+  const remaining = remainingPerLine(live, (await prCoveredQty(orgId, [soId])).get(soId));
+  return live.some((i) => (remaining.get(i.id) ?? 0) > 1e-9);
+}
+
 // ── Mutations ──────────────────────────────────────────────────────────────
 
 export async function createPurchaseRequisition(input: CreatePrInput): Promise<PrRow> {
