@@ -937,6 +937,8 @@ export async function maybeCreateIntercompanySalesOrder(poId: string): Promise<v
           setGroupLabel: item.setGroupLabel ?? undefined,
           // a CPO line is per set, and the PO's are totals: so one set
           setQty: item.setGroupId ? "1" : undefined,
+          // the description as the buyer's PO has it: the customer PO here is that PO
+          cpoDescription: item.description ?? undefined,
         })),
         amount: po.grandTotal ?? "0",
         currency: po.currency ?? "MYR",
@@ -954,6 +956,7 @@ export async function maybeCreateIntercompanySalesOrder(poId: string): Promise<v
       customerPoNo: cpo.customerPoNo,
       deliveryDate: po.expectedDeliveryDate ?? undefined,
       deliveryAddress: po.deliveryAddress ?? undefined,
+      customerPoLinks: [{ customerPoId: cpo.id, customerPoNo: cpo.customerPoNo }],
       sourceOrganizationId: callerOrgId,
       sourcePurchaseOrderId: poId,
       // the PO's own totals: the SO's lines carry the same prices
@@ -981,6 +984,15 @@ export async function maybeCreateIntercompanySalesOrder(poId: string): Promise<v
         privateLabelSource: item.privateLabelSource === "auto" || item.privateLabelSource === "user" ? item.privateLabelSource : undefined,
         isAdditional: item.isAdditional ?? undefined,
         editedBy: item.editedBy ?? undefined,
+        // as a sales order made from a customer PO: where each field came from, and the customer PO it is on
+        cpoDescription: item.description ?? undefined,
+        sourceCustomerPoId: cpo.id,
+        sourceCustomerPoNo: cpo.customerPoNo,
+        codeSource: ["cpo"] as Array<"cpo">,
+        qtySource: ["cpo"] as Array<"cpo">,
+        uomSource: "cpo",
+        unitPriceSource: "cpo",
+        discountSource: "cpo",
       })),
     });
 
