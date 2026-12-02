@@ -316,6 +316,9 @@ interface Props {
   canDelete?: boolean;
 }
 
+// A saved line with no source of its own is taken to come from its customer PO; a row added on the order never did
+const fromCpo = (i: { sourceCustomerPoId?: string | null; isAdditional?: boolean | null }) => !!i.sourceCustomerPoId && i.isAdditional !== true;
+
 export function EditSalesOrderClient({ order, members, currentUserName, openCpos = [], updateFn = updateSalesOrder, detailHref, businessType = "trading", canDelete = false }: Props) {
   const router = useRouter();
   const backHref = detailHref ?? `/dashboard/sales/order/${order.id}`;
@@ -506,25 +509,25 @@ export function EditSalesOrderClient({ order, members, currentUserName, openCpos
           customerOrganizationId: (i as any).customerOrganizationId ?? "",
           _descriptionSource: (() => {
             const s = (i as any).descriptionSource;
-            if (!s) return (i as any).sourceCustomerPoId ? ["cpo" as const] : null;
+            if (!s) return fromCpo(i) ? ["cpo" as const] : null;
             if (Array.isArray(s)) return s as Array<"quote" | "catalog" | "user" | "cpo" | "so">;
             return [s as "quote" | "catalog" | "user" | "cpo" | "so"];
           })(),
           _codeSource: (() => {
-            const s = (i as any).codeSource ?? ((i as any).sourceCustomerPoId ? "cpo" : null);
+            const s = (i as any).codeSource ?? (fromCpo(i) ? "cpo" : null);
             if (!s) return null;
             if (Array.isArray(s)) return s as Array<"cpo" | "quotation" | "user" | "so">;
             return [s as "cpo" | "quotation" | "user" | "so"];
           })(),
           _qtySource: (() => {
-            const s = (i as any).qtySource ?? ((i as any).sourceCustomerPoId ? "cpo" : null);
+            const s = (i as any).qtySource ?? (fromCpo(i) ? "cpo" : null);
             if (!s) return null;
             if (Array.isArray(s)) return s as Array<"cpo" | "quotation" | "user" | "so">;
             return [s as "cpo" | "quotation" | "user" | "so"];
           })(),
-          _uomSource: (i as any).uomSource ?? ((i as any).sourceCustomerPoId ? "cpo" : null),
-          _unitPriceSource: (i as any).unitPriceSource ?? ((i as any).sourceCustomerPoId ? "cpo" : null),
-          _discountSource: (i as any).discountSource ?? ((i as any).sourceCustomerPoId ? "cpo" : null),
+          _uomSource: (i as any).uomSource ?? (fromCpo(i) ? "cpo" : null),
+          _unitPriceSource: (i as any).unitPriceSource ?? (fromCpo(i) ? "cpo" : null),
+          _discountSource: (i as any).discountSource ?? (fromCpo(i) ? "cpo" : null),
           _editedBy: (i as any).editedBy ?? null,
           _soEditedBy: (i as any).soEditedBy ?? null,
           _isAdditional: (i as any).isAdditional === true,
