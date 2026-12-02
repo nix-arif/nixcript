@@ -22,7 +22,7 @@ import { authClient } from "@/lib/auth-client";
 import { Spinner } from "./ui/spinner";
 import { useRouter } from "next/navigation";
 import { useAppStore } from "@/lib/store/use-app-store";
-import { setTabOrg } from "@/lib/tab-org";
+import { setTabOrg, markOrgSwitch } from "@/lib/tab-org";
 
 const ORG_COLORS = [
   "bg-blue-500",
@@ -163,6 +163,7 @@ export function OrganizationSwitcher() {
     fetchPermissions(organizationId);
     setOrgSwitching(true);
     setTabOrg(organizationId); // this tab now works in the new company; other tabs keep theirs
+    markOrgSwitch(); // a record of the old company is "not found" here: the 404 page then goes to its list quietly
 
     authClient.organization.setActive({ organizationId }).then(() => {
       // After setActive, the proxy's atomListeners automatically toggle $activeOrgSignal

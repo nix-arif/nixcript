@@ -23,3 +23,22 @@ export function setTabOrg(id: string) {
 // Fired on window once this tab has put the session back to its company, for
 // widgets that fetch by themselves (not via router.refresh) to fetch again.
 export const TAB_ORG_RESTORED = "tab-org-restored";
+
+// Set when the user switches company, so that a record page that doesn't exist in the new company can say so
+// (and go to its list) instead of reporting a missing page. Good for a few seconds.
+const SWITCHED = "nx_org_switched_at";
+
+export function markOrgSwitch() {
+  try { sessionStorage.setItem(SWITCHED, String(Date.now())); } catch { /* ignore */ }
+}
+
+/** True once after a switch (within 20 s), then false */
+export function takeOrgSwitch(): boolean {
+  try {
+    const at = Number(sessionStorage.getItem(SWITCHED));
+    sessionStorage.removeItem(SWITCHED);
+    return Number.isFinite(at) && at > 0 && Date.now() - at < 20_000;
+  } catch {
+    return false;
+  }
+}

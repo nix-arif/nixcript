@@ -4,11 +4,12 @@
 // an address that is wrong, the list it would have been in (the longest sidebar page that is part of the address),
 // else the dashboard home; outside the dashboard, the home page.
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { navConfig } from "@/lib/nav";
+import { takeOrgSwitch } from "@/lib/tab-org";
 
 const NAV_URLS = [...new Set(navConfig.flatMap((g) => [g.url, ...g.items.map((i) => i.url)]).filter((u) => u.startsWith("/dashboard")))];
 
@@ -27,12 +28,25 @@ export function RedirectNotFound() {
   const target = fallbackFor(path);
   // never to itself: a missing home page would otherwise loop
   const loops = target === path;
+  // arriving here right after switching company: the record belongs to the other company
+  const [switched, setSwitched] = useState(false);
+  const checked = useRef(false);
 
   useEffect(() => {
     if (loops) return;
-    toast.error("That page or record wasn't found, so you were taken here.", { id: "not-found" });
+    if (!checked.current) {
+      checked.current = true;
+      const fromSwitch = takeOrgSwitch();
+      setSwitched(fromSwitch);
+      toast[fromSwitch ? "info" : "error"](
+        fromSwitch ? "That record belongs to the other company, so you were taken to the list." : "That page or record wasn't found, so you were taken here.",
+        { id: "not-found" },
+      );
+    }
     router.replace(target);
   }, [target, loops, router]);
+
+  if (switched) return <main className="flex min-h-[60vh] items-center justify-center p-6 text-sm text-muted-foreground">Switching company…</main>;
 
   return (
     <main className="flex min-h-[60vh] flex-col items-center justify-center gap-2 p-6 text-center">
