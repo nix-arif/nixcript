@@ -2331,19 +2331,32 @@ export async function reconfirmPurchaseOrder(id: string): Promise<void> {
   const po = await getPoForWorkflow(id, orgId);
   if (po.status !== "draft") throw new Error("Only draft purchase orders can be re-confirmed");
   await assertSelfActionAllowed(orgId, "purchase-order:approve", po.createdBy, userId, "re-confirm");
-  await db.update(purchaseOrder).set({ status: "confirmed" }).where(eq(purchaseOrder.id, id));
+
+  // A PO that was never issued still has its draft reference. Re-confirming it is issuing it: it gets its number
+  // (a sibling company's sales order takes the PO number as its customer PO number, so a draft reference must not
+  // go out), its approval is recorded and its requisition's lines are linked, as when it is confirmed or approved.
+  const neverIssued = isDraftRef(po.poNo);
+  const poNo = neverIssued ? await generatePoNo(orgId) : po.poNo;
+  await db
+    .update(purchaseOrder)
+    .set({ status: "confirmed", ...(neverIssued ? { poNo, ...(po.purchaseRequisitionId ? { approvedBy: userId, approvedAt: new Date() } : {}) } : {}) })
+    .where(eq(purchaseOrder.id, id));
+  if (neverIssued && poNo && po.purchaseRequisitionId) {
+    const items = await db.select({ productCode: purchaseOrderItem.productCode }).from(purchaseOrderItem).where(eq(purchaseOrderItem.purchaseOrderId, id));
+    await linkPrItemsToPo(orgId, po.purchaseRequisitionId, id, poNo, items.map((i) => i.productCode));
+  }
   await maybeCreateIntercompanySalesOrder(id);
 
   revalidatePath(`/dashboard/procurement/purchase-order/${id}`);
   revalidatePath("/dashboard/procurement/purchase-order");
 
-  const docRef = po.poNo ?? po.prNo ?? id;
+  const docRef = poNo ?? po.prNo ?? id;
   createNotification({
     organizationId: orgId,
     userId: po.createdBy,
     type: "po:approved",
-    title: `PO ${docRef} re-confirmed`,
-    body: `Purchase order ${docRef} has been re-confirmed by ${session.user.name}.`,
+    title: `PO ${docRef} ${neverIssued ? "issued" : "re-confirmed"}`,
+    body: `Purchase order ${docRef} has been ${neverIssued ? "issued" : "re-confirmed"} by ${session.user.name}.`,
     link: `/dashboard/procurement/purchase-order/${po.id}`,
   }).catch(console.error);
 }

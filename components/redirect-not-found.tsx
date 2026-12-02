@@ -11,7 +11,9 @@ import { toast } from "sonner";
 import { navConfig } from "@/lib/nav";
 import { takeOrgSwitch } from "@/lib/tab-org";
 
-const NAV_URLS = [...new Set(navConfig.flatMap((g) => [g.url, ...g.items.map((i) => i.url)]).filter((u) => u.startsWith("/dashboard")))];
+// lists that have records but no sidebar entry of their own
+const EXTRA_LISTS = ["/dashboard/sales/consignment"];
+const NAV_URLS = [...new Set([...navConfig.flatMap((g) => [g.url, ...g.items.map((i) => i.url)]), ...EXTRA_LISTS].filter((u) => u.startsWith("/dashboard")))];
 
 /** Where to send someone who landed on `path`, which doesn't exist */
 export function fallbackFor(path: string): string {
