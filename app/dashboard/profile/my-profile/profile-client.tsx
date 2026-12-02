@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { upsertProfile, uploadBankBook } from "@/server/profile";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
+import { ActiveSessionsCard } from "@/components/active-sessions-card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -984,6 +985,8 @@ export function ProfileClient({ user, initialProfile }: Props) {
           </div>
         </div>
       </form>
+
+      <ActiveSessionsCard />
 
       {/* ── PDPA dialog ──────────────────────────────────────────────── */}
       <Dialog open={showPdpa} onOpenChange={setShowPdpa}>
