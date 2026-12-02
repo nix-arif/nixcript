@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { LaptopIcon, SmartphoneIcon, LogOutIcon, ShieldAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { getMySessions, signOutOtherSessions } from "@/server/sessions";
 
 type Row = { id: string; token: string; ipAddress?: string | null; location?: string | null; userAgent?: string | null; createdAt: Date | string; updatedAt: Date | string };
 
@@ -33,14 +34,10 @@ export function ActiveSessionsCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
-  const load = useCallback(() => Promise.all([authClient.listSessions(), authClient.getSession()]).then(([list, mine]) => {
-    if (list.error) { toast.error(list.error.message ?? "Could not load sessions"); setRows([]); return; }
-    const me = (mine.data?.session ?? null) as Row | null;
-    const all = [...(list.data as Row[])];
-    if (me && !all.some((r) => r.id === me.id)) all.push(me); // the list can leave this very session out
-    setCurrentId(me?.id ?? null);
-    setRows(all.sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)));
-  }), []);
+  const load = useCallback(() => getMySessions().then((res) => {
+    setCurrentId(res.currentId);
+    setRows(res.sessions);
+  }).catch(() => { toast.error("Could not load sessions"); setRows([]); }), []);
   useEffect(() => { void load(); }, [load]);
 
   async function signOut(row: Row) {
@@ -55,9 +52,9 @@ export function ActiveSessionsCard() {
   async function signOutOthers() {
     if (!confirm("Sign out every other device? This browser stays signed in.")) return;
     setBusy("others");
-    const res = await authClient.revokeOtherSessions();
+    const res = await signOutOtherSessions();
     setBusy(null);
-    if (res.error) return toast.error(res.error.message ?? "Could not sign the others out");
+    if (!res.ok) return toast.error(res.error);
     toast.success("Signed out of all other devices");
     void load();
   }
@@ -100,7 +97,7 @@ export function ActiveSessionsCard() {
                     {isCurrent && <span className="rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[10px] font-medium text-green-700 dark:border-green-800 dark:bg-green-900/20 dark:text-green-400">This device</span>}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {r.location ? `${r.location} · ` : ""}{r.ipAddress ? `IP ${r.ipAddress} · ` : ""}Signed in {new Date(r.createdAt).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} · Last active {ago(r.updatedAt)}
+                    {r.location ? `${r.location} (approx.) · ` : ""}{r.ipAddress ? `IP ${r.ipAddress} · ` : ""}Signed in {new Date(r.createdAt).toLocaleString("en-MY", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} · Last active {ago(r.updatedAt)}
                   </p>
                 </div>
                 {!isCurrent && (

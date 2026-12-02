@@ -21,15 +21,23 @@ const baseUrl = isProduction
   ? process.env.APP_DOMAIN
   : process.env.BETTER_AUTH_URL;
 
-// "Kuala Lumpur, Malaysia" from the geo headers Vercel adds to each request; null off Vercel (local development)
+// Malaysia's states by the ISO 3166-2 code Vercel sends as the region
+const MY_STATES: Record<string, string> = {
+  "01": "Johor", "02": "Kedah", "03": "Kelantan", "04": "Melaka", "05": "Negeri Sembilan", "06": "Pahang", "07": "Pulau Pinang", "08": "Perak",
+  "09": "Perlis", "10": "Selangor", "11": "Terengganu", "12": "Sabah", "13": "Sarawak", "14": "Kuala Lumpur", "15": "Labuan", "16": "Putrajaya",
+};
+
+// "Selangor, Malaysia" from the geo headers Vercel adds to each request; null off Vercel (local development).
+// The state, not the city: an IP address places a visitor roughly, and its city is often the provider's hub. Where the
+// state isn't known by name, the country alone.
 function locationFrom(headers?: Headers | null): string | null {
   if (!headers) return null;
-  const city = headers.get("x-vercel-ip-city");
-  const code = headers.get("x-vercel-ip-country");
-  const decode = (v: string) => { try { return decodeURIComponent(v); } catch { return v; } };
-  let country: string | null = null;
-  if (code) { try { country = new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase()) ?? code; } catch { country = code; } }
-  return [city ? decode(city) : null, country].filter(Boolean).join(", ") || null;
+  const code = headers.get("x-vercel-ip-country")?.toUpperCase();
+  if (!code) return null;
+  let country = code;
+  try { country = new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code; } catch { /* keep the code */ }
+  const state = code === "MY" ? MY_STATES[headers.get("x-vercel-ip-country-region") ?? ""] : undefined;
+  return [state, country].filter(Boolean).join(", ");
 }
 
 export const auth = betterAuth({
