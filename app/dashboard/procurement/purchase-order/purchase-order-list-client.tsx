@@ -149,6 +149,7 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
       o.itemCustomers.some((c) =>
         c.name.toLowerCase().includes(s) || c.organization?.toLowerCase().includes(s),
       ) ||
+      o.setGroupLabels.some((set) => set.toLowerCase().includes(s)) ||
       f.searchCats(o, s)
     );
   }), sort);
@@ -177,7 +178,7 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by PO no., supplier, customer, status, category..."
+            placeholder="Search by PO no., supplier, customer, set name, status, category..."
             className="pl-9 h-9 text-sm"
           />
           {search && (
