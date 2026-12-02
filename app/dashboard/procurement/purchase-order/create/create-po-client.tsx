@@ -1189,34 +1189,34 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
         <section className="border border-border rounded-xl p-4">
           <h2 className="text-sm font-semibold mb-3">Pricing</h2>
           <div className="flex justify-end">
-            <div className="w-64 space-y-2 text-sm">
+            <div className="w-full max-w-sm space-y-2 text-sm">
               <div className="flex justify-between text-muted-foreground">
                 <span>Items total</span>
-                <span className="tabular-nums font-mono">{fmt(gross, currency)}</span>
+                <span className="whitespace-nowrap tabular-nums font-mono">{fmt(gross, currency)}</span>
               </div>
               <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground shrink-0" title="The supplier's discount on the whole PO, after the lines' own">Supplier discount</span>
+                <span className="mr-auto text-muted-foreground shrink-0" title="The supplier's discount on the whole PO, after the lines' own">Supplier discount</span>
                 <div className="flex items-center gap-1">
                   <DiscountInput
                     pct={discountPct} amt={discountAmt} currency={currency}
                     onChange={(d) => { setDiscountPct(d.pct); setDiscountAmt(d.amt); }}
                     label="Supplier discount on the whole PO"
-                    className="w-28"
+                    className="w-24"
                   />
                 </div>
-                <span className="tabular-nums font-mono text-muted-foreground">{discAmt > 0 ? "−" : ""}{fmt(discAmt, currency)}</span>
+                <span className="w-28 shrink-0 whitespace-nowrap text-right tabular-nums font-mono text-muted-foreground">{discAmt > 0 ? "−" : ""}{fmt(discAmt, currency)}</span>
               </div>
               <div className="flex justify-between text-muted-foreground">
                 <span>Subtotal</span>
-                <span className="tabular-nums font-mono">{fmt(subtotal, currency)}</span>
+                <span className="whitespace-nowrap tabular-nums font-mono">{fmt(subtotal, currency)}</span>
               </div>
               <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground shrink-0">SST</span>
+                <span className="mr-auto text-muted-foreground shrink-0">SST</span>
                 <div className="flex items-center gap-1">
                   <Input value={sstPct} onChange={(e) => setSstPct(e.target.value)} className="h-7 w-16 text-xs text-right" />
                   <span className="text-muted-foreground text-xs">%</span>
                 </div>
-                <span className="tabular-nums font-mono text-muted-foreground">{fmt(sstAmt, currency)}</span>
+                <span className="w-28 shrink-0 whitespace-nowrap text-right tabular-nums font-mono text-muted-foreground">{fmt(sstAmt, currency)}</span>
               </div>
               <div className="flex justify-between font-semibold border-t border-border pt-2">
                 <span>Grand total</span>
