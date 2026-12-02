@@ -19,9 +19,17 @@ const nextConfig: NextConfig = {
   },
   // Old public links to the manuals → the signed-in-only addresses
   async redirects() {
-    return ["claim", "leave", "consignment"].map((m) => ({
-      source: `/${m}-manual.html`, destination: `/manuals/${m}`, permanent: true,
-    }));
+    return [
+      ...["claim", "leave", "consignment"].map((m) => ({
+        source: `/${m}-manual.html`, destination: `/manuals/${m}`, permanent: true,
+      })),
+      // the sign-in pages are under /auth; the addresses people guess go there instead of a 404
+      ...[
+        ["login", "login"], ["signin", "login"], ["sign-in", "login"], ["log-in", "login"],
+        ["register", "register"], ["signup", "register"], ["sign-up", "register"],
+        ["forgot-password", "forgot-password"], ["reset-password", "reset-password"],
+      ].map(([from, to]) => ({ source: `/${from}`, destination: `/auth/${to}`, permanent: false })),
+    ];
   },
   allowedDevOrigins: [
     "192.168.0.*",
