@@ -251,7 +251,7 @@ export function Warrant2026Client({
               Refresh
             </Button>
             <Button variant="outline" size="sm" asChild>
-              <a href={sheetUrl} target="_blank" rel="noopener noreferrer">
+              <a href={sheetUrl ?? undefined} target="_blank" rel="noopener noreferrer">
                 <ExternalLinkIcon className="h-4 w-4 mr-1.5" />
                 Open in Google Sheets
               </a>

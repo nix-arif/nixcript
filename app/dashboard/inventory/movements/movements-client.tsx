@@ -123,7 +123,7 @@ export function MovementsClient({ movements, warehouses, permissions, isOwner, l
   // initial rep balances during rollout — remove MOVEMENT_TYPE.OPENING from
   // this list once that transition is done, so field stock goes back to
   // being replenished only via Transfer (an auditable warehouse origin).
-  const FIELD_RESTRICTED = [MOVEMENT_TYPE.STOCK_IN];
+  const FIELD_RESTRICTED: string[] = [MOVEMENT_TYPE.STOCK_IN];
   // Opened from Stock Overview's "Adjust quantity": that location and item, as an Adjustment
   const [adjOpen, setAdjOpen] = useState(!!prefill);
   const [adjProductId, setAdjProductId] = useState(prefill?.productId ?? "");

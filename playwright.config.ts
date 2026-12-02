@@ -13,7 +13,7 @@ export default defineConfig({
     baseURL: "http://localhost:3000",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
-    slowMo: 500,
+    launchOptions: { slowMo: 500 },
   },
   projects: [
     // ── Setup: login and save sessions ──────────────────────────────────────
