@@ -7,6 +7,7 @@ import { PoTrailHover } from "../po-trail-hover";
 import { PackingListBadges } from "../_shared/packing-list-badges";
 import { ReceivedBadge } from "../_shared/received-badge";
 import { useState } from "react";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { getPurchaseOrdersCentralized, type CentralizedPurchaseOrder } from "@/server/purchase-order";
@@ -99,20 +100,21 @@ export function CentralizedPurchaseOrderClient({ initialPos, initialSort = null,
   // Server data re-sent (live refresh / router.refresh): show it
   const [seenInitialPos, setSeenInitialPos] = useState(initialPos);
   if (initialPos !== seenInitialPos) { setSeenInitialPos(initialPos); setPos(initialPos); }
-  const [search, setSearch] = useState("");
+  // search, company and filters are kept for the back button; the sort has its own cookie
+  const [search, setSearch] = usePersistedState("spo-central:search", "");
   const [sort, setSortState] = useState<SortOption>(() => sortFromCookie(initialSort));
   const setSort = (opt: SortOption) => {
     setSortState(opt);
     if (sortCookie) rememberSort(sortCookie, opt);
   };
-  const [orgFilter, setOrgFilter] = useState<string | null>(null);
+  const [orgFilter, setOrgFilter] = usePersistedState<string | null>("spo-central:org", null);
   const [refreshing, setRefreshing] = useState(false);
 
   const orgs = [...new Set(pos.map((p) => p.organizationName))].sort();
 
   // the stat cards count the company chosen (and the categories chosen)
   const inOrg = orgFilter ? pos.filter((p) => p.organizationName === orgFilter) : pos;
-  const f = useListFilters(inOrg, categories, PO_STATS_CENTRAL, true);
+  const f = useListFilters(inOrg, categories, PO_STATS_CENTRAL, true, "spo-central");
 
   const revs = useRevisions("po", pos.map((x) => x.id)); // amended: Rev N by the number
   const filtered = sortOrders(f.inScope.filter((p) => {

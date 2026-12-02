@@ -1050,6 +1050,31 @@ export function PurchaseOrderDetailClient({
                 </div>
               </div>
             )}
+            {order.intercompany && (
+              <div className="flex items-start gap-2">
+                <BuildingIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[10px] text-muted-foreground">Intercompany</p>
+                  <p className="text-xs">
+                    <span className="font-medium">{order.intercompany.issuedBy}</span>
+                    <span className="text-muted-foreground"> → </span>
+                    <span className="font-medium">{order.intercompany.suppliedBy}</span>
+                  </p>
+                  {order.intercompany.customers.length > 0 && (
+                    <ul className="mt-1 space-y-1">
+                      {order.intercompany.customers.map((c, i) => (
+                        <li key={i} className="text-xs">
+                          <span className="text-muted-foreground">Customer: </span>
+                          <span className="font-medium">{c.name ?? "—"}</span>
+                          {c.organization && <span className="text-muted-foreground"> · {c.organization}</span>}
+                          {c.customerPoNos.length > 0 && <span className="ml-1 font-mono text-[11px] text-muted-foreground">({c.customerPoNos.join(", ")})</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
             {order.customerPos.length > 0 && (
               <div className="flex items-start gap-2">
                 <PackageIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />

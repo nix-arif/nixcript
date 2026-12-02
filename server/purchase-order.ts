@@ -840,6 +840,13 @@ export type PurchaseOrderWithItems = PurchaseOrderRow & {
   goodsReceipts: GoodsReceiptSummary[];
   pendingReturnQty: number;
   pendingRepairQty: number;
+  /** Set on an intercompany PO (its supplier is another company of the same owner): who raised it, who supplies it, and the customers behind it */
+  intercompany: IntercompanyOrigin | null;
+};
+export type IntercompanyOrigin = {
+  issuedBy: string;
+  suppliedBy: string;
+  customers: { name: string | null; organization: string | null; customerPoNos: string[] }[];
 };
 export type PurchaseOrderListRow = PurchaseOrderRow & {
   createdByName: string | null;
@@ -1174,6 +1181,31 @@ export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
   }));
 }
 
+// The intercompany view of a PO, or null for an ordinary one: the company that raised it, the sibling company
+// that supplies it, and each customer (with their organization and customer PO) the lines are for.
+async function intercompanyOrigin(
+  po: { organizationId: string; supplierId: string | null },
+  items: { customerName: string | null; customerOrganization: string | null; customerPoNo: string | null }[],
+): Promise<IntercompanyOrigin | null> {
+  if (!po.supplierId) return null;
+  const [sup] = await db.select({ linked: supplier.linkedOrganizationId }).from(supplier).where(eq(supplier.id, po.supplierId));
+  if (!sup?.linked) return null;
+  if (!(await getOwnerOrgIds(po.organizationId)).includes(sup.linked)) return null;
+  const orgs = await db.select({ id: organization.id, name: organization.name }).from(organization).where(inArray(organization.id, [po.organizationId, sup.linked]));
+  const nameOf = (id: string) => orgs.find((o) => o.id === id)?.name ?? "—";
+  const customers: IntercompanyOrigin["customers"] = [];
+  for (const i of items) {
+    const name = i.customerName?.trim() || null;
+    const org = i.customerOrganization?.trim() || null;
+    if (!name && !org) continue;
+    let c = customers.find((x) => x.name === name && x.organization === org);
+    if (!c) customers.push((c = { name, organization: org, customerPoNos: [] }));
+    const cpo = i.customerPoNo?.trim();
+    if (cpo && !c.customerPoNos.includes(cpo)) c.customerPoNos.push(cpo);
+  }
+  return { issuedBy: nameOf(po.organizationId), suppliedBy: nameOf(sup.linked), customers };
+}
+
 export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderWithItems | null> {
   const { orgId } = await requireAccess("purchase-order:read");
 
@@ -1222,6 +1254,7 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
     goodsReceipts: grs,
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
+    intercompany: await intercompanyOrigin(po, items),
   };
 }
 
@@ -1370,6 +1403,7 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
     businessType: businessType ?? "trading",
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
+    intercompany: await intercompanyOrigin(po, items),
   };
 }
 
