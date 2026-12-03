@@ -41,6 +41,8 @@ import {
 import { cn } from "@/lib/utils";
 import { useCatalogImageSrc } from "../_shared/po-item-fields";
 import { PoProfit } from "../_shared/po-profit";
+import { PackingListBadges } from "../_shared/packing-list-badges";
+import { ReceivedBadge } from "../_shared/received-badge";
 
 // lookupCode is the design code for an OEM item (falls back to productCode)
 // — see useCatalogImageSrc in the shared module, which also owns the
@@ -353,6 +355,9 @@ export function PurchaseOrderDetailClient({
     }
   }
   // a supplier discount on any line shows its column
+  // ordered and accepted-so-far quantities across the lines (a line never counts more received than ordered)
+  const totalOrdered = order.items.reduce((n, i) => n + (parseFloat(i.qty ?? "0") || 0), 0);
+  const totalReceived = order.items.reduce((n, i) => n + Math.min(i.acceptedQty, parseFloat(i.qty ?? "0") || 0), 0);
   const hasDiscount = order.items.some((i) => discountText({ pct: i.discountPct, amt: i.discountAmt }) !== "");
   // Click-to-highlight on an item row — each row toggles independently, so
   // any number can be highlighted at once. Purely a viewing aid, kept in
@@ -1136,9 +1141,42 @@ export function PurchaseOrderDetailClient({
               <PackageIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
               <div>
                 <p className="text-[10px] text-muted-foreground">Items</p>
-                <p className="text-xs">{order.items.length} line{order.items.length !== 1 ? "s" : ""}</p>
+                <p className="text-xs">{order.items.length} line{order.items.length !== 1 ? "s" : ""} · {totalOrdered.toLocaleString("en-MY", { maximumFractionDigits: 2 })} ordered</p>
               </div>
             </div>
+            {["submitted", "confirmed", "fulfilled"].includes(order.status) && totalOrdered > 0 && (
+              <div className="flex items-start gap-2">
+                <TruckIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-[10px] text-muted-foreground">Received</p>
+                  <ReceivedBadge status={order.status} pct={Math.round((totalReceived / totalOrdered) * 100)} />
+                  <p className="text-xs tabular-nums">
+                    {totalReceived.toLocaleString("en-MY", { maximumFractionDigits: 2 })} of {totalOrdered.toLocaleString("en-MY", { maximumFractionDigits: 2 })}
+                    {totalOrdered - totalReceived > 0 && <span className="text-muted-foreground"> · {(totalOrdered - totalReceived).toLocaleString("en-MY", { maximumFractionDigits: 2 })} outstanding</span>}
+                  </p>
+                </div>
+              </div>
+            )}
+            {order.packingLists.length > 0 && (
+              <div className="flex items-start gap-2">
+                <PackageIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-[10px] text-muted-foreground">Packing lists</p>
+                  <div className="flex flex-wrap gap-1 mt-0.5">
+                    <PackingListBadges lists={order.packingLists} basePath={organizationName ? "/dashboard/procurement/packing-list/centralized" : "/dashboard/procurement/packing-list"} />
+                  </div>
+                </div>
+              </div>
+            )}
+            {order.deliveryAddress && (
+              <div className="flex items-start gap-2">
+                <BuildingIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[10px] text-muted-foreground">Ship to</p>
+                  <p className="text-xs whitespace-pre-wrap">{order.deliveryAddress}</p>
+                </div>
+              </div>
+            )}
             {order.salesOrderNo && (
               <div className="flex items-start gap-2">
                 <LinkIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
@@ -1223,7 +1261,16 @@ export function PurchaseOrderDetailClient({
                   <CheckIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
                   <div>
                     <p className="text-[10px] text-muted-foreground">Approved</p>
-                    <p className="text-xs">{fmtDate(order.approvedAt)}</p>
+                    <p className="text-xs">{fmtDate(order.approvedAt)}{order.approvedByName && ` · ${order.approvedByName}`}</p>
+                  </div>
+                </div>
+              )}
+              {order.updatedAt && new Date(order.updatedAt).getTime() - new Date(order.createdAt).getTime() > 60_000 && (
+                <div className="flex items-start gap-2">
+                  <CalendarIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-[10px] text-muted-foreground">Last updated</p>
+                    <p className="text-xs">{fmtDate(order.updatedAt)}</p>
                   </div>
                 </div>
               )}

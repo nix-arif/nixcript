@@ -906,6 +906,9 @@ export type PurchaseOrderWithItems = PurchaseOrderRow & {
   salesOrderNo: string | null;
   customerPos: PurchaseOrderCustomerPoRow[];
   goodsReceipts: GoodsReceiptSummary[];
+  /** Packing lists (not cancelled) that carry lines of this PO */
+  packingLists: { id: string; packingListNo: string; supplierRefNo: string | null; status: string }[];
+  approvedByName: string | null;
   pendingReturnQty: number;
   pendingRepairQty: number;
   /** Set on an intercompany PO (its supplier is another company of the same owner): who raised it, who supplies it, and the customers behind it */
@@ -1388,6 +1391,10 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
   );
 
   const pendingByPo = await getPendingReturnRepairByPo([id]);
+  const [packingListsByPo, approver] = await Promise.all([
+    getPackingListsByPo([id]),
+    po.approvedBy ? db.select({ name: user.name }).from(user).where(eq(user.id, po.approvedBy)) : Promise.resolve([]),
+  ]);
 
   return {
     ...po,
@@ -1396,6 +1403,8 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
+    packingLists: packingListsByPo.get(id) ?? [],
+    approvedByName: approver[0]?.name ?? null,
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
     intercompany: await intercompanyOrigin(po, items),
@@ -1558,6 +1567,10 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
   const callerPerms = await getUserPermissions(userId, orgId);
   const canEdit = await canEditPoAcrossOrgs(userId, po.organizationId, po.createdBy, orgId, callerPerms);
   const pendingByPo = await getPendingReturnRepairByPo([id]);
+  const [packingListsByPo, approver] = await Promise.all([
+    getPackingListsByPo([id]),
+    po.approvedBy ? db.select({ name: user.name }).from(user).where(eq(user.id, po.approvedBy)) : Promise.resolve([]),
+  ]);
 
   return {
     ...po,
@@ -1566,6 +1579,8 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
+    packingLists: packingListsByPo.get(id) ?? [],
+    approvedByName: approver[0]?.name ?? null,
     organizationName,
     canEdit,
     businessType: businessType ?? "trading",
