@@ -32,6 +32,8 @@ import {
   customerCompany,
   customerOrganization,
   member,
+  customerIssue,
+  customerIssueItem,
 } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
@@ -2229,6 +2231,21 @@ export async function deletePurchaseOrder(id: string): Promise<{ ok: true } | { 
   return { ok: true };
 }
 
+// The PO number is copied as text onto the requisition lines it was raised from and onto post-delivery issue lines
+// (the supplier PO a customer issue traces back to). Whenever a PO's number changes — edited, or issued at approval —
+// every copy follows, so no document is left pointing at a number that no longer exists.
+async function syncPoNoOnDocuments(poId: string, organizationId: string, oldNo: string | null, newNo: string) {
+  if (oldNo === newNo) return;
+  const ownerOrgIds = await getOwnerOrgIds(organizationId);
+  await db.update(purchaseRequisitionItem).set({ purchaseOrderNo: newNo }).where(eq(purchaseRequisitionItem.purchaseOrderId, poId));
+  if (oldNo) {
+    await db.update(customerIssueItem).set({ poNo: newNo }).where(and(
+      eq(customerIssueItem.poNo, oldNo),
+      inArray(customerIssueItem.issueId, db.select({ id: customerIssue.id }).from(customerIssue).where(inArray(customerIssue.organizationId, ownerOrgIds))),
+    ));
+  }
+}
+
 // Owner-only — the PO number is otherwise fixed once auto-generated (or
 // manually set) at creation, but a typo or a need to match the supplier's
 // own numbering sometimes has to be corrected after the fact. Checks the
@@ -2246,7 +2263,7 @@ export async function updatePurchaseOrderNumber(id: string, poNo: string): Promi
   if (!trimmed) throw new Error("PO number can't be empty");
 
   const [existing] = await db
-    .select({ id: purchaseOrder.id, organizationId: purchaseOrder.organizationId })
+    .select({ id: purchaseOrder.id, organizationId: purchaseOrder.organizationId, poNo: purchaseOrder.poNo })
     .from(purchaseOrder)
     .where(and(eq(purchaseOrder.id, id), inArray(purchaseOrder.organizationId, ownerOrgIds)));
   if (!existing) throw new Error("Purchase order not found");
@@ -2257,6 +2274,7 @@ export async function updatePurchaseOrderNumber(id: string, poNo: string): Promi
   }
 
   await db.update(purchaseOrder).set({ poNo: trimmed }).where(eq(purchaseOrder.id, id));
+  await syncPoNoOnDocuments(id, existing.organizationId, existing.poNo, trimmed);
 
   revalidatePath("/dashboard/procurement/purchase-order");
   revalidatePath(`/dashboard/procurement/purchase-order/${id}`);
@@ -2314,6 +2332,7 @@ export async function approvePurchaseOrder(id: string): Promise<void> {
   const poNo = po.poNo && !isDraftRef(po.poNo) ? po.poNo : await generatePoNo(orgId);
 
   await db.update(purchaseOrder).set({ status: "confirmed", poNo, approvedBy: userId, approvedAt: new Date() }).where(eq(purchaseOrder.id, id));
+  await syncPoNoOnDocuments(id, orgId, po.poNo, poNo);
   await maybeCreateIntercompanySalesOrder(id);
 
   revalidatePath(`/dashboard/procurement/purchase-order/${id}`);

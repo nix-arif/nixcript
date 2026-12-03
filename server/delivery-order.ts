@@ -26,6 +26,7 @@ import {
   consignEvent,
   deliveryOrderReturn,
   stockShortfall,
+  customerIssue,
 } from "@/db/schema";
 import { buildCustomerSnapshot } from "@/server/customer";
 import { getOrganizationProfile } from "@/server/organization-profile";
@@ -1892,6 +1893,10 @@ export async function updateDeliveryOrderNumber(id: string, doNoInput: string): 
   }
 
   await db.update(deliveryOrder).set({ doNo: trimmed }).where(eq(deliveryOrder.id, id));
+  // every document that copied the DO number as text follows it
+  await db.update(invoice).set({ deliveryOrderNo: trimmed }).where(eq(invoice.deliveryOrderId, id));
+  await db.update(customerIssue).set({ deliveryOrderNo: trimmed }).where(eq(customerIssue.deliveryOrderId, id));
+  await db.update(stockShortfall).set({ doNo: trimmed }).where(eq(stockShortfall.deliveryOrderId, id));
 
   revalidatePath("/dashboard/fulfillment/delivery");
   revalidatePath(`/dashboard/fulfillment/delivery/${id}`);
