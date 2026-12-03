@@ -378,6 +378,7 @@ export async function getFullOrganizationProfile() {
     pkkNo: profile.pkkNo ?? null,
     mdaEstablishmentNo: profile.mdaEstablishmentNo ?? null,
     companyCode: profile.companyCode ?? null,
+    allowIntercompany: profile.allowIntercompany,
     siblingCompanyCodes: await getSiblingCompanyCodes(orgId),
     mdaEstablishmentValidity: profile.mdaEstablishmentValidity ?? null,
     attentionNameSize: profile.attentionNameSize ?? "medium",

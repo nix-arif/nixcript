@@ -1,5 +1,6 @@
 "use server";
 
+import { isIntercompanyAllowed } from "@/lib/intercompany/allowed";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { discardDraftPos, draftPosOfSo } from "@/lib/purchase-order/draft-pos";
 import { isSelfActionAllowed } from "@/server/approval-settings";
@@ -856,6 +857,8 @@ export async function maybeCreateIntercompanySalesOrder(poId: string): Promise<v
     const ownerOrgIds = await getAllOwnerOrgIds(userId, callerOrgId);
     if (!ownerOrgIds.includes(sup.linkedOrganizationId)) return;
     const targetOrgId = sup.linkedOrganizationId;
+    // Switched off since the PO was raised: no sales order is created in the sister company.
+    if (!(await isIntercompanyAllowed(callerOrgId)) || !(await isIntercompanyAllowed(targetOrgId))) return;
 
     // Find (or provision) the customer record in the target org that
     // represents this source org, so repeat POs against the same linked

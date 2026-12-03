@@ -222,6 +222,7 @@ export function OrganizationProfileClient({ data }: Props) {
 
   // Company code (the 01 in lot numbers 01-260005-052-24)
   const [companyCode, setCompanyCode] = useState(data.companyCode ?? "");
+  const [allowIntercompany, setAllowIntercompany] = useState(data.allowIntercompany);
   const codeTakenBy = data.siblingCompanyCodes.find((c) => c.code === companyCode.trim());
   const codeProblem = companyCode.trim() && !/^\d{2}$/.test(companyCode.trim())
     ? "Two digits, for example 01"
@@ -327,6 +328,7 @@ export function OrganizationProfileClient({ data }: Props) {
     try {
       await upsertOrganizationProfile({
         companyCode: companyCode.trim() || null,
+        allowIntercompany,
         companyName,
         businessType,
         companyAddress,
@@ -694,6 +696,20 @@ export function OrganizationProfileClient({ data }: Props) {
                 </p>
               )}
             </Field>
+          </div>
+        </div>
+
+        {/* ── Intercompany ─────────────────────────────────────────────── */}
+        <div className="bg-background border border-border rounded-xl overflow-hidden">
+          <SectionHeader icon={BuildingIcon} title="Intercompany transactions" />
+          <div className="p-4 space-y-3">
+            <div className="bg-muted/30 border border-border rounded-lg p-3 text-xs text-muted-foreground leading-relaxed">
+              A supplier whose name is one of your other organizations is a sister company. When this is on, a purchase order to it creates a Sales Order in that company. When it is off, those purchase orders are blocked, and so are orders from a sister company to this one.
+            </div>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" checked={allowIntercompany} onChange={(e) => setAllowIntercompany(e.target.checked)} className="h-4 w-4" />
+              Allow intercompany transactions
+            </label>
           </div>
         </div>
 

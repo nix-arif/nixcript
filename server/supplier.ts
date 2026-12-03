@@ -26,22 +26,21 @@ export interface CreateSupplierInput {
   // Marks this supplier as actually being one of the same owner's other
   // organizations — see server/intercompany.ts. Must be one of
   // getOwnerOrgIds(orgId), verified server-side, never trusted as-is.
-  linkedOrganizationId?: string;
 }
 
 export interface UpdateSupplierInput extends CreateSupplierInput {
   id: string;
 }
 
-// Verifies a client-supplied linkedOrganizationId is actually one of the
-// same owner's other orgs before it's allowed to be written — returns null
-// (un-linking) unchanged, throws on anything else invalid.
-async function resolveLinkedOrgId(orgId: string, linkedOrganizationId: string | undefined): Promise<string | null> {
-  if (!linkedOrganizationId) return null;
-  if (linkedOrganizationId === orgId) throw new Error("A supplier can't be linked to its own organization");
-  const ownerOrgIds = await getOwnerOrgIds(orgId);
-  if (!ownerOrgIds.includes(linkedOrganizationId)) throw new Error("You can only link a supplier to one of your own organizations");
-  return linkedOrganizationId;
+// A supplier is a sister company when its name is one of the owner's other organizations' names (case/space
+// insensitive). There is no manual link: the name decides, and the organization's "intercompany" switch (Organization
+// Profile) decides whether a PO to it is allowed.
+async function siblingOrgIdByName(orgId: string, name: string): Promise<string | null> {
+  const ownerOrgIds = (await getOwnerOrgIds(orgId)).filter((id) => id !== orgId);
+  if (ownerOrgIds.length === 0) return null;
+  const key = name.trim().toLowerCase();
+  const orgs = await db.select({ id: organization.id, name: organization.name }).from(organization).where(inArray(organization.id, ownerOrgIds));
+  return orgs.find((o) => o.name.trim().toLowerCase() === key)?.id ?? null;
 }
 
 // The owner's other organizations (excludes the caller's own active org) —
@@ -97,7 +96,7 @@ export async function createSupplier(input: CreateSupplierInput): Promise<Suppli
   const { orgId, userId } = await requireAccess("supplier:create");
   await assertSupplierAllowed(orgId, input.name);
   await assertSupplierNameFree(orgId, input.name);
-  const linkedOrganizationId = await resolveLinkedOrgId(orgId, input.linkedOrganizationId);
+  const linkedOrganizationId = await siblingOrgIdByName(orgId, input.name);
 
   const [row] = await db
     .insert(supplier)
@@ -133,7 +132,7 @@ export async function updateSupplier(input: UpdateSupplierInput): Promise<Suppli
   // here too (see baseFilter above), so "own org" must mean the record's.
   await assertSupplierAllowed(check.organizationId, input.name);
   await assertSupplierNameFree(check.organizationId, input.name, input.id);
-  const linkedOrganizationId = await resolveLinkedOrgId(check.organizationId, input.linkedOrganizationId);
+  const linkedOrganizationId = await siblingOrgIdByName(check.organizationId, input.name);
 
   const [row] = await db
     .update(supplier)

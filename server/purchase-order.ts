@@ -54,6 +54,7 @@ import { assertSelfActionAllowed } from "@/lib/approvals/guard";
 import { maybeCreateIntercompanySalesOrder, intercompanySoCancelBlockers, cancelIntercompanySalesOrdersForPo } from "@/server/sales-order";
 import { nextIntercompanyPoNo } from "@/lib/intercompany/icpo-number";
 import { assertSupplierAllowed } from "@/server/supplier-restrictions";
+import { assertIntercompanyAllowed } from "@/lib/intercompany/allowed";
 import { routeRestrictedSupplier, joinNotes } from "@/lib/org/supplier-routing";
 import { priceIntercompanyLines, intercompanyPricingNote, sumTotals, stripPricingNote } from "@/lib/intercompany/pricing";
 
@@ -1625,6 +1626,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
   let totals = { subtotal: input.subtotal ?? "0", sst: input.sst ?? "0", grandTotal: input.grandTotal ?? "0" };
   let pricing: { method: string; marginPct: string | null } | null = null;
   if (sup?.linkedOrganizationId && (await getOwnerOrgIds(orgId)).includes(sup.linkedOrganizationId)) {
+    await assertIntercompanyAllowed(orgId, sup.linkedOrganizationId);
     const priced = await priceIntercompanyLines(sup.linkedOrganizationId, orgId, input.items, { method: input.pricingMethod, marginPct: input.pricingMarginPct }, input.customerPoIds ?? [], route?.originalName);
     pricing = { method: priced.method, marginPct: priced.marginPct };
     if (priced.method !== "manual") {
@@ -2022,6 +2024,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
   if (supplierId) {
     const [pricedSup] = await db.select({ linkedOrganizationId: supplier.linkedOrganizationId }).from(supplier).where(eq(supplier.id, supplierId));
     if (pricedSup?.linkedOrganizationId && (await getOwnerOrgIds(existing.organizationId)).includes(pricedSup.linkedOrganizationId)) {
+      await assertIntercompanyAllowed(existing.organizationId, pricedSup.linkedOrganizationId);
       const sameSupplier = supplierId === existing.supplierId;
       const priced = await priceIntercompanyLines(pricedSup.linkedOrganizationId, existing.organizationId, input.items, {
         method: input.pricingMethod ?? (sameSupplier ? existing.pricingMethod : undefined),

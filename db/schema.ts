@@ -1048,6 +1048,10 @@ export const organizationProfile = pgTable("organization_profile", {
   pkkNo: text("pkk_no"),
   pkkCertUrl: text("pkk_cert_url"), // R2 key
 
+  // Whether this company may trade with its sister companies (a PO to one of them, which auto-creates a
+  // Sales Order there). Off blocks those POs, here and when this company is the one supplying.
+  allowIntercompany: boolean("allow_intercompany").notNull().default(true),
+
   // Branding
   logoKey: text("logo_key"), // R2 key for company logo
   brandColor: text("brand_color"), // hex e.g. "#1a56db"

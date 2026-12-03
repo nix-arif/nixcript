@@ -51,7 +51,6 @@ const EMPTY_FORM = {
   contactNo: "",
   email: "",
   notes: "",
-  linkedOrganizationId: "",
 };
 
 export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) {
@@ -91,7 +90,6 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
       contactNo: s.contactNo ?? "",
       email: s.email ?? "",
       notes: s.notes ?? "",
-      linkedOrganizationId: s.linkedOrganizationId ?? "",
     });
     setOpen(true);
   }
@@ -340,28 +338,6 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
                 rows={2}
               />
             </div>
-            {ownerOrganizations.length > 0 && (
-              <div className="space-y-1.5">
-                <Label className="flex items-center gap-1.5">
-                  <Link2Icon className="w-3.5 h-3.5 text-muted-foreground" />
-                  Link to your organization
-                </Label>
-                <select
-                  value={form.linkedOrganizationId}
-                  onChange={f("linkedOrganizationId")}
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="">Not linked — a regular external supplier</option>
-                  {ownerOrganizations.map((o) => (
-                    <option key={o.id} value={o.id}>{o.name}</option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-muted-foreground">
-                  Confirming a PO against this supplier will auto-create a matching Sales Order there.
-                </p>
-              </div>
-            )}
-
             <div className="flex gap-2 pt-2">
               <Button className="flex-1" onClick={handleSave} disabled={saving}>
                 {saving ? "Saving…" : editing ? "Save changes" : "Add supplier"}
