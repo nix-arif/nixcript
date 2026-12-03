@@ -136,15 +136,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   // the date the PO is made out: it decides which organization handles a supplier that changed hands on a date
   const today = todayKL();
   const [poDate, setPoDate] = useState(today);
-  // the requisition's expenses tagged to a product follow it onto the PO that orders it
-  const expensesFor = (lines: { productCode?: string | null }[]): Expense[] => {
-    const codes = new Set(lines.map((l) => (l.productCode ?? "").trim()).filter(Boolean));
-    return (prData?.expenses ?? []).filter((e) => codes.has(e.productCode)).map((e) => ({ ...e }));
-  };
-  const [expenses, setExpenses] = useState<Expense[]>(() =>
-    isPrMode && initialSupplierId
-      ? expensesFor(prData!.items.filter((pi) => !pi.preferredSupplierId || pi.preferredSupplierId === initialSupplierId))
-      : []);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [rates, setRates] = useState<Rates>(prData?.exchangeRates ?? {});
   const [pricing, setPricing] = useState<PricingPick>({ method: "", marginPct: "" });
 
@@ -203,6 +195,13 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   });
   const [loadingSoItems, setLoadingSoItems] = useState(false);
 
+  // the requisition's expenses tagged to the products on this PO: read from the requisition, changed there
+  const inheritedExpenses: Expense[] = (() => {
+    if (!prData) return [];
+    const codes = new Set(items.map((i) => (i.productCode ?? "").trim().toLowerCase()).filter(Boolean));
+    return prData.expenses.filter((e) => codes.has(e.productCode.trim().toLowerCase()));
+  })();
+
   // the draft the form is saving into
   const draftRef = useRef<{ id: string; poNo: string | null; reused?: boolean; supplierId: string } | null>(null);
   const [draft, setDraft] = useState<{ id: string; poNo: string | null } | null>(null);
@@ -224,7 +223,6 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       return;
     }
     const mine = prItemsRef.current.filter((pi) => !pi.preferredSupplierId || pi.preferredSupplierId === newId);
-    if (newId !== supplierId) setExpenses(expensesFor(mine));
     // the PO is in the currency of this supplier's requisition lines
     if (mine.length > 0) setCurrency(detectCurrency(mine));
     setItems(mine.map(prItemToLine));
@@ -1255,7 +1253,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
           currency={currency}
           salesOrderId={isPrMode ? prData?.salesOrderId : selectedSo?.id}
           customerPoIds={isPrMode ? [...new Set(items.map((i) => i._cpoId).filter(Boolean) as string[])] : selectedCpos.map((c) => c.id)}
-          expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
+          expenses={expenses} lockedExpenses={inheritedExpenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
           supplierDiscount={{ pct: discountPct, amt: discountAmt, currency }}
         />
 

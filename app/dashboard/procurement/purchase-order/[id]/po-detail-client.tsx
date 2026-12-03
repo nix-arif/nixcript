@@ -919,6 +919,7 @@ export function PurchaseOrderDetailClient({
               customerPoIds={order.customerPos.map((c) => c.customerPoId)}
               organizationId={order.organizationId}
               expenses={order.miscExpenses ?? []}
+              lockedExpenses={order.inheritedExpenses}
               rates={order.exchangeRates ?? {}}
               supplierDiscount={{ pct: order.discountPct, amt: order.discountAmt, currency: order.currency }}
             />

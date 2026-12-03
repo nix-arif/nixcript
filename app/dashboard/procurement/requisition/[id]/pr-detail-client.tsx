@@ -23,6 +23,7 @@ import {
   purchaseRequisitionBlockers,
   getPrPriceSources,
   updatePurchaseRequisition,
+  updatePurchaseRequisitionExpenses,
   searchSuppliersForPr,
   type PrWithItems,
   type PrItemInput,
@@ -286,6 +287,20 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
   }, [pr.id]);
   const isOwner = pr.requestedBy === currentUserId;
   const canEdit = can("purchase-requisition:update") && pr.status === "draft";
+  // after approval only the expenses can change (a customer may sponsor something later); the supplier POs follow
+  const canEditExpenses = can("purchase-requisition:update") && ["approved", "partially_ordered", "ordered"].includes(pr.status);
+  const [editingExpenses, setEditingExpenses] = useState(false);
+  const [expensesDraft, setExpensesDraft] = useState<Expense[]>(pr.miscExpenses ?? []);
+  const [savingExpenses, setSavingExpenses] = useState(false);
+  async function saveExpenses() {
+    setSavingExpenses(true);
+    try {
+      await updatePurchaseRequisitionExpenses(pr.id, expensesDraft);
+      toast.success("Expenses saved: the supplier POs that order these products follow");
+      setEditingExpenses(false);
+      router.refresh();
+    } catch (e: any) { toast.error(e.message); } finally { setSavingExpenses(false); }
+  }
   const canSubmit = can("purchase-requisition:create") && pr.status === "draft" && (isOwner || can("purchase-requisition:update"));
   const canApprove = can("purchase-requisition:approve") && pr.status === "submitted";
   const canCancel = can("purchase-requisition:update") && !["draft", "ordered", "cancelled"].includes(pr.status);
@@ -996,10 +1011,23 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
           : pr.items.map((i) => ({ key: i.id, rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, discountPct: i.discountPct, discountAmt: i.discountAmt, currency: i.currency })))
           .map(({ key, ...l }) => ({ ...l, selling: selling[key]?.so ? Number(selling[key].so!.price) : selling[key]?.onSo ? 0 : null }))}
         discountShare={profit.discountShare} canSeeProfit={profit.canSeeProfit} hasSalesOrder={!!pr.salesOrderId}
-        expenses={editing ? expenses : pr.miscExpenses ?? []} rates={editing ? rates : pr.exchangeRates ?? {}}
-        onExpenses={editing ? setExpenses : undefined} onRates={editing ? setRates : undefined}
+        expenses={editing ? expenses : editingExpenses ? expensesDraft : pr.miscExpenses ?? []} rates={editing ? rates : pr.exchangeRates ?? {}}
+        onExpenses={editing ? setExpenses : editingExpenses ? setExpensesDraft : undefined} onRates={editing ? setRates : undefined}
         supplierDiscount={editing ? { pct: discountPct, amt: discountAmt, currency: overallCurrency } : { pct: pr.discountPct, amt: pr.discountAmt, currency: [...new Set(pr.items.map((i) => i.currency ?? "MYR"))].length === 1 ? (pr.items[0]?.currency ?? "MYR") : "MYR" }}
       />
+      {canEditExpenses && !editing && (
+        <div className="-mt-3 flex items-center gap-2">
+          {editingExpenses ? (
+            <>
+              <Button size="sm" onClick={saveExpenses} disabled={savingExpenses}>{savingExpenses ? "Saving…" : "Save expenses"}</Button>
+              <Button size="sm" variant="outline" disabled={savingExpenses} onClick={() => { setExpensesDraft(pr.miscExpenses ?? []); setEditingExpenses(false); }}>Cancel</Button>
+              <span className="text-xs text-muted-foreground">Supplier POs that order a tagged product read it from here.</span>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => { setExpensesDraft(pr.miscExpenses ?? []); setEditingExpenses(true); }}>Edit expenses</Button>
+          )}
+        </div>
+      )}
 
       {/* Notes */}
       {(pr.notes || editing) && (

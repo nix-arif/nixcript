@@ -42,6 +42,7 @@ import { soLineQty, soLineQtyText } from "@/lib/sales-order/set-qty";
 import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull, or } from "drizzle-orm";
 import { amt, pct, lineCost } from "@/lib/procurement/supplier-discount";
 import { poGrossProfits } from "@/lib/procurement/po-profits";
+import { inheritedExpensesForPos, untakenTaggedExpenses } from "@/lib/procurement/inherited-expenses";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
@@ -545,7 +546,7 @@ export type PrForPoConversion = {
   discountPct: string;
   discountAmt: string;
   exchangeRates: Record<string, string>; // the requisition's, carried onto its POs
-  /** the requisition's expenses tagged to a product and not yet carried onto a PO: they follow that product onto the PO that orders it (untagged ones are not: one PR may make several POs) */
+  /** the requisition's expenses tagged to a product that no issued PO has taken yet: a PO ordering the product reads them from the requisition (they are not copied; untagged ones are not carried: one PR may make several POs) */
   expenses: { description: string; amount: string; productCode: string }[];
   items: Array<{
     id: string;
@@ -605,14 +606,6 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
           .limit(1)
       : Promise.resolve([]),
   ]);
-
-  // an expense already on a live PO made from this requisition is not offered again
-  const livePos = await db.select({ miscExpenses: purchaseOrder.miscExpenses }).from(purchaseOrder)
-    .where(and(eq(purchaseOrder.purchaseRequisitionId, pr.id), ne(purchaseOrder.status, "cancelled")));
-  const keyOf = (e: { description: string; amount: string; productCode?: string | null }) => `${e.productCode ?? ""}|${e.description}|${e.amount}`;
-  const carried = new Set(livePos.flatMap((p) => (p.miscExpenses ?? []).map(keyOf)));
-  const taggedExpenses = (pr.miscExpenses ?? [])
-    .filter((e): e is { description: string; amount: string; productCode: string } => !!e.productCode && !carried.has(keyOf(e)));
 
   const prUserIds = [pr.requestedBy, pr.approvedBy].filter((x): x is string => !!x);
   const prUsers = prUserIds.length ? await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, prUserIds)) : [];
@@ -687,7 +680,7 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
     soDeliveryDate: soRow[0]?.deliveryDate ?? null,
     soDeliveryAddress: soRow[0]?.deliveryAddress ?? null,
     notes: pr.notes,
-    expenses: taggedExpenses,
+    expenses: await untakenTaggedExpenses(pr.id, pr.miscExpenses),
     status: pr.status,
     requestedByName: prUsers.find((u) => u.id === pr.requestedBy)?.name ?? null,
     approvedByName: prUsers.find((u) => u.id === pr.approvedBy)?.name ?? null,
@@ -998,6 +991,8 @@ export type PurchaseOrderWithItems = PurchaseOrderRow & {
   /** Packing lists (not cancelled) that carry lines of this PO */
   packingLists: { id: string; packingListNo: string; supplierRefNo: string | null; status: string }[];
   approvedByName: string | null;
+  /** the requisition's expenses tagged to this PO's products: read from the requisition, changed there */
+  inheritedExpenses: { description: string; amount: string; productCode?: string | null }[];
   pendingReturnQty: number;
   pendingRepairQty: number;
   /** Set on an intercompany PO (its supplier is another company of the same owner): who raised it, who supplies it, and the customers behind it */
@@ -1552,6 +1547,7 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
     goodsReceipts: grs,
     packingLists: packingListsByPo.get(id) ?? [],
     approvedByName: approver[0]?.name ?? null,
+    inheritedExpenses: (await inheritedExpensesForPos([po])).get(po.id) ?? [],
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
     intercompany: await intercompanyOrigin(po, items),
@@ -1728,6 +1724,7 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
     goodsReceipts: grs,
     packingLists: packingListsByPo.get(id) ?? [],
     approvedByName: approver[0]?.name ?? null,
+    inheritedExpenses: (await inheritedExpensesForPos([po])).get(po.id) ?? [],
     organizationName,
     canEdit,
     businessType: businessType ?? "trading",

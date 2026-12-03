@@ -12,7 +12,9 @@ import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procu
 
 const show = (n: number) => n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function PrProfit({ lineChoices, lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order", supplierDiscount }: {
+export function PrProfit({ lockedExpenses = [], lineChoices, lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order", supplierDiscount }: {
+  /** expenses that come from elsewhere (the requisition): counted in the profit and shown, but changed where they come from */
+  lockedExpenses?: Expense[];
   /** the lines an expense can be tagged to (by product code); without it expenses are general only */
   lineChoices?: { code: string; label: string }[];
   /** where the selling prices come from */
@@ -29,9 +31,9 @@ export function PrProfit({ lineChoices, lines, discountShare, canSeeProfit, hasS
   onExpenses?: (expenses: Expense[]) => void;
   onRates?: (rates: Rates) => void;
 }) {
-  const p = prProfit(lines, discountShare, expenses, rates, supplierDiscount);
+  const p = prProfit(lines, discountShare, [...lockedExpenses, ...expenses], rates, supplierDiscount);
   const edit = (i: number, patch: Partial<Expense>) => onExpenses?.(expenses.map((e, k) => (k === i ? { ...e, ...patch } : e)));
-  if (!onExpenses && !canSeeProfit && expenses.length === 0 && p.foreign.length === 0) return null;
+  if (!onExpenses && !canSeeProfit && expenses.length === 0 && lockedExpenses.length === 0 && p.foreign.length === 0) return null;
 
   return (
     <section aria-label="Profit calculation" className="border border-border rounded-xl bg-background p-5">
@@ -61,7 +63,18 @@ export function PrProfit({ lineChoices, lines, discountShare, canSeeProfit, hasS
           )}
           <div>
             <h2 className="text-sm font-semibold mb-2">Miscellaneous expenses <span className="font-normal text-muted-foreground">(MYR)</span></h2>
-            {expenses.length === 0 && <p className="text-xs text-muted-foreground">{onExpenses ? "None. For example freight, duty or handling." : "None."}</p>}
+            {lockedExpenses.length > 0 && (
+              <ul className="mb-2 space-y-1.5" aria-label="Expenses from the requisition">
+                {lockedExpenses.map((e, i) => (
+                  <li key={i} className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5">
+                    <span className="min-w-0 flex-1 break-words text-xs">{e.description || "Expense"}{e.productCode && <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">for {e.productCode}</span>}</span>
+                    <span className="text-xs tabular-nums">{show(parseFloat(e.amount) || 0)}</span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground" title="Read from the requisition: change it there and this follows">from requisition</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {expenses.length === 0 && lockedExpenses.length === 0 && <p className="text-xs text-muted-foreground">{onExpenses ? "None. For example freight, duty or handling." : "None."}</p>}
             <ul className="space-y-2">
               {expenses.map((e, i) => (
                 <li key={i} className="flex items-center gap-2">

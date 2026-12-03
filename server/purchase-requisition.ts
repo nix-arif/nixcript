@@ -523,6 +523,25 @@ export async function createPurchaseRequisition(input: CreatePrInput): Promise<P
   return row;
 }
 
+// A requisition's miscellaneous expenses can be changed after it is approved (a customer may sponsor something later):
+// only the expenses, nothing else. The supplier POs that order a tagged product read the expense from here, so their
+// profit follows at once.
+export async function updatePurchaseRequisitionExpenses(prId: string, expenses: { description: string; amount: string; productCode?: string | null }[]): Promise<void> {
+  const { orgId } = await requireAccess("purchase-requisition:update");
+  const [pr] = await db.select({ id: purchaseRequisition.id, status: purchaseRequisition.status })
+    .from(purchaseRequisition).where(and(eq(purchaseRequisition.id, prId), eq(purchaseRequisition.organizationId, orgId)));
+  if (!pr) throw new Error("Purchase requisition not found");
+  if (!["approved", "partially_ordered", "ordered"].includes(pr.status)) throw new Error("Only an approved requisition's expenses can be changed this way — a draft is edited normally");
+  const clean = expenses
+    .map((e) => ({ description: e.description.trim(), amount: e.amount, ...(e.productCode?.trim() ? { productCode: e.productCode.trim() } : {}) }))
+    .filter((e) => e.description || (parseFloat(e.amount) || 0) !== 0);
+  await db.update(purchaseRequisition).set({ miscExpenses: clean }).where(eq(purchaseRequisition.id, prId));
+  revalidatePath("/dashboard/procurement/requisition");
+  revalidatePath(`/dashboard/procurement/requisition/${prId}`);
+  revalidatePath("/dashboard/procurement/purchase-order");
+  revalidatePath("/dashboard/procurement/purchase-order/centralized");
+}
+
 export async function updatePurchaseRequisition(input: UpdatePrInput): Promise<PrRow> {
   const { orgId, userId } = await requireAccess("purchase-requisition:update");
   const [existing] = await db

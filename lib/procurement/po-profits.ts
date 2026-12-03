@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { customerPurchaseOrder, purchaseOrderCustomerPo, purchaseOrderItem, salesOrder, salesOrderItem } from "@/db/schema";
 import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procurement/profit";
 import { customerUnitPrice } from "@/lib/intercompany/customer-price";
+import { inheritedExpensesForPos } from "@/lib/procurement/inherited-expenses";
 
 type PoForProfit = {
   id: string;
@@ -17,6 +18,7 @@ type PoForProfit = {
   discountAmt?: string | null;
   exchangeRates: unknown;
   miscExpenses: unknown;
+  purchaseRequisitionId?: string | null;
 };
 
 const norm = (c: string | null | undefined) => (c ?? "").trim().toLowerCase();
@@ -30,6 +32,7 @@ export async function poGrossProfits(pos: PoForProfit[], mayUseCustomerPos: bool
   const live = pos.filter((p) => p.status === "confirmed" || p.status === "fulfilled");
   if (live.length === 0) return out;
 
+  const inherited = await inheritedExpensesForPos(live.map((p) => ({ id: p.id, purchaseRequisitionId: p.purchaseRequisitionId ?? null, miscExpenses: p.miscExpenses })));
   const soIds = [...new Set(live.map((p) => p.salesOrderId).filter((v): v is string => !!v))];
   const cpoLinkedPoIds = live.filter((p) => !p.salesOrderId).map((p) => p.id);
   const [items, soItems, sos, links] = await Promise.all([
@@ -93,7 +96,7 @@ export async function poGrossProfits(pos: PoForProfit[], mayUseCustomerPos: bool
       });
     }
 
-    const expenses = Array.isArray(po.miscExpenses) ? (po.miscExpenses as Expense[]) : [];
+    const expenses = [...(Array.isArray(po.miscExpenses) ? (po.miscExpenses as Expense[]) : []), ...(inherited.get(po.id) ?? [])];
     const rates = (po.exchangeRates && typeof po.exchangeRates === "object" ? po.exchangeRates : {}) as Rates;
     out.set(po.id, prProfit(lines, discountShare, expenses, rates, { pct: po.discountPct, amt: po.discountAmt, currency: poCurrency }).profit);
   }

@@ -652,7 +652,7 @@ export function EditPurchaseOrderClient({
           salesOrderId={selectedSo?.id}
           customerPoIds={selectedCpos.map((c) => c.id)}
           organizationId={order.organizationId}
-          expenses={expenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
+          expenses={expenses} lockedExpenses={order.inheritedExpenses} rates={rates} onExpenses={setExpenses} onRates={setRates}
           supplierDiscount={{ pct: discountPct, amt: discountAmt, currency }}
         />
 

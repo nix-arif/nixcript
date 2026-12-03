@@ -19,7 +19,7 @@ type ProfitItem = {
   customerPoNo?: string | null;
 };
 
-export function PoProfit({ items, currency, salesOrderId, customerPoIds, organizationId, expenses, rates, onExpenses, onRates, supplierDiscount }: {
+export function PoProfit({ lockedExpenses, items, currency, salesOrderId, customerPoIds, organizationId, expenses, rates, onExpenses, onRates, supplierDiscount }: {
   items: ProfitItem[];
   currency: string;
   salesOrderId?: string | null;
@@ -29,6 +29,8 @@ export function PoProfit({ items, currency, salesOrderId, customerPoIds, organiz
   rates: Rates;
   /** the supplier's discount on the whole PO: a percentage or an amount (in its currency) */
   supplierDiscount?: { pct?: string | null; amt?: string | null; currency?: string | null };
+  /** the requisition's expenses for this PO's products (read from it, not copied) */
+  lockedExpenses?: Expense[];
   /** absent: read only (a saved PO) */
   onExpenses?: (expenses: Expense[]) => void;
   onRates?: (rates: Rates) => void;
@@ -38,10 +40,11 @@ export function PoProfit({ items, currency, salesOrderId, customerPoIds, organiz
   const fromCpo = !salesOrderId && customerPoIds.length > 0;
 
   // nothing to show on a saved PO with no customer order behind it and no expenses
-  if (!onExpenses && !salesOrderId && !fromCpo && expenses.length === 0 && items.every((i) => (i.currency ?? currency) === "MYR")) return null;
+  if (!onExpenses && !salesOrderId && !fromCpo && expenses.length === 0 && !(lockedExpenses?.length) && items.every((i) => (i.currency ?? currency) === "MYR")) return null;
 
   return (
     <PrProfit
+      lockedExpenses={lockedExpenses}
       lineChoices={[...new Map(items.filter((l) => l.productCode).map((l) => [l.productCode as string, { code: l.productCode as string, label: l.productCode as string }])).values()]}
       lines={items.filter((i) => i.description || i.productCode).map((i) => {
         const s = selling[i._key];
