@@ -58,13 +58,13 @@ export async function getOwnerOrganizations(): Promise<{ id: string; name: strin
     .orderBy(asc(organization.name));
 }
 
-// `all: true` lists every owner-organization's record (the Suppliers page,
-// where a sibling company's record is editable). Otherwise one entry per
-// supplier name — the same company is stored once per organization, and the
-// pickers should offer it once, preferring the active organization's record.
-export async function getSuppliers(search?: string, opts?: { all?: boolean }): Promise<Supplier[]> {
+// `ownOnly: true` lists just the active organization's suppliers (the
+// Suppliers page). Otherwise the pickers get one entry per supplier name
+// across the owner's organizations — the same company is stored once per
+// organization — preferring the active organization's record.
+export async function getSuppliers(search?: string, opts?: { ownOnly?: boolean }): Promise<Supplier[]> {
   const { orgId } = await requireAccess("supplier:read");
-  const orgIds = await getOwnerOrgIds(orgId);
+  const orgIds = opts?.ownOnly ? [orgId] : await getOwnerOrgIds(orgId);
 
   const baseFilter = orgIds.length === 1
     ? eq(supplier.organizationId, orgIds[0])
@@ -75,7 +75,7 @@ export async function getSuppliers(search?: string, opts?: { all?: boolean }): P
     .from(supplier)
     .where(search ? and(baseFilter, ilike(supplier.name, `%${search}%`)) : baseFilter)
     .orderBy(asc(supplier.name));
-  if (opts?.all) return rows;
+  if (opts?.ownOnly) return rows;
 
   const byName = new Map<string, Supplier>();
   for (const r of rows) {
