@@ -39,7 +39,7 @@ import { nanoid } from "nanoid";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
 import { soLineQty, soLineQtyText } from "@/lib/sales-order/set-qty";
 import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull, or } from "drizzle-orm";
-import { amt, pct } from "@/lib/procurement/supplier-discount";
+import { amt, pct, lineCost } from "@/lib/procurement/supplier-discount";
 import { poGrossProfits } from "@/lib/procurement/po-profits";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
@@ -1206,10 +1206,23 @@ export type PendingPrRow = {
   requestedByName: string | null;
   itemCount: number;
   createdAt: Date;
+  /** how many of the lines still have no PO, and the first few of them */
+  remainingCount: number;
+  remaining: { productCode: string | null; description: string; qty: string; uom: string | null; supplier: string | null }[];
+  /** the suppliers the remaining lines are meant for */
+  suppliers: string[];
+  customers: { name: string; organization: string | null }[];
+  approvedByName: string | null;
+  approvedAt: Date | null;
+  deliveryDate: string | null;
+  prType: string | null;
+  /** estimated cost of the remaining lines per currency; null for someone who may not see costs */
+  estimatedCost: { currency: string; amount: number }[] | null;
 };
 
 export async function getPendingPrsForPoConversion(): Promise<PendingPrRow[]> {
-  const { orgId } = await requireAccess("purchase-order:read");
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  const mayCost = hasAccess(await getUserPermissions(userId, orgId), "purchase-order:view-cost");
 
   const rows = await db
     .select()
@@ -1224,18 +1237,32 @@ export async function getPendingPrsForPoConversion(): Promise<PendingPrRow[]> {
 
   if (rows.length === 0) return [];
 
-  const userIds = [...new Set(rows.map((r) => r.requestedBy))];
+  const userIds = [...new Set(rows.flatMap((r) => [r.requestedBy, r.approvedBy]).filter((x): x is string => !!x))];
   const users = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds));
-  const nameOf = (id: string) => users.find((u) => u.id === id)?.name ?? null;
+  const nameOf = (id: string | null) => (id ? users.find((u) => u.id === id)?.name ?? null : null);
 
   const prIds = rows.map((r) => r.id);
   const items = await db
     .select({
       purchaseRequisitionId: purchaseRequisitionItem.purchaseRequisitionId,
       cpoNo: purchaseRequisitionItem.cpoNo,
+      rowNo: purchaseRequisitionItem.rowNo,
+      productCode: purchaseRequisitionItem.productCode,
+      description: purchaseRequisitionItem.description,
+      qty: purchaseRequisitionItem.qty,
+      uom: purchaseRequisitionItem.uom,
+      unitCost: purchaseRequisitionItem.estimatedUnitCost,
+      currency: purchaseRequisitionItem.currency,
+      discountPct: purchaseRequisitionItem.discountPct,
+      discountAmt: purchaseRequisitionItem.discountAmt,
+      supplier: purchaseRequisitionItem.preferredSupplierName,
+      purchaseOrderId: purchaseRequisitionItem.purchaseOrderId,
+      customerName: purchaseRequisitionItem.customerName,
+      customerOrganization: purchaseRequisitionItem.customerOrganization,
     })
     .from(purchaseRequisitionItem)
-    .where(inArray(purchaseRequisitionItem.purchaseRequisitionId, prIds));
+    .where(inArray(purchaseRequisitionItem.purchaseRequisitionId, prIds))
+    .orderBy(asc(purchaseRequisitionItem.rowNo));
 
   const countMap = new Map<string, number>();
   const cpoMap = new Map<string, Set<string>>();
@@ -1263,8 +1290,39 @@ export async function getPendingPrsForPoConversion(): Promise<PendingPrRow[]> {
       requestedByName: nameOf(r.requestedBy),
       itemCount: countMap.get(r.id) ?? 0,
       createdAt: r.createdAt,
+      ...pendingDetail(r, items.filter((i) => i.purchaseRequisitionId === r.id), mayCost, nameOf(r.approvedBy)),
     };
   });
+}
+
+function pendingDetail(
+  r: { approvedAt: Date | null; deliveryDate: Date | null; prType: string | null },
+  lines: { qty: string | null; uom: string | null; productCode: string | null; description: string | null; unitCost: string | null; currency: string | null; discountPct: string | null; discountAmt: string | null; supplier: string | null; purchaseOrderId: string | null; customerName: string | null; customerOrganization: string | null }[],
+  mayCost: boolean,
+  approvedByName: string | null,
+) {
+  const remaining = lines.filter((l) => !l.purchaseOrderId);
+  const money = new Map<string, number>();
+  for (const l of remaining) {
+    const cur = l.currency ?? "MYR";
+    money.set(cur, (money.get(cur) ?? 0) + lineCost(l.qty, l.unitCost, l.discountPct, l.discountAmt));
+  }
+  const customers: { name: string; organization: string | null }[] = [];
+  for (const l of lines) {
+    const name = l.customerName?.trim();
+    if (name && !customers.some((c) => c.name === name && c.organization === (l.customerOrganization?.trim() || null))) customers.push({ name, organization: l.customerOrganization?.trim() || null });
+  }
+  return {
+    remainingCount: remaining.length,
+    remaining: remaining.slice(0, 3).map((l) => ({ productCode: l.productCode, description: l.description ?? "", qty: l.qty ?? "0", uom: l.uom, supplier: l.supplier })),
+    suppliers: [...new Set(remaining.map((l) => l.supplier?.trim()).filter((x): x is string => !!x))],
+    customers,
+    approvedByName,
+    approvedAt: r.approvedAt,
+    deliveryDate: r.deliveryDate ? r.deliveryDate.toISOString() : null,
+    prType: r.prType,
+    estimatedCost: mayCost ? [...money].map(([currency, amount]) => ({ currency, amount })) : null,
+  };
 }
 
 // Whether the viewer may see a PO's profit: its selling prices and its costs together (as on the PO itself)

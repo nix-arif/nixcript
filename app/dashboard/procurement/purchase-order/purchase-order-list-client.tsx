@@ -257,6 +257,47 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
                         {pr.requestedByName && ` · ${pr.requestedByName}`}
                       </span>
                     </div>
+                    <div className="mt-1.5 space-y-1">
+                      {pr.remaining.length > 0 && (
+                        <ul className="space-y-0.5">
+                          {pr.remaining.map((l, n) => (
+                            <li key={n} className="flex items-baseline gap-2 text-[11px] text-muted-foreground">
+                              {l.productCode && <span className="font-mono shrink-0 text-foreground/70">{l.productCode}</span>}
+                              <span className="truncate">{l.description}</span>
+                              <span className="ml-auto shrink-0 tabular-nums">
+                                {Number(l.qty).toLocaleString("en-MY", { maximumFractionDigits: 2 })}{l.uom ? ` ${l.uom}` : ""}
+                                {l.supplier && <span className="ml-2 text-[10px]">→ {l.supplier}</span>}
+                              </span>
+                            </li>
+                          ))}
+                          {pr.remainingCount > pr.remaining.length && <li className="text-[10px] text-muted-foreground/70">+{pr.remainingCount - pr.remaining.length} more line{pr.remainingCount - pr.remaining.length !== 1 ? "s" : ""} to order</li>}
+                        </ul>
+                      )}
+                      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[10px] text-muted-foreground">
+                        <span className={cn(pr.remainingCount < pr.itemCount && "text-amber-700 dark:text-amber-400 font-medium")}>
+                          {pr.remainingCount} of {pr.itemCount} line{pr.itemCount !== 1 ? "s" : ""} still to order
+                        </span>
+                        {pr.estimatedCost && pr.estimatedCost.length > 0 && (
+                          <span className="tabular-nums">Est. cost {pr.estimatedCost.map((c) => fmt(c.amount, c.currency)).join(" + ")}</span>
+                        )}
+                        {pr.deliveryDate && <span>Delivery by {fmtDate(pr.deliveryDate)}</span>}
+                        {pr.approvedByName && <span>Approved by {pr.approvedByName}{pr.approvedAt ? ` · ${fmtDate(pr.approvedAt)}` : ""}</span>}
+                      </div>
+                      {(pr.suppliers.length > 0 || pr.customers.length > 0) && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {pr.suppliers.map((sup) => (
+                            <span key={sup} className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border border-border/60 bg-muted/40 text-muted-foreground">
+                              <BuildingIcon className="w-2.5 h-2.5 shrink-0" />{sup}
+                            </span>
+                          ))}
+                          {pr.customers.map((c) => (
+                            <span key={`${c.name}-${c.organization}`} className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded-md bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                              {c.organization ? `${c.organization} · ${c.name}` : c.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
                     Create PO <ArrowRightIcon className="w-3 h-3" />
