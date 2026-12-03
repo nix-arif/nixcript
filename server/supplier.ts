@@ -32,6 +32,14 @@ export interface UpdateSupplierInput extends CreateSupplierInput {
   id: string;
 }
 
+// A company can't be its own supplier.
+async function assertNotOwnOrganization(orgId: string, name: string) {
+  const [org] = await db.select({ name: organization.name }).from(organization).where(eq(organization.id, orgId));
+  if (org && org.name.trim().toLowerCase() === name.trim().toLowerCase()) {
+    throw new Error(`${org.name} is your own company — a company can't be its own supplier`);
+  }
+}
+
 // A supplier is a sister company when its name is one of the owner's other organizations' names (case/space
 // insensitive). There is no manual link: the name decides, and the organization's "intercompany" switch (Organization
 // Profile) decides whether a PO to it is allowed.
@@ -95,6 +103,7 @@ async function assertSupplierNameFree(organizationId: string, name: string, exce
 export async function createSupplier(input: CreateSupplierInput): Promise<Supplier> {
   const { orgId, userId } = await requireAccess("supplier:create");
   await assertSupplierAllowed(orgId, input.name);
+  await assertNotOwnOrganization(orgId, input.name);
   await assertSupplierNameFree(orgId, input.name);
   const linkedOrganizationId = await siblingOrgIdByName(orgId, input.name);
 
@@ -131,6 +140,7 @@ export async function updateSupplier(input: UpdateSupplierInput): Promise<Suppli
   // caller's active one — an owner can edit a sibling org's supplier from
   // here too (see baseFilter above), so "own org" must mean the record's.
   await assertSupplierAllowed(check.organizationId, input.name);
+  await assertNotOwnOrganization(check.organizationId, input.name);
   await assertSupplierNameFree(check.organizationId, input.name, input.id);
   const linkedOrganizationId = await siblingOrgIdByName(check.organizationId, input.name);
 
