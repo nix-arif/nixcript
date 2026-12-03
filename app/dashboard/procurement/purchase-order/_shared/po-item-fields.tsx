@@ -739,7 +739,13 @@ export function PoItemsTable({
   customerPoIds = [],
   intercompany,
   organizationId,
+  lineContext,
+  prEstimates,
 }: {
+  /** what is in stock and already on order, per product code (the create page) */
+  lineContext?: Record<string, { onHand: number; reserved: number; onOpenPo: number }>;
+  /** what the requisition estimated for each of its lines, by line key */
+  prEstimates?: Record<string, { cost: string; currency: string }>;
   /** the PO's company, when editing it from the centralized view */
   organizationId?: string;
   salesOrderId?: string | null;
@@ -1164,6 +1170,18 @@ export function PoItemsTable({
                         {/^[a-z]/.test(item._priceSource) ? item._priceSource : `last paid · ${item._priceSource}`}
                       </p>
                     )}
+                    {(() => {
+                      const ctx = item.productCode ? lineContext?.[item.productCode.trim()] : undefined;
+                      const est = prEstimates?.[item._key];
+                      const bits: string[] = [];
+                      if (ctx) bits.push(`On hand ${ctx.onHand.toLocaleString("en-MY", { maximumFractionDigits: 2 })}${ctx.reserved > 0 ? ` (${ctx.reserved.toLocaleString("en-MY", { maximumFractionDigits: 2 })} reserved)` : ""}`, `On open POs ${ctx.onOpenPo.toLocaleString("en-MY", { maximumFractionDigits: 2 })}`);
+                      if (est && Number(est.cost) > 0) bits.push(`Requisition est. ${est.currency} ${Number(est.cost).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`);
+                      return bits.length > 0 ? (
+                        <p className={cn("mt-0.5 whitespace-normal text-[10px] leading-snug", ctx && ctx.onOpenPo > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")} title="Already in stock and already ordered (not yet received), so a line isn't ordered twice">
+                          {bits.join(" · ")}
+                        </p>
+                      ) : null;
+                    })()}
                   </td>
 
                   {/* Supplier's discount on the line: a percentage or an amount */}

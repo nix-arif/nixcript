@@ -3,7 +3,8 @@
 
 import { amt, lineCost, pct, type Discount } from "@/lib/procurement/supplier-discount";
 
-export type Expense = { description: string; amount: string };
+/** productCode: the product (line) the expense is for; carried onto the supplier PO that orders that product. Absent: a general expense. */
+export type Expense = { description: string; amount: string; productCode?: string | null };
 export type Rates = Record<string, string>;
 export type ProfitLine = {
   rowNo: number;

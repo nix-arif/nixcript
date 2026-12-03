@@ -1096,6 +1096,7 @@ export function CreatePrClient({ initialSoId, openSos, currentUserName, orgAddre
       </div>
 
       <PrProfit
+        lineChoices={[...new Map(lines.filter((l) => l.productCode).map((l) => [l.productCode as string, { code: l.productCode as string, label: l.productCode as string }])).values()]}
         lines={lines.filter((l) => l.description || l.productCode).map((l) => ({
           rowNo: l.rowNo, qty: l.qty, cost: l.estimatedUnitCost, discountPct: l.discountPct, discountAmt: l.discountAmt, currency: l.currency,
           selling: selling[l._key]?.so ? Number(selling[l._key].so!.price) : selling[l._key]?.onSo ? 0 : null,

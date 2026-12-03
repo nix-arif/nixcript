@@ -180,7 +180,7 @@ export interface CreatePrInput {
   /** Document categories; undefined: its sales order's / customer PO's (on create) or unchanged (on update) */
   categoryIds?: string[];
   /** Profit calculation; undefined: unchanged (on update) */
-  miscExpenses?: { description: string; amount: string }[];
+  miscExpenses?: { description: string; amount: string; productCode?: string | null }[];
   exchangeRates?: Record<string, string>;
   /** the supplier's discount on the whole requisition: in percent, or a fixed amount (in its currency); undefined: unchanged (on update) */
   discountPct?: string;

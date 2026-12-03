@@ -3016,7 +3016,7 @@ export const purchaseOrder = pgTable(
     pricingMethod: text("pricing_method"), // manual | selling_price | cost_plus | price_list
     pricingMarginPct: text("pricing_margin_pct"),
     // Profit: expenses besides the goods, in MYR, and the rate the PO's foreign currency is converted at ({"USD":"4.70"})
-    miscExpenses: json("misc_expenses").$type<{ description: string; amount: string }[]>(),
+    miscExpenses: json("misc_expenses").$type<{ description: string; amount: string; productCode?: string | null }[]>(),
     exchangeRates: json("exchange_rates").$type<Record<string, string>>(),
     poDate: date("po_date"), // the date the PO is made out (may be before the day it was entered); null = the creation date
     originalSupplierName: text("original_supplier_name"), // the supplier this PO was really for, when it was routed to a sibling organization
@@ -3219,7 +3219,7 @@ export const purchaseRequisition = pgTable(
     discountPct: text("discount_pct").default("0"),
     // or a fixed amount instead (0112): off this line / off the whole document, in its currency
     discountAmt: text("discount_amt").default("0"),
-    miscExpenses: json("misc_expenses").$type<{ description: string; amount: string }[]>(),
+    miscExpenses: json("misc_expenses").$type<{ description: string; amount: string; productCode?: string | null }[]>(),
     exchangeRates: json("exchange_rates").$type<Record<string, string>>(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),

@@ -42,6 +42,7 @@ export function PoProfit({ items, currency, salesOrderId, customerPoIds, organiz
 
   return (
     <PrProfit
+      lineChoices={[...new Map(items.filter((l) => l.productCode).map((l) => [l.productCode as string, { code: l.productCode as string, label: l.productCode as string }])).values()]}
       lines={items.filter((i) => i.description || i.productCode).map((i) => {
         const s = selling[i._key];
         // a foreign-currency customer price isn't converted, so it counts as unknown

@@ -34,6 +34,7 @@ import {
   member,
   customerIssue,
   customerIssueItem,
+  stockLevel,
 } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { newDraftRef, isDraftRef } from "@/lib/draft-ref";
@@ -419,7 +420,7 @@ export interface CreatePurchaseOrderInput {
   expectedDeliveryDate?: Date;
   deliveryAddress?: string;
   // Profit calculation; left out on an update = unchanged
-  miscExpenses?: { description: string; amount: string }[];
+  miscExpenses?: { description: string; amount: string; productCode?: string | null }[];
   exchangeRates?: Record<string, string>;
   // Overrides the auto-generated PO number — for backfilling a PO that was
   // already manually issued to the supplier under its own number.
@@ -444,6 +445,64 @@ export async function getLastPurchasePrices(codes: string[], supplierId: string 
   const { orgId } = await requireAccess("purchase-order:create");
   const prices = await lastPurchasePrices(await getOwnerOrgIds(orgId), codes.slice(0, 500), { supplierId });
   return Object.fromEntries(prices);
+}
+
+export type SupplierPoSummary = {
+  poCount: number;
+  openCount: number;
+  lastPoNo: string | null;
+  lastPoDate: Date | null;
+  /** what the company has spent with this supplier per currency (cancelled and draft POs left out); null for someone who may not see costs */
+  spent: { currency: string; amount: number }[] | null;
+};
+
+// A supplier's history with this company, shown beside it on the create page.
+export async function getSupplierPoSummary(supplierId: string): Promise<SupplierPoSummary> {
+  const { orgId, userId } = await requireAccess("purchase-order:create");
+  const mayCost = hasAccess(await getUserPermissions(userId, orgId), "purchase-order:view-cost");
+  const rows = await db.select({ poNo: purchaseOrder.poNo, status: purchaseOrder.status, currency: purchaseOrder.currency, grandTotal: purchaseOrder.grandTotal, at: purchaseOrder.createdAt })
+    .from(purchaseOrder)
+    .where(and(eq(purchaseOrder.organizationId, orgId), eq(purchaseOrder.supplierId, supplierId), inArray(purchaseOrder.status, ["submitted", "confirmed", "fulfilled"])))
+    .orderBy(desc(purchaseOrder.createdAt));
+  const money = new Map<string, number>();
+  for (const r of rows) money.set(r.currency ?? "MYR", (money.get(r.currency ?? "MYR") ?? 0) + (parseFloat(r.grandTotal ?? "0") || 0));
+  return {
+    poCount: rows.length,
+    openCount: rows.filter((r) => r.status !== "fulfilled").length,
+    lastPoNo: rows[0]?.poNo ?? null,
+    lastPoDate: rows[0]?.at ?? null,
+    spent: mayCost ? [...money].map(([currency, amount]) => ({ currency, amount })) : null,
+  };
+}
+
+export type PoLineContext = { onHand: number; reserved: number; onOpenPo: number };
+
+// What is already in stock and already on order for each product code: so a line isn't ordered twice by mistake.
+export async function getPoLineContext(codes: string[]): Promise<Record<string, PoLineContext>> {
+  const { orgId } = await requireAccess("purchase-order:create");
+  const wanted = [...new Set(codes.map((c) => c.trim()).filter(Boolean))].slice(0, 300);
+  const out: Record<string, PoLineContext> = Object.fromEntries(wanted.map((c) => [c, { onHand: 0, reserved: 0, onOpenPo: 0 }]));
+  if (wanted.length === 0) return out;
+  const [stock, open] = await Promise.all([
+    db.select({ code: product.productCode, quantity: stockLevel.quantity, reserved: stockLevel.reservedQty })
+      .from(stockLevel).innerJoin(product, eq(product.id, stockLevel.productId))
+      .where(and(eq(stockLevel.organizationId, orgId), inArray(product.productCode, wanted))),
+    db.select({ id: purchaseOrderItem.id, code: purchaseOrderItem.productCode, qty: purchaseOrderItem.qty })
+      .from(purchaseOrderItem).innerJoin(purchaseOrder, eq(purchaseOrder.id, purchaseOrderItem.purchaseOrderId))
+      .where(and(eq(purchaseOrder.organizationId, orgId), inArray(purchaseOrder.status, ["submitted", "confirmed"]), inArray(purchaseOrderItem.productCode, wanted))),
+  ]);
+  for (const r of stock) {
+    const c = out[r.code]; if (!c) continue;
+    c.onHand += parseFloat(r.quantity ?? "0") || 0;
+    c.reserved += parseFloat(r.reserved ?? "0") || 0;
+  }
+  const accepted = await getAcceptedQtyByPoItem(open.map((o) => o.id));
+  for (const o of open) {
+    const c = o.code ? out[o.code] : null; if (!c) continue;
+    const q = parseFloat(o.qty ?? "0") || 0;
+    c.onOpenPo += Math.max(q - Math.min(accepted.get(o.id) ?? 0, q), 0);
+  }
+  return out;
 }
 
 /** Where a saved supplier PO's prices compare: what was last paid for each product (its supplier's first), this PO left out */
@@ -472,11 +531,22 @@ export type PrForPoConversion = {
   soDeliveryDate: Date | null;
   soDeliveryAddress: string | null;
   notes: string | null;
+  /** the requisition's own details, shown at the top of the create page */
+  status: string;
+  requestedByName: string | null;
+  approvedByName: string | null;
+  approvedAt: Date | null;
+  createdAt: Date;
+  /** lines already on a PO, out of all of them */
+  orderedLines: number;
+  totalLines: number;
   cpoNos: string[]; // all unique CPO numbers across items
   /** the supplier's discount on the whole requisition (a percentage or an amount), carried onto its POs */
   discountPct: string;
   discountAmt: string;
-  exchangeRates: Record<string, string>; // the requisition's, carried onto its POs (its expenses are not: one PR may make several POs)
+  exchangeRates: Record<string, string>; // the requisition's, carried onto its POs
+  /** the requisition's expenses tagged to a product and not yet carried onto a PO: they follow that product onto the PO that orders it (untagged ones are not: one PR may make several POs) */
+  expenses: { description: string; amount: string; productCode: string }[];
   items: Array<{
     id: string;
     rowNo: number;
@@ -535,6 +605,17 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
           .limit(1)
       : Promise.resolve([]),
   ]);
+
+  // an expense already on a live PO made from this requisition is not offered again
+  const livePos = await db.select({ miscExpenses: purchaseOrder.miscExpenses }).from(purchaseOrder)
+    .where(and(eq(purchaseOrder.purchaseRequisitionId, pr.id), ne(purchaseOrder.status, "cancelled")));
+  const keyOf = (e: { description: string; amount: string; productCode?: string | null }) => `${e.productCode ?? ""}|${e.description}|${e.amount}`;
+  const carried = new Set(livePos.flatMap((p) => (p.miscExpenses ?? []).map(keyOf)));
+  const taggedExpenses = (pr.miscExpenses ?? [])
+    .filter((e): e is { description: string; amount: string; productCode: string } => !!e.productCode && !carried.has(keyOf(e)));
+
+  const prUserIds = [pr.requestedBy, pr.approvedBy].filter((x): x is string => !!x);
+  const prUsers = prUserIds.length ? await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, prUserIds)) : [];
 
   // a requisition line doesn't record trading / OEM: its sales order line does
   const soItems = pr.salesOrderId
@@ -606,6 +687,14 @@ export async function getPrForPoConversion(prId: string): Promise<PrForPoConvers
     soDeliveryDate: soRow[0]?.deliveryDate ?? null,
     soDeliveryAddress: soRow[0]?.deliveryAddress ?? null,
     notes: pr.notes,
+    expenses: taggedExpenses,
+    status: pr.status,
+    requestedByName: prUsers.find((u) => u.id === pr.requestedBy)?.name ?? null,
+    approvedByName: prUsers.find((u) => u.id === pr.approvedBy)?.name ?? null,
+    approvedAt: pr.approvedAt ?? null,
+    createdAt: pr.createdAt,
+    orderedLines: items.filter((i) => !!i.purchaseOrderId).length,
+    totalLines: items.length,
     cpoNos,
     discountPct: pr.discountPct ?? "0",
     discountAmt: pr.discountAmt ?? "0",

@@ -12,7 +12,9 @@ import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procu
 
 const show = (n: number) => n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order", supplierDiscount }: {
+export function PrProfit({ lineChoices, lines, discountShare, canSeeProfit, hasSalesOrder, expenses, rates, onExpenses, onRates, source = "sales order", supplierDiscount }: {
+  /** the lines an expense can be tagged to (by product code); without it expenses are general only */
+  lineChoices?: { code: string; label: string }[];
   /** where the selling prices come from */
   source?: "sales order" | "customer PO";
   lines: ProfitLine[];
@@ -66,6 +68,19 @@ export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, ex
                   {onExpenses ? (
                     <>
                       <Input value={e.description} placeholder="Description" aria-label={`Expense ${i + 1} description`} onChange={(x) => edit(i, { description: x.target.value })} className="h-7 min-w-0 flex-1 text-xs" />
+                      {lineChoices && lineChoices.length > 0 && (
+                        <select
+                          value={e.productCode ?? ""}
+                          aria-label={`Expense ${i + 1} is for`}
+                          title="Tag the expense to a product: it follows that product onto the supplier PO that orders it"
+                          onChange={(x) => edit(i, { productCode: x.target.value || null })}
+                          className="h-7 w-36 shrink-0 rounded-md border border-input bg-background px-1.5 text-xs"
+                        >
+                          <option value="">General</option>
+                          {lineChoices.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                          {e.productCode && !lineChoices.some((c) => c.code === e.productCode) && <option value={e.productCode}>{e.productCode}</option>}
+                        </select>
+                      )}
                       <AccountingInput value={e.amount} aria-label={`Expense ${i + 1} amount`} onValueChange={(amount) => edit(i, { amount })} className="h-7 w-32 shrink-0 text-xs" />
                       <button type="button" aria-label={`Remove expense ${i + 1}`} onClick={() => onExpenses(expenses.filter((_, k) => k !== i))} className="shrink-0 text-muted-foreground hover:text-destructive">
                         <TrashIcon className="h-3.5 w-3.5" />
@@ -73,7 +88,7 @@ export function PrProfit({ lines, discountShare, canSeeProfit, hasSalesOrder, ex
                     </>
                   ) : (
                     <>
-                      <span className="min-w-0 flex-1 break-words text-xs">{e.description || "Expense"}</span>
+                      <span className="min-w-0 flex-1 break-words text-xs">{e.description || "Expense"}{e.productCode && <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">for {e.productCode}</span>}</span>
                       <span className="text-xs tabular-nums">{show(parseFloat(e.amount) || 0)}</span>
                     </>
                   )}

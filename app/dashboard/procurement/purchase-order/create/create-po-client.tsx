@@ -6,7 +6,7 @@ import { lineCost } from "@/lib/procurement/supplier-discount";
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { getLastPurchasePrices } from "@/server/purchase-order";
+import { getLastPurchasePrices, getSupplierPoSummary, getPoLineContext, type SupplierPoSummary, type PoLineContext } from "@/server/purchase-order";
 import { useAutoSave, useUserInteracted } from "@/lib/use-auto-save";
 import { PoProfit } from "@/app/dashboard/procurement/purchase-order/_shared/po-profit";
 import type { Expense, Rates } from "@/lib/procurement/profit";
@@ -136,7 +136,15 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   // the date the PO is made out: it decides which organization handles a supplier that changed hands on a date
   const today = todayKL();
   const [poDate, setPoDate] = useState(today);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  // the requisition's expenses tagged to a product follow it onto the PO that orders it
+  const expensesFor = (lines: { productCode?: string | null }[]): Expense[] => {
+    const codes = new Set(lines.map((l) => (l.productCode ?? "").trim()).filter(Boolean));
+    return (prData?.expenses ?? []).filter((e) => codes.has(e.productCode)).map((e) => ({ ...e }));
+  };
+  const [expenses, setExpenses] = useState<Expense[]>(() =>
+    isPrMode && initialSupplierId
+      ? expensesFor(prData!.items.filter((pi) => !pi.preferredSupplierId || pi.preferredSupplierId === initialSupplierId))
+      : []);
   const [rates, setRates] = useState<Rates>(prData?.exchangeRates ?? {});
   const [pricing, setPricing] = useState<PricingPick>({ method: "", marginPct: "" });
 
@@ -216,6 +224,7 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       return;
     }
     const mine = prItemsRef.current.filter((pi) => !pi.preferredSupplierId || pi.preferredSupplierId === newId);
+    if (newId !== supplierId) setExpenses(expensesFor(mine));
     // the PO is in the currency of this supplier's requisition lines
     if (mine.length > 0) setCurrency(detectCurrency(mine));
     setItems(mine.map(prItemToLine));
@@ -240,6 +249,23 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
   const siblingSupplier = !!ic.preview || !!suppliers.find((s) => s.id === supplierId)?.linkedOrganizationId;
   const priceCodes = [...new Set(items.map((i) => (i.productCode ?? "").trim()).filter(Boolean))].sort().join("|");
   const pricedFor = useRef<string>("");
+  // the supplier's history with this company, and what is already in stock / on order for each line's product
+  const [supplierSummary, setSupplierSummary] = useState<SupplierPoSummary | null>(null);
+  useEffect(() => {
+    if (!supplierId) { setSupplierSummary(null); return; }
+    let live = true;
+    getSupplierPoSummary(supplierId).then((r) => { if (live) setSupplierSummary(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [supplierId]);
+  const [lineContext, setLineContext] = useState<Record<string, PoLineContext>>({});
+  useEffect(() => {
+    if (!priceCodes) { setLineContext({}); return; }
+    let live = true;
+    getPoLineContext(priceCodes.split("|")).then((r) => { if (live) setLineContext(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [priceCodes]);
+  // what the requisition estimated for each of its lines
+  const prEstimates = Object.fromEntries((prData?.items ?? []).map((pi) => [pi.id, { cost: pi.estimatedUnitCost, currency: pi.currency }]));
   useEffect(() => {
     if (!supplierId || siblingSupplier || !priceCodes) return;
     const key = `${supplierId}|${priceCodes}`;
@@ -774,6 +800,16 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
       />
 
       <div className="space-y-6">
+        {/* ── Running totals: in view while the lines are filled in ── */}
+        <div className="sticky top-2 z-20 flex items-center gap-x-5 gap-y-1 flex-wrap rounded-xl border border-border bg-background/95 backdrop-blur px-4 py-2 text-xs shadow-sm tabular-nums">
+          <span className="text-muted-foreground">{items.filter((i) => i.description || i.productCode).length} line{items.filter((i) => i.description || i.productCode).length !== 1 ? "s" : ""} · {items.reduce((n, i) => n + (parseFloat(i.qty ?? "0") || 0), 0).toLocaleString("en-MY", { maximumFractionDigits: 2 })} qty</span>
+          <span className="text-muted-foreground">Items {fmt(gross, currency)}</span>
+          {discAmt > 0 && <span className="text-muted-foreground">Discount −{fmt(discAmt, currency)}</span>}
+          <span className="text-muted-foreground">Subtotal {fmt(subtotal, currency)}</span>
+          {sstAmt > 0 && <span className="text-muted-foreground">SST {fmt(sstAmt, currency)}</span>}
+          <span className="ml-auto font-semibold text-sm">Total {fmt(grand, currency)}</span>
+        </div>
+
         {/* ── PR source banner (PR mode only) ── */}
         {isPrMode && (
           <section className="border border-blue-200 dark:border-blue-800 rounded-xl bg-blue-50/50 dark:bg-blue-900/10 p-4 space-y-2">
@@ -793,6 +829,13 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
                 </span>
               ))}
             </div>
+            <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-xs text-blue-800/80 dark:text-blue-300/80">
+              <span>{prData!.status === "partially_ordered" ? "Partly ordered" : "Approved"} · {prData!.orderedLines} of {prData!.totalLines} line{prData!.totalLines !== 1 ? "s" : ""} already on a PO</span>
+              {prData!.requestedByName && <span>Requested by {prData!.requestedByName} · {new Date(prData!.createdAt).toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" })}</span>}
+              {prData!.approvedByName && <span>Approved by {prData!.approvedByName}{prData!.approvedAt ? ` · ${new Date(prData!.approvedAt).toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" })}` : ""}</span>}
+              {prData!.soDeliveryDate && <span>Delivery by {new Date(prData!.soDeliveryDate).toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" })}</span>}
+            </div>
+            {prData!.notes && <p className="text-xs text-blue-800/80 dark:text-blue-300/80 whitespace-pre-wrap">Notes: {prData!.notes}</p>}
             <p className="text-xs text-blue-700 dark:text-blue-400">
               Select a supplier below — items will be filtered to show only those assigned to that supplier.
             </p>
@@ -877,6 +920,35 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
               </optgroup>
             </select>
           )}
+          {(() => {
+            const sup = suppliers.find((x) => x.id === supplierId);
+            if (!sup) return null;
+            const day = (d: Date | string | null | undefined) => (d ? new Date(d).toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" }) : "");
+            return (
+              <div className="mt-3 rounded-lg border border-border bg-muted/20 px-3 py-2.5 space-y-1 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-medium text-sm">{sup.name}</span>
+                  {sup.registrationNo && <span className="font-mono text-[11px] text-muted-foreground">Reg {sup.registrationNo}</span>}
+                  {sup.linkedOrganizationId && <span className="text-[10px] px-1.5 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-400">Intercompany</span>}
+                </div>
+                <div className="flex items-center gap-x-4 gap-y-0.5 flex-wrap text-muted-foreground">
+                  {sup.contactPerson && <span>{sup.contactPerson}</span>}
+                  {sup.contactNo && <span>{sup.contactNo}</span>}
+                  {sup.email && <span>{sup.email}</span>}
+                </div>
+                {sup.address && <p className="text-muted-foreground whitespace-pre-wrap">{sup.address}</p>}
+                <p className="text-muted-foreground tabular-nums">
+                  {!supplierSummary ? "Loading history…" : supplierSummary.poCount === 0
+                    ? "No POs to this supplier yet"
+                    : <>
+                        {supplierSummary.poCount} PO{supplierSummary.poCount !== 1 ? "s" : ""} so far{supplierSummary.openCount > 0 && ` (${supplierSummary.openCount} not fully received)`}
+                        {supplierSummary.lastPoNo && <> · last {supplierSummary.lastPoNo}{supplierSummary.lastPoDate && ` on ${day(supplierSummary.lastPoDate)}`}</>}
+                        {supplierSummary.spent && supplierSummary.spent.length > 0 && <> · {supplierSummary.spent.map((c) => fmt(c.amount, c.currency)).join(" + ")} ordered</>}
+                      </>}
+                </p>
+              </div>
+            );
+          })()}
           <IntercompanyPricingPicker
             supplierId={supplierId}
             poDate={poDate}
@@ -1168,6 +1240,8 @@ export function CreatePurchaseOrderClient({ suppliers, approvedSos = [], custome
           loadingSoItems={loadingSoItems}
           isPrMode={isPrMode}
           supplierId={supplierId}
+          lineContext={lineContext}
+          prEstimates={prEstimates}
           updateItem={updateItem}
           addLine={addLine}
           removeLine={removeLine}
