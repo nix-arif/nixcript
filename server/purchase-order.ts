@@ -1626,6 +1626,7 @@ export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Prom
   let totals = { subtotal: input.subtotal ?? "0", sst: input.sst ?? "0", grandTotal: input.grandTotal ?? "0" };
   let pricing: { method: string; marginPct: string | null } | null = null;
   if (sup?.linkedOrganizationId && (await getOwnerOrgIds(orgId)).includes(sup.linkedOrganizationId)) {
+    if (sup.linkedOrganizationId === orgId) throw new Error("A company can't raise a purchase order to itself");
     await assertIntercompanyAllowed(orgId, sup.linkedOrganizationId);
     const priced = await priceIntercompanyLines(sup.linkedOrganizationId, orgId, input.items, { method: input.pricingMethod, marginPct: input.pricingMarginPct }, input.customerPoIds ?? [], route?.originalName);
     pricing = { method: priced.method, marginPct: priced.marginPct };
@@ -2024,6 +2025,7 @@ async function applyPurchaseOrderUpdate(existing: PurchaseOrderRow, input: Updat
   if (supplierId) {
     const [pricedSup] = await db.select({ linkedOrganizationId: supplier.linkedOrganizationId }).from(supplier).where(eq(supplier.id, supplierId));
     if (pricedSup?.linkedOrganizationId && (await getOwnerOrgIds(existing.organizationId)).includes(pricedSup.linkedOrganizationId)) {
+      if (pricedSup.linkedOrganizationId === existing.organizationId) throw new Error("A company can't raise a purchase order to itself");
       await assertIntercompanyAllowed(existing.organizationId, pricedSup.linkedOrganizationId);
       const sameSupplier = supplierId === existing.supplierId;
       const priced = await priceIntercompanyLines(pricedSup.linkedOrganizationId, existing.organizationId, input.items, {

@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/db";
-import { supplier, member, organization } from "@/db/schema";
+import { supplier, member, organization, organizationProfile } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { eq, and, ilike, asc, inArray, sql } from "drizzle-orm";
 import { assertSupplierAllowed } from "@/server/supplier-restrictions";
@@ -32,12 +32,16 @@ export interface UpdateSupplierInput extends CreateSupplierInput {
   id: string;
 }
 
-// A company can't be its own supplier.
-async function assertNotOwnOrganization(orgId: string, name: string) {
-  const [org] = await db.select({ name: organization.name }).from(organization).where(eq(organization.id, orgId));
-  if (org && org.name.trim().toLowerCase() === name.trim().toLowerCase()) {
-    throw new Error(`${org.name} is your own company — a company can't be its own supplier`);
-  }
+// Neither the company itself nor a sister company can be added by hand: sister companies are supplied automatically
+// by the "Allow intercompany transactions" switch (Organization Profile).
+async function assertNotGroupCompany(orgId: string, name: string) {
+  const ids = await getOwnerOrgIds(orgId);
+  const orgs = await db.select({ id: organization.id, name: organization.name }).from(organization).where(inArray(organization.id, ids));
+  const hit = orgs.find((o) => o.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (!hit) return;
+  throw new Error(hit.id === orgId
+    ? `${hit.name} is your own company — a company can't be its own supplier`
+    : `${hit.name} is one of your companies. It is listed as a supplier automatically when "Allow intercompany transactions" is on in Organization Profile`);
 }
 
 // A supplier is a sister company when its name is one of the owner's other organizations' names (case/space
@@ -65,24 +69,45 @@ export async function getOwnerOrganizations(): Promise<{ id: string; name: strin
     .orderBy(asc(organization.name));
 }
 
-// `ownOnly: true` lists just the active organization's suppliers (the
-// Suppliers page). Otherwise the pickers get one entry per supplier name
-// across the owner's organizations — the same company is stored once per
-// organization — preferring the active organization's record.
-export async function getSuppliers(search?: string, opts?: { ownOnly?: boolean }): Promise<Supplier[]> {
-  const { orgId } = await requireAccess("supplier:read");
-  const orgIds = opts?.ownOnly ? [orgId] : await getOwnerOrgIds(orgId);
+// Sister companies are suppliers automatically: with "Allow intercompany transactions" on, each sister company that
+// also allows it is listed as a supplier (created here the first time it is needed), and none can be added by hand.
+// With the switch off, sister-company suppliers are hidden. A company is never its own supplier.
+async function ensureSisterSuppliers(orgId: string, userId: string, orgIds: string[]) {
+  const siblings = orgIds.filter((id) => id !== orgId);
+  const profiles = await db.select({ id: organizationProfile.organizationId, allow: organizationProfile.allowIntercompany })
+    .from(organizationProfile).where(inArray(organizationProfile.organizationId, orgIds));
+  const allows = (id: string) => profiles.find((p) => p.id === id)?.allow ?? true;
+  const visibleSisters = allows(orgId) ? siblings.filter(allows) : [];
+  if (visibleSisters.length) {
+    const own = await db.select({ linked: supplier.linkedOrganizationId, name: supplier.name }).from(supplier).where(eq(supplier.organizationId, orgId));
+    const orgs = await db.select({ id: organization.id, name: organization.name }).from(organization).where(inArray(organization.id, visibleSisters));
+    for (const o of orgs) {
+      const have = own.some((r) => r.linked === o.id || r.name.trim().toLowerCase() === o.name.trim().toLowerCase());
+      if (!have) await db.insert(supplier).values({ id: nanoid(), organizationId: orgId, name: o.name, linkedOrganizationId: o.id, createdBy: userId });
+    }
+  }
+  return { allows, visibleSisters };
+}
+
+// One entry per supplier name across the owner's organizations (the same company is stored once per organization),
+// preferring the active organization's record.
+export async function getSuppliers(search?: string): Promise<Supplier[]> {
+  const { orgId, userId } = await requireAccess("supplier:read");
+  const orgIds = await getOwnerOrgIds(orgId);
+  const { visibleSisters } = await ensureSisterSuppliers(orgId, userId, orgIds);
 
   const baseFilter = orgIds.length === 1
     ? eq(supplier.organizationId, orgIds[0])
     : inArray(supplier.organizationId, orgIds);
 
-  const rows = await db
+  const all = await db
     .select()
     .from(supplier)
     .where(search ? and(baseFilter, ilike(supplier.name, `%${search}%`)) : baseFilter)
     .orderBy(asc(supplier.name));
-  if (opts?.ownOnly) return rows;
+  // a record for a sister company shows only while intercompany is allowed on both sides; never for the company itself
+  const rows = all.filter((r) => !r.linkedOrganizationId || !orgIds.includes(r.linkedOrganizationId)
+    || (r.linkedOrganizationId !== orgId && visibleSisters.includes(r.linkedOrganizationId)));
 
   const byName = new Map<string, Supplier>();
   for (const r of rows) {
@@ -103,7 +128,7 @@ async function assertSupplierNameFree(organizationId: string, name: string, exce
 export async function createSupplier(input: CreateSupplierInput): Promise<Supplier> {
   const { orgId, userId } = await requireAccess("supplier:create");
   await assertSupplierAllowed(orgId, input.name);
-  await assertNotOwnOrganization(orgId, input.name);
+  await assertNotGroupCompany(orgId, input.name);
   await assertSupplierNameFree(orgId, input.name);
   const linkedOrganizationId = await siblingOrgIdByName(orgId, input.name);
 
@@ -140,7 +165,7 @@ export async function updateSupplier(input: UpdateSupplierInput): Promise<Suppli
   // caller's active one — an owner can edit a sibling org's supplier from
   // here too (see baseFilter above), so "own org" must mean the record's.
   await assertSupplierAllowed(check.organizationId, input.name);
-  await assertNotOwnOrganization(check.organizationId, input.name);
+  if ((await db.select({ n: supplier.name }).from(supplier).where(eq(supplier.id, input.id)))[0]?.n.trim().toLowerCase() !== input.name.trim().toLowerCase()) await assertNotGroupCompany(check.organizationId, input.name);
   await assertSupplierNameFree(check.organizationId, input.name, input.id);
   const linkedOrganizationId = await siblingOrgIdByName(check.organizationId, input.name);
 
