@@ -115,7 +115,7 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
         await createSupplier(form);
         toast.success("Supplier created");
       }
-      setSuppliers(await getSuppliers(undefined, { ownOnly: true }));
+      setSuppliers(await getSuppliers());
       setOpen(false);
     } catch (e: any) {
       toast.error(e.message);
@@ -129,7 +129,7 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
     setDeleting(id);
     try {
       await deleteSupplier(id);
-      setSuppliers(await getSuppliers(undefined, { ownOnly: true }));
+      setSuppliers(await getSuppliers());
       toast.success("Supplier deleted");
     } catch (e: any) {
       toast.error(e.message);
@@ -209,13 +209,13 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
                       <Highlight text={s.registrationNo} query={search} />
                     </span>
                   )}
-                  {s.linkedOrganizationId && orgName(s.linkedOrganizationId) && (
+                  {s.linkedOrganizationId && (
                     <span
                       className="flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800"
-                      title="This supplier is one of your other organizations"
+                      title={`Sister company${orgName(s.linkedOrganizationId) ? ` (${orgName(s.linkedOrganizationId)})` : ""} — a PO to this supplier auto-creates a Sales Order in that company`}
                     >
                       <Link2Icon className="w-3 h-3 shrink-0" />
-                      {orgName(s.linkedOrganizationId)}
+                      Intercompany
                     </span>
                   )}
                 </div>

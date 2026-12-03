@@ -5,7 +5,7 @@ import { SupplierClient } from "./supplier-client";
 export default async function SupplierPage() {
   await requirePermission("supplier:read");
   const [suppliers, ownerOrganizations] = await Promise.all([
-    getSuppliers(undefined, { ownOnly: true }),
+    getSuppliers(),
     getOwnerOrganizations(),
   ]);
   return <SupplierClient initialSuppliers={suppliers} ownerOrganizations={ownerOrganizations} />;
