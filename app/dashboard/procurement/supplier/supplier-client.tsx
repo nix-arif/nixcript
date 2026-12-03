@@ -115,7 +115,7 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
         await createSupplier(form);
         toast.success("Supplier created");
       }
-      setSuppliers(await getSuppliers());
+      setSuppliers(await getSuppliers(undefined, { all: true }));
       setOpen(false);
     } catch (e: any) {
       toast.error(e.message);
@@ -129,7 +129,7 @@ export function SupplierClient({ initialSuppliers, ownerOrganizations }: Props) 
     setDeleting(id);
     try {
       await deleteSupplier(id);
-      setSuppliers(await getSuppliers());
+      setSuppliers(await getSuppliers(undefined, { all: true }));
       toast.success("Supplier deleted");
     } catch (e: any) {
       toast.error(e.message);

@@ -3,7 +3,7 @@
 import { db } from "@/db";
 import { supplier, member, organization } from "@/db/schema";
 import { nanoid } from "nanoid";
-import { eq, and, ilike, asc, inArray } from "drizzle-orm";
+import { eq, and, ilike, asc, inArray, sql } from "drizzle-orm";
 import { assertSupplierAllowed } from "@/server/supplier-restrictions";
 
 
@@ -58,7 +58,11 @@ export async function getOwnerOrganizations(): Promise<{ id: string; name: strin
     .orderBy(asc(organization.name));
 }
 
-export async function getSuppliers(search?: string): Promise<Supplier[]> {
+// `all: true` lists every owner-organization's record (the Suppliers page,
+// where a sibling company's record is editable). Otherwise one entry per
+// supplier name — the same company is stored once per organization, and the
+// pickers should offer it once, preferring the active organization's record.
+export async function getSuppliers(search?: string, opts?: { all?: boolean }): Promise<Supplier[]> {
   const { orgId } = await requireAccess("supplier:read");
   const orgIds = await getOwnerOrgIds(orgId);
 
@@ -66,16 +70,33 @@ export async function getSuppliers(search?: string): Promise<Supplier[]> {
     ? eq(supplier.organizationId, orgIds[0])
     : inArray(supplier.organizationId, orgIds);
 
-  return db
+  const rows = await db
     .select()
     .from(supplier)
     .where(search ? and(baseFilter, ilike(supplier.name, `%${search}%`)) : baseFilter)
     .orderBy(asc(supplier.name));
+  if (opts?.all) return rows;
+
+  const byName = new Map<string, Supplier>();
+  for (const r of rows) {
+    const key = r.name.trim().toLowerCase();
+    const cur = byName.get(key);
+    if (!cur || (r.organizationId === orgId && cur.organizationId !== orgId)) byName.set(key, r);
+  }
+  return [...byName.values()];
+}
+
+// A company's supplier names are unique (case-insensitive) within it.
+async function assertSupplierNameFree(organizationId: string, name: string, exceptId?: string) {
+  const rows = await db.select({ id: supplier.id }).from(supplier)
+    .where(and(eq(supplier.organizationId, organizationId), sql`lower(trim(${supplier.name})) = ${name.trim().toLowerCase()}`));
+  if (rows.some((r) => r.id !== exceptId)) throw new Error(`A supplier named "${name.trim()}" already exists`);
 }
 
 export async function createSupplier(input: CreateSupplierInput): Promise<Supplier> {
   const { orgId, userId } = await requireAccess("supplier:create");
   await assertSupplierAllowed(orgId, input.name);
+  await assertSupplierNameFree(orgId, input.name);
   const linkedOrganizationId = await resolveLinkedOrgId(orgId, input.linkedOrganizationId);
 
   const [row] = await db
@@ -111,6 +132,7 @@ export async function updateSupplier(input: UpdateSupplierInput): Promise<Suppli
   // caller's active one — an owner can edit a sibling org's supplier from
   // here too (see baseFilter above), so "own org" must mean the record's.
   await assertSupplierAllowed(check.organizationId, input.name);
+  await assertSupplierNameFree(check.organizationId, input.name, input.id);
   const linkedOrganizationId = await resolveLinkedOrgId(check.organizationId, input.linkedOrganizationId);
 
   const [row] = await db
