@@ -3,6 +3,7 @@
 import { OrderProgressBadge } from "@/components/so-stock-chip";
 import { RevBadge, useRevisions } from "@/components/amendment-history";
 import { PoLegend } from "../_shared/po-legend";
+import { PoRowDetail } from "../_shared/po-row-detail";
 import { PoTrailHover } from "../po-trail-hover";
 import { PackingListBadges } from "../_shared/packing-list-badges";
 import { ReceivedBadge } from "../_shared/received-badge";
@@ -333,6 +334,7 @@ export function CentralizedPurchaseOrderClient({ initialPos, initialSort = null,
                         </span>
                       )}
                     </div>
+                    <PoRowDetail o={p} showMoney={p.canEdit} />
                   </div>
                 </div>
               </div>

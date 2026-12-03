@@ -2,6 +2,7 @@
 
 import { OrderProgressBadge } from "@/components/so-stock-chip";
 import { RevBadge, useRevisions } from "@/components/amendment-history";
+import { PoRowDetail } from "./_shared/po-row-detail";
 import { PoLegend } from "./_shared/po-legend";
 import { PoTrailHover } from "./po-trail-hover";
 import { PackingListBadges } from "./_shared/packing-list-badges";
@@ -396,6 +397,7 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
                           {o.createdByName && ` · ${o.createdByName}`}
                         </span>
                       </div>
+                      <PoRowDetail o={o} />
                     </div>
 
                     <PackageIcon className="w-3.5 h-3.5 text-muted-foreground/40 shrink-0" />
