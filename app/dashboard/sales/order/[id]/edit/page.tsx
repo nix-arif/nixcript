@@ -5,7 +5,8 @@ import { hasAccess } from "@/lib/permissions/has-access";
 import { getOrgMembers } from "@/server/members";
 import { getOpenCustomerPos } from "@/server/customer-purchase-order";
 import { getOrganizationProfile } from "@/server/organization-profile";
-import { redirect } from "next/navigation";
+import { redirect, notFound } from "next/navigation";
+import { salesOrderInAnotherOfMyCompanies } from "@/lib/org/sales-order-elsewhere";
 import { EditSalesOrderClient } from "./edit-order-client";
 
 export default async function EditSalesOrderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -18,6 +19,8 @@ export default async function EditSalesOrderPage({ params }: { params: Promise<{
     getOrganizationProfile().catch(() => null),
   ]);
   // deleted (or never there): back to the list, which says so — not a 404
+  // in another of the user's companies (another tab switched the session's company): not "gone" — the tab restores its own company and retries
+  if (!order && (await salesOrderInAnotherOfMyCompanies(id))) notFound();
   if (!order) redirect("/dashboard/sales/order?gone=1");
   if (order.createdBy !== session.user.id) redirect(`/dashboard/sales/order/${id}`);
   if (order.status === "submitted" || order.status === "confirmed") {

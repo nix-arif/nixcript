@@ -9,6 +9,7 @@ import { customerPurchaseOrder, documentAmendment, purchaseOrder, purchaseOrderI
 import { getSession } from "@/lib/auth/require-access";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import type { AmendmentRecord, DocSnapshot, DocType } from "@/lib/amendment/customer-po";
+import { liveSnapshot } from "@/lib/amendment/recall";
 
 export async function getDocumentAmendments(docType: DocType, docId: string): Promise<AmendmentRecord[]> {
   const { orgId } = await getSession();
@@ -27,7 +28,7 @@ export async function getDocumentAmendments(docType: DocType, docId: string): Pr
       .leftJoin(user, eq(user.id, documentAmendment.createdBy))
       .where(and(eq(documentAmendment.docType, docType), eq(documentAmendment.docId, docId), inArray(documentAmendment.organizationId, orgIds)))
       .orderBy(desc(documentAmendment.revision));
-    return rows.map((r) => ({ id: r.id, revision: r.revision, reason: r.reason, summary: r.changes?.summary ?? [], createdAt: r.createdAt, createdByName: r.createdByName }));
+    return rows.map((r) => ({ id: r.id, revision: r.revision, reason: r.reason, summary: r.changes?.summary ?? [], createdAt: r.createdAt, kind: r.changes?.kind, pending: r.changes?.pending, createdByName: r.createdByName }));
   } catch {
     return []; // a database without the amendments table yet
   }
@@ -75,6 +76,10 @@ async function currentSnapshot(docType: DocType, docId: string, orgIds: string[]
     if (!so) return null;
     const items = await db.select().from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, docId)).orderBy(asc(salesOrderItem.rowNo));
     return plain({ doc: so, items });
+  }
+  if (docType === "pr") {
+    const live = await liveSnapshot("pr", docId);
+    return live && orgIds.includes(live.orgId) ? live.snap : null;
   }
   const [po] = await db.select().from(purchaseOrder).where(and(eq(purchaseOrder.id, docId), inArray(purchaseOrder.organizationId, orgIds)));
   if (!po) return null;

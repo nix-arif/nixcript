@@ -42,6 +42,7 @@ import { soLineQty, soLineQtyText } from "@/lib/sales-order/set-qty";
 import { eq, and, ne, desc, asc, inArray, notInArray, sql, ilike, isNotNull, isNull, or } from "drizzle-orm";
 import { amt, pct, lineCost } from "@/lib/procurement/supplier-discount";
 import { poGrossProfits } from "@/lib/procurement/po-profits";
+import { recordRecall, completeRecall } from "@/lib/amendment/recall";
 import { inheritedExpensesForPos, untakenTaggedExpenses } from "@/lib/procurement/inherited-expenses";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
@@ -2114,6 +2115,7 @@ export async function confirmPurchaseOrder(id: string, manualPoNo?: string): Pro
     .set({ status: "confirmed", poNo, ...(po.purchaseRequisitionId ? { approvedBy: userId, approvedAt: new Date() } : {}) })
     .where(eq(purchaseOrder.id, id))
     .returning();
+  await completeRecall("po", id); // issued again after a recall: what changed
 
   if (po.purchaseRequisitionId) {
     const items = await db.select({ productCode: purchaseOrderItem.productCode }).from(purchaseOrderItem).where(eq(purchaseOrderItem.purchaseOrderId, id));
@@ -2559,6 +2561,7 @@ export async function approvePurchaseOrder(id: string): Promise<void> {
 
   await db.update(purchaseOrder).set({ status: "confirmed", poNo, approvedBy: userId, approvedAt: new Date() }).where(eq(purchaseOrder.id, id));
   await syncPoNoOnDocuments(id, orgId, po.poNo, poNo);
+  await completeRecall("po", id);
   await maybeCreateIntercompanySalesOrder(id);
 
   revalidatePath(`/dashboard/procurement/purchase-order/${id}`);
@@ -2645,8 +2648,9 @@ export async function getPurchaseOrderRecallBlockers(poId: string): Promise<stri
 
 // Problems come back as a readable message, not a thrown error (those are
 // hidden in production).
-export async function recallPurchaseOrder(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function recallPurchaseOrder(id: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const { orgId, userId, session } = await requireAccess("purchase-order:approve");
+  if (!reason?.trim()) return { ok: false, error: "Say why it is being recalled" };
   const po = await getPoForWorkflow(id, orgId);
   if (po.status !== "confirmed") return { ok: false, error: "Only confirmed purchase orders can be recalled" };
   try {
@@ -2664,6 +2668,7 @@ export async function recallPurchaseOrder(id: string): Promise<{ ok: true } | { 
     };
   }
 
+  await recordRecall("po", id, userId, reason); // the version as it was, and why (a new revision)
   await db.update(purchaseOrder).set({ status: "draft" }).where(eq(purchaseOrder.id, id));
 
   revalidatePath(`/dashboard/procurement/purchase-order/${id}`);
@@ -2697,6 +2702,7 @@ export async function reconfirmPurchaseOrder(id: string): Promise<void> {
     .update(purchaseOrder)
     .set({ status: "confirmed", ...(neverIssued ? { poNo, ...(po.purchaseRequisitionId ? { approvedBy: userId, approvedAt: new Date() } : {}) } : {}) })
     .where(eq(purchaseOrder.id, id));
+  await completeRecall("po", id);
   if (neverIssued && poNo && po.purchaseRequisitionId) {
     const items = await db.select({ productCode: purchaseOrderItem.productCode }).from(purchaseOrderItem).where(eq(purchaseOrderItem.purchaseOrderId, id));
     await linkPrItemsToPo(orgId, po.purchaseRequisitionId, id, poNo, items.map((i) => i.productCode));

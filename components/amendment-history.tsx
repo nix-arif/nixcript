@@ -14,9 +14,12 @@ export function AmendmentHistory({
   docType,
   docId,
   onRevision,
+  refreshKey,
 }: {
   docType: DocType;
   docId: string;
+  /** changes (the document's status, say) when its history may have changed: reloads it */
+  refreshKey?: string;
   /** The document's current revision once loaded (0: never amended) */
   onRevision?: (revision: number) => void;
 }) {
@@ -30,13 +33,13 @@ export function AmendmentHistory({
     return () => { live = false; };
     // onRevision is a callback from the page: loading once per document is enough
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docType, docId]);
+  }, [docType, docId, refreshKey]);
 
   if (!rows || rows.length === 0) return null;
   return (
     <section className="border border-border rounded-xl p-4 space-y-3">
       <h2 className="flex items-center gap-2 text-sm font-semibold">
-        <FilePenLineIcon className="h-4 w-4 text-amber-600" /> Amendments
+        <FilePenLineIcon className="h-4 w-4 text-amber-600" /> Revisions
         <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Rev {rows[0].revision}</span>
         <button type="button" onClick={() => setVersionsOpen(true)}
           className="ml-auto inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted">
@@ -49,12 +52,14 @@ export function AmendmentHistory({
           <li key={r.id} className="text-xs">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-semibold">Rev {r.revision}</span>
+              {r.kind === "recall" && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">Recalled</span>}
               <span className="text-muted-foreground">
                 {new Date(r.createdAt).toLocaleString("en-MY", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
                 {r.createdByName ? ` · ${r.createdByName}` : ""}
               </span>
             </div>
-            <p className="mt-0.5">{r.reason}</p>
+            <p className="mt-0.5">{r.kind === "recall" ? <><span className="text-muted-foreground">Why: </span>{r.reason}</> : r.reason}</p>
+            {r.pending && <p className="mt-1 text-muted-foreground italic">Recalled: what changed is shown once it is approved again.</p>}
             {r.summary.length > 0 && (
               <ul className="mt-1 list-disc pl-4 text-muted-foreground">
                 {r.summary.map((s, i) => <li key={i}>{s}</li>)}
@@ -91,7 +96,7 @@ export function RevBadge({ revision }: { revision?: number }) {
 }
 
 // Rev badges that look themselves up: every badge on the page asks in one go, per kind of document
-const revQueue: Record<DocType, Map<string, ((rev: number) => void)[]>> = { cpo: new Map(), so: new Map(), po: new Map() };
+const revQueue: Record<DocType, Map<string, ((rev: number) => void)[]>> = { cpo: new Map(), so: new Map(), po: new Map(), pr: new Map() };
 const revTimer: Partial<Record<DocType, ReturnType<typeof setTimeout>>> = {};
 function loadRevision(docType: DocType, docId: string): Promise<number> {
   return new Promise((resolve) => {

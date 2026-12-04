@@ -1,6 +1,7 @@
 "use server";
 
 import { isIntercompanyAllowed } from "@/lib/intercompany/allowed";
+import { recordRecall, completeRecall } from "@/lib/amendment/recall";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { discardDraftPos, draftPosOfSo } from "@/lib/purchase-order/draft-pos";
 import { isSelfActionAllowed } from "@/server/approval-settings";
@@ -1477,6 +1478,7 @@ type SubmittedSo = { id: string; soNo: string; customerSnapshot: unknown; grandT
 async function confirmSubmittedSo(orgId: string, userId: string, actorName: string, so: SubmittedSo, auto: boolean): Promise<string> {
   const id = so.id;
   await db.update(salesOrder).set({ status: "confirmed", approvedBy: userId, approvedAt: new Date() }).where(eq(salesOrder.id, id));
+  await completeRecall("so", id); // approved again after a recall: what changed
   const soNo = await assignSoNumber(orgId, id, so.soNo);
 
   const soItems = await db
@@ -1959,8 +1961,9 @@ export async function cancelIntercompanySalesOrdersForPo(poId: string): Promise<
 
 // Problems come back as a readable message, not a thrown error (those are
 // hidden in production).
-export async function recallSalesOrder(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function recallSalesOrder(id: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const { orgId, userId, session } = await requireAccess("sales-order:approve");
+  if (!reason?.trim()) return { ok: false, error: "Say why it is being recalled" };
 
   const [so] = await db
     .select({ id: salesOrder.id, soNo: salesOrder.soNo, status: salesOrder.status, customerSnapshot: salesOrder.customerSnapshot, grandTotal: salesOrder.grandTotal, createdBy: salesOrder.createdBy, stockReservationStatus: salesOrder.stockReservationStatus })
@@ -1982,6 +1985,8 @@ export async function recallSalesOrder(id: string): Promise<{ ok: true } | { ok:
       error: `Can't recall ${so.soNo}: ${plan.blockers.join("; ")}.`,
     };
   }
+
+  await recordRecall("so", id, userId, reason); // the version as it was, and why (a new revision)
 
   // its PRs not approved yet and draft supplier POs were made from the order as it was: deleted (raised
   // again after it's confirmed); a PR waiting for approval is withdrawn, and its approvers are told

@@ -53,7 +53,7 @@ type CpoRow = typeof customerPurchaseOrder.$inferSelect;
 type SoItemRow = typeof salesOrderItem.$inferSelect;
 type CpoLine = NonNullable<CpoRow["items"]>[number];
 
-export type DocType = "cpo" | "so" | "po";
+export type DocType = "cpo" | "so" | "po" | "pr";
 
 /** A whole document as it was at one revision: its header and its lines. */
 export type DocSnapshot = { doc: Record<string, unknown>; items: Record<string, unknown>[] };
@@ -735,6 +735,8 @@ async function cascadeToSibling(poId: string, userId: string, reason: string, de
 
 export type AmendmentRecord = {
   id: string; revision: number; reason: string; summary: string[]; createdAt: Date; createdByName: string | null;
+  /** "recall": the document was recalled to be corrected (its summary is filled in when it is approved again) */
+  kind?: "recall"; pending?: boolean;
 };
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;

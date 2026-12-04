@@ -1,5 +1,6 @@
 "use client";
 
+import { askRecallReason } from "@/lib/recall-reason";
 import { useItemViewer } from "@/components/item-viewer";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
 import { SoStockChip } from "@/components/so-stock-chip";
@@ -296,10 +297,11 @@ export function SalesOrderDetailClient({
     const drafts = recallDrafts.length
       ? `\n\nAlso deleted, as ${recallDrafts.length > 1 ? "they were" : "it was"} made from the order as it is now (raised again after it's confirmed): ${recallDrafts.join(", ")}. A PR waiting for approval is withdrawn, and its approvers are told.`
       : "";
-    if (!confirm(`Recall ${order.soNo} to draft so it can be changed? Its reserved stock is released, and it needs to be submitted again.${drafts}`)) return;
+    const reason = askRecallReason(order.soNo, `Recall ${order.soNo} to draft so it can be changed? Its reserved stock is released, and it needs to be submitted again. It becomes a new revision.${drafts}`);
+    if (!reason) return;
     setActioning("recall");
     try {
-      const res = await recallSalesOrder(order.id);
+      const res = await recallSalesOrder(order.id, reason);
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -472,7 +474,7 @@ export function SalesOrderDetailClient({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left column — main info */}
         <div className="lg:col-span-2 space-y-5">
-          <AmendmentHistory docType="so" docId={order.id} />
+          <AmendmentHistory docType="so" docId={order.id} refreshKey={order.status} />
           <DocumentCategoriesCard kind="so" docId={order.id} />
 
           {/* Customer */}

@@ -3649,7 +3649,7 @@ export const documentAmendment = pgTable(
   {
     id: text("id").primaryKey(),
     organizationId: text("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
-    docType: text("doc_type").notNull(), // "cpo" | "so" | "po"
+    docType: text("doc_type").notNull(), // "cpo" | "so" | "po" | "pr"
     docId: text("doc_id").notNull(),
     docNo: text("doc_no"),
     revision: integer("revision").notNull(),
@@ -3658,7 +3658,7 @@ export const documentAmendment = pgTable(
     sourceAmendmentId: text("source_amendment_id"),
     // summary: what changed, in words; before: the whole document as it was before this revision
     // (its header and lines), to view, compare and print old versions (none on the first amendments)
-    changes: json("changes").$type<{ summary: string[]; before?: { doc: Record<string, unknown>; items: Record<string, unknown>[] } }>().notNull(),
+    changes: json("changes").$type<{ summary: string[]; before?: { doc: Record<string, unknown>; items: Record<string, unknown>[] }; kind?: "recall"; pending?: boolean }>().notNull(),
     createdBy: text("created_by").notNull().references(() => user.id),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },

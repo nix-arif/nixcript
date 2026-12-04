@@ -48,6 +48,13 @@ const FIELDS: Record<DocType, { key: string; label: string; show: (d: Row) => st
     { key: "salesPersonName", label: "Sales person", show: (d) => text(d.salesPersonName) },
     { key: "notes", label: "Notes", show: (d) => text(d.notes) },
   ],
+  pr: [
+    { key: "prNo", label: "PR number", show: (d) => text(d.prNo) },
+    { key: "status", label: "Status", show: (d) => text(d.status) },
+    { key: "salesOrderNo", label: "Sales order", show: (d) => text(d.salesOrderNo) },
+    { key: "deliveryDate", label: "Delivery date", show: (d) => date(d.deliveryDate) },
+    { key: "notes", label: "Notes", show: (d) => text(d.notes) },
+  ],
   po: [
     { key: "poNo", label: "PO number", show: (d) => text(d.poNo) },
     { key: "supplier", label: "Supplier", show: (d) => text((d.supplierSnapshot as { name?: string } | null)?.name) },

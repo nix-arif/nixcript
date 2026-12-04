@@ -5,6 +5,7 @@
 // and the centralized twin). The detail page keeps only the compact Progress
 // summary, built from the same trailStates() so the two never disagree.
 
+import { askRecallReason } from "@/lib/recall-reason";
 import { DocRevBadge } from "@/components/amendment-history";
 import type { DocType } from "@/lib/amendment/customer-po";
 import { SoStockChip } from "@/components/so-stock-chip";
@@ -446,7 +447,9 @@ export function FulfilmentTrailClient({
         : `Cancel ${docNo}? It stays on record as cancelled.`,
       delete: `Delete ${docNo}? This removes it permanently and can't be undone.`,
     };
-    if (!confirm(prompts[kind])) return;
+    // a recall asks why (kept with the document's new revision); the others just confirm
+    const recallReason = kind === "recall" ? askRecallReason(docNo, prompts.recall) : null;
+    if (kind === "recall" ? !recallReason : !confirm(prompts[kind])) return;
     const run = {
       so: { recall: recallSalesOrder, cancel: cancelSalesOrder, delete: deleteSalesOrder },
       pr: { recall: recallPurchaseRequisition, cancel: cancelPurchaseRequisition, delete: deletePurchaseRequisition },
@@ -454,7 +457,7 @@ export function FulfilmentTrailClient({
     }[doc][kind];
     setBusyId(id);
     try {
-      const res = await run(id);
+      const res = await (run as (id: string, reason?: string) => Promise<{ ok: boolean; error?: string }>)(id, recallReason ?? undefined);
       if (!res.ok) {
         toast.error(res.error);
         return;

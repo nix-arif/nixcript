@@ -1,5 +1,6 @@
 "use client";
 
+import { askRecallReason } from "@/lib/recall-reason";
 import { usePoPrDetails, PrCodeTags, PrDescriptionTags, PrQtyTags, PrImageTag } from "../_shared/pr-tags";
 import { discountText } from "@/lib/procurement/supplier-discount";
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
@@ -597,7 +598,7 @@ export function PurchaseOrderDetailClient({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left — supplier + items + GR */}
         <div className="lg:col-span-2 space-y-5">
-          <AmendmentHistory docType="po" docId={order.id} />
+          <AmendmentHistory docType="po" docId={order.id} refreshKey={order.status} />
           <DocumentCategoriesCard kind="po" docId={order.id} />
           {/* the supplier's own quotation: downloaded, replaced or removed here (an issued PO isn't editable, its quotation can still be put right) */}
           {(order.supplierQuotationKey || canManageQuotation) && !hidePricing && (
@@ -1036,10 +1037,14 @@ export function PurchaseOrderDetailClient({
                 {can("purchase-order:approve") && recallBlockers.length === 0 && (
                   <Button
                     size="sm" variant="outline" className="w-full gap-1.5 h-8 text-xs" disabled={!!actioning}
-                    onClick={() => act("recall", async () => {
-                      const res = await recallPurchaseOrder(order.id);
-                      if (!res.ok) throw new Error(res.error);
-                    }, "draft", "Purchase order recalled")}
+                    onClick={() => {
+                      const reason = askRecallReason(order.poNo ?? order.prNo ?? "this PO", "Recall this PO to draft so it can be changed? It keeps its number and becomes a new revision.");
+                      if (!reason) return;
+                      act("recall", async () => {
+                        const res = await recallPurchaseOrder(order.id, reason);
+                        if (!res.ok) throw new Error(res.error);
+                      }, "draft", "Purchase order recalled");
+                    }}
                   >
                     <RotateCcwIcon className="w-3.5 h-3.5" />
                     {actioning === "recall" ? "Recalling…" : "Recall PO"}

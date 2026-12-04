@@ -40,6 +40,7 @@ import { buildDocumentNo } from "@/lib/document-numbering";
 import { assertSelfActionAllowed } from "@/lib/approvals/guard";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { revalidatePath } from "next/cache";
+import { recordRecall, completeRecall } from "@/lib/amendment/recall";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -693,8 +694,9 @@ export async function deletePurchaseRequisition(id: string): Promise<ActionResul
 
 // Approved → back to draft for changes, while no live PO has been raised
 // from it. Same approver permission and self-action rule as approving.
-export async function recallPurchaseRequisition(id: string): Promise<ActionResult> {
+export async function recallPurchaseRequisition(id: string, reason: string): Promise<ActionResult> {
   const { orgId, userId } = await requireAccess("purchase-requisition:approve");
+  if (!reason?.trim()) return { ok: false, error: "Say why it is being recalled" };
   const pr = await loadPr(orgId, id);
   if (!pr) return { ok: false, error: "Purchase requisition not found" };
   const blocked = (await prBlockers(orgId, id, pr)).recall;
@@ -704,6 +706,7 @@ export async function recallPurchaseRequisition(id: string): Promise<ActionResul
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "You can't recall this requisition" };
   }
+  await recordRecall("pr", id, userId, reason); // the version as it was, and why (a new revision)
   // the draft supplier POs were made from it as it was: discarded (a new one is made after it's approved again)
   await discardDraftPosOfPr(orgId, id);
   await db.update(purchaseRequisition).set({ status: "draft", approvedBy: null, approvedAt: null }).where(eq(purchaseRequisition.id, id));
@@ -725,6 +728,7 @@ export async function submitPurchaseRequisition(id: string): Promise<void> {
   if (!(await isApprovalRequired(orgId, "purchase-requisition:approve"))) {
     const prNo = isDraftRef(existing.prNo) ? await generatePrNo(orgId) : existing.prNo;
     await db.update(purchaseRequisition).set({ status: "approved", approvedBy: userId, approvedAt: new Date(), prNo }).where(eq(purchaseRequisition.id, id));
+    await completeRecall("pr", id); // approved again after a recall: what changed
     revalidatePath(`/dashboard/procurement/requisition/${id}`);
     revalidatePath("/dashboard/procurement/requisition");
     revalidatePath("/dashboard/procurement/purchase-order"); // the PRs ready for a supplier PO
@@ -753,6 +757,7 @@ export async function approvePurchaseRequisition(id: string): Promise<void> {
   // a PR gets its running number when it is approved (lib/draft-ref.ts)
   const prNo = isDraftRef(existing.prNo) ? await generatePrNo(orgId) : existing.prNo;
   await db.update(purchaseRequisition).set({ status: "approved", approvedBy: userId, approvedAt: new Date(), prNo }).where(eq(purchaseRequisition.id, id));
+  await completeRecall("pr", id); // approved again after a recall: what changed
   revalidatePath(`/dashboard/procurement/requisition/${id}`);
   revalidatePath("/dashboard/procurement/requisition");
 }

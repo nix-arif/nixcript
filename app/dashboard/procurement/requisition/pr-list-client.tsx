@@ -223,6 +223,7 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                     <td className="px-4 py-3">
                       <div className="font-mono font-semibold text-sm">
                         <Highlight text={pr.prNo} query={search} />
+                        <DocRevBadge docType="pr" docId={pr.id} />
                       </div>
                       <OrderProgressBadge soId={pr.salesOrderId} />
                       <div className="mt-0.5 flex flex-wrap gap-1"><CategoryTags list={f.categoriesOf(pr)} query={search} /></div>

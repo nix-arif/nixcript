@@ -1,5 +1,6 @@
 "use client";
 
+import { askRecallReason } from "@/lib/recall-reason";
 import { reloadIfFailed } from "@/hooks/reload-failed-image";
 import { afterDiscount, discountText, lineCost } from "@/lib/procurement/supplier-discount";
 import { DiscountInput } from "@/components/discount-input";
@@ -7,7 +8,7 @@ import { useItemViewer, type ViewerTrigger } from "@/components/item-viewer";
 import { CostSource, type PriceSource } from "@/components/cost-source";
 import { useApprovalRequired } from "@/lib/approvals/use-approval-required";
 import { OrderProgressBadge } from "@/components/so-stock-chip";
-import { DocRevBadge, AmendedAfterNote } from "@/components/amendment-history";
+import { DocRevBadge, AmendedAfterNote, AmendmentHistory } from "@/components/amendment-history";
 import { DocumentCategoriesCard } from "@/components/document-categories-card";
 import { navigateBack, navigateBackAfterDelete } from "@/hooks/use-back";
 import { useState, useRef, useEffect } from "react";
@@ -351,9 +352,10 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
 
   async function handleRecall() {
     if (blockers?.recall) { toast.error(blockers.recall, { duration: 8000 }); return; }
-    if (!confirm(`Recall ${pr.prNo} to draft so it can be changed?\n\nIt keeps its number, lines and links, and needs to be submitted and approved again.${draftNote("deleted")}`)) return;
+    const reason = askRecallReason(pr.prNo, `Recall ${pr.prNo} to draft so it can be changed?\n\nIt keeps its number, lines and links, and needs to be submitted and approved again. It becomes a new revision.${draftNote("deleted")}`);
+    if (!reason) return;
     await act("recall", async () => {
-      const res = await recallPurchaseRequisition(pr.id);
+      const res = await recallPurchaseRequisition(pr.id, reason);
       if (!res.ok) throw new Error(res.error);
       toast.success(`${pr.prNo} is a draft again: edit it, then submit it for approval.`, { duration: 8000 });
     });
@@ -580,6 +582,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
         description={`Purchase Requisition · ${fmtDate(pr.createdAt)}`}
         action={
           <div className="flex items-center gap-2 flex-wrap">
+            <DocRevBadge docType="pr" docId={pr.id} />
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => navigateBack(router, "/dashboard/procurement/requisition")}>
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
@@ -658,6 +661,8 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       />
 
       <AmendedAfterNote soId={pr.salesOrderId} soNo={pr.salesOrderNo} since={pr.createdAt} />
+      {/* every recall (and the amendments) as a revision: why, when, and what changed */}
+      <AmendmentHistory docType="pr" docId={pr.id} refreshKey={pr.status} />
       <DocumentCategoriesCard kind="pr" docId={pr.id} />
 
       {/* Header info */}

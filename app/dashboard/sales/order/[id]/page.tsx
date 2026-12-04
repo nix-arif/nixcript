@@ -5,7 +5,8 @@ import { getDeliveryOrdersBySoId, getSoItemDeliveredQtys } from "@/server/delive
 import { getPrsBySoId, soHasLinesToRequisition } from "@/server/purchase-requisition";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { getOrganizationProfile } from "@/server/organization-profile";
-import { redirect } from "next/navigation";
+import { redirect, notFound } from "next/navigation";
+import { salesOrderInAnotherOfMyCompanies } from "@/lib/org/sales-order-elsewhere";
 import { SalesOrderDetailClient } from "./so-detail-client";
 
 export default async function SalesOrderDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ draft?: string }> }) {
@@ -20,6 +21,8 @@ export default async function SalesOrderDetailPage({ params, searchParams }: { p
   ]);
 
   // deleted (or never there): back to the list, which says so — not a 404
+  // in another of the user's companies (another tab switched the session's company): not "gone" — the tab restores its own company and retries
+  if (!order && (await salesOrderInAnotherOfMyCompanies(id))) notFound();
   if (!order) redirect("/dashboard/sales/order?gone=1");
 
   const allQuotationIds = (() => {
