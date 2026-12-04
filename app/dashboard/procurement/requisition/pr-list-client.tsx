@@ -112,7 +112,7 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search by PR, SO, customer PO (e.g. PO2600…), supplier, customer, category…"
-          className="pl-9 h-9 text-sm max-w-sm"
+          className="pl-9 h-9 text-sm w-full lg:w-1/2"
         />
       </div>
 
