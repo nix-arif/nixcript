@@ -19,6 +19,8 @@ async function ctx(): Promise<S.Ctx> {
 }
 
 export async function saveSponsorship(input: S.SponsorshipInput, submit: boolean) { return S.saveSponsorship(await ctx(), input, submit); }
+export async function searchSponsorshipSalesOrders(query: string) { return S.searchSalesOrders(await ctx(), query); }
+export async function getSponsorshipSoProducts(soId: string) { return S.salesOrderProducts(await ctx(), soId); }
 export async function getMySponsorships() { return S.listMine(await ctx()); }
 export async function getSponsorshipsToCheck() { return S.listToCheck(await ctx()); }
 export async function getSponsorshipsToApprove() { return S.listToApprove(await ctx()); }

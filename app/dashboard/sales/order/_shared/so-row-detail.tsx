@@ -53,6 +53,7 @@ export function SoRowDetail({ o, showMoney = true }: { o: SalesOrderListRow; sho
             <span>Subtotal {money(o.subtotal)}</span>
             {discount && <span>Discount {discount}</span>}
             {Number(o.sst) > 0 && <span>SST {money(o.sst)}</span>}
+            {d.sponsored != null && <span title="Approved sponsorships made for this order">Sponsored {money(d.sponsored)}</span>}
             {d.profit != null && (
               <span className={cn("font-medium", d.profit >= 0 ? "text-green-700 dark:text-green-400" : "text-red-600 dark:text-red-400")} title="Profit on the lines already ordered from suppliers">
                 Profit on ordered lines {money(d.profit)}

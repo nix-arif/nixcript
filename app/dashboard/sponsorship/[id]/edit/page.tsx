@@ -15,6 +15,7 @@ export default async function EditSponsorshipPage({ params }: { params: Promise<
         id: d.id, sponsorshipNo: d.sponsorshipNo, rejectReason: d.status === "REJECTED" ? d.rejectReason : null,
         recipientType: d.recipientType, recipientName: d.recipientName, recipientOrganization: d.recipientOrganization ?? "", isHcp: d.isHcp, isGovernment: d.isGovernment,
         institutionApproved: d.institutionApproved, title: d.title, purpose: d.purpose, eventDateFrom: d.eventDateFrom ?? "", eventDateTo: d.eventDateTo ?? "", venue: d.venue ?? "",
+        salesOrderId: d.salesOrderId ?? undefined, salesOrderNo: d.salesOrderNo, productCode: d.productCode ?? undefined,
         declarationAccepted: d.declarationAccepted, items: d.items.map((i) => ({ category: i.category, description: i.description, amount: i.amount })),
       }}
     />

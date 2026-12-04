@@ -7,6 +7,7 @@ import { and, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { purchaseOrder, purchaseOrderItem, purchaseRequisition } from "@/db/schema";
 import type { Expense } from "@/lib/procurement/profit";
+import { sponsorshipExpensesForPos } from "@/lib/sponsorship/for-so";
 
 const norm = (c: string | null | undefined) => (c ?? "").trim().toLowerCase();
 
@@ -15,8 +16,11 @@ export const taggedExpenses = (misc: unknown): (Expense & { productCode: string 
   (Array.isArray(misc) ? (misc as Expense[]) : []).filter((e): e is Expense & { productCode: string } => !!e.productCode?.trim());
 
 /** { poId: the expenses it takes from its requisition } for the given POs (those without a requisition get none). */
-export async function inheritedExpensesForPos(pos: { id: string; purchaseRequisitionId: string | null; miscExpenses?: unknown }[]): Promise<Map<string, Expense[]>> {
+export async function inheritedExpensesForPos(pos: { id: string; purchaseRequisitionId: string | null; salesOrderId?: string | null; miscExpenses?: unknown }[]): Promise<Map<string, Expense[]>> {
   const out = new Map<string, Expense[]>();
+  // the sponsorships made for the order the PO is for (read from them; see lib/sponsorship/for-so.ts)
+  const sponsored = await sponsorshipExpensesForPos(pos.map((p) => ({ id: p.id, salesOrderId: p.salesOrderId ?? null })));
+  for (const p of pos) { const e = sponsored.get(p.id); if (e?.length) out.set(p.id, [...e]); }
   const prIds = [...new Set(pos.map((p) => p.purchaseRequisitionId).filter((v): v is string => !!v))];
   if (prIds.length === 0) return out;
 

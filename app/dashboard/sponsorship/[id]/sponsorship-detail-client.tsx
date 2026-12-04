@@ -101,6 +101,13 @@ export function SponsorshipDetailClient({ d }: { d: SponsorshipDetailData }) {
         <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           <div><dt className="text-xs text-muted-foreground">Recipient</dt><dd className="font-medium">{d.recipientName} <span className="font-normal text-muted-foreground">({RECIPIENT_TYPES.find((t) => t.value === d.recipientType)?.label ?? d.recipientType})</span></dd></div>
           <div><dt className="text-xs text-muted-foreground">Institution</dt><dd>{d.recipientOrganization || "—"}</dd></div>
+          {d.salesOrderId && (
+            <div><dt className="text-xs text-muted-foreground">For sales order</dt><dd>
+              <a href={`/dashboard/sales/order/${d.salesOrderId}`} className="font-mono text-blue-600 hover:underline dark:text-blue-400">{d.salesOrderNo ?? "Sales order"}</a>
+              {d.productCode && <span className="ml-1.5 font-mono text-xs text-muted-foreground">· {d.productCode}</span>}
+              <span className="block text-[10px] text-muted-foreground">Its cost counts in the order&apos;s profit once approved</span>
+            </dd></div>
+          )}
           <div><dt className="text-xs text-muted-foreground">Event date</dt><dd>{fmtDate(d.eventDateFrom)}{d.eventDateTo && d.eventDateTo !== d.eventDateFrom ? ` to ${fmtDate(d.eventDateTo)}` : ""}{d.venue ? ` · ${d.venue}` : ""}</dd></div>
           <div className="flex flex-wrap items-center gap-1.5"><dt className="sr-only">Flags</dt>
             {d.isHcp && <span className="rounded-md border border-border px-1.5 py-px text-[11px]">Healthcare professional</span>}

@@ -4,7 +4,7 @@
 // from suppliers (and the profit on that), in one place.
 
 import { useRouter } from "next/navigation";
-import { CheckCircle2Icon, ReceiptIcon, TruckIcon, ShoppingBagIcon } from "lucide-react";
+import { CheckCircle2Icon, ReceiptIcon, TruckIcon, ShoppingBagIcon, HeartHandshakeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { soLineQty } from "@/lib/sales-order/set-qty";
 import type { SoFulfilment, SalesOrderWithItems } from "@/server/sales-order";
@@ -33,7 +33,7 @@ export function SoFulfilmentSections({ order, itemDeliveredQtys, doCount, fulfil
   fulfilment: SoFulfilment | null;
 }) {
   const router = useRouter();
-  if (!["confirmed", "fulfilled"].includes(order.status) && !(fulfilment && (fulfilment.invoices.length || fulfilment.supplierPos.length))) return null;
+  if (!["confirmed", "fulfilled"].includes(order.status) && !(fulfilment && (fulfilment.invoices.length || fulfilment.supplierPos.length || fulfilment.sponsorships?.length))) return null;
 
   const ordered = order.items.reduce((n, i) => n + soLineQty(i), 0);
   const delivered = order.items.reduce((n, i) => n + Math.min(itemDeliveredQtys[i.id] ?? 0, soLineQty(i)), 0);
@@ -76,6 +76,30 @@ export function SoFulfilmentSections({ order, itemDeliveredQtys, doCount, fulfil
                   {i.invoiceDate && <span className="text-muted-foreground">{day(i.invoiceDate)}</span>}
                   {i.dueDate && i.status !== "paid" && <span className="text-muted-foreground">due {day(i.dueDate)}</span>}
                   <span className="ml-auto tabular-nums font-medium">{money(i.grandTotal)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {fulfilment?.sponsorships && fulfilment.sponsorships.length > 0 && (
+        <section className="border border-border rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5"><HeartHandshakeIcon className="w-3.5 h-3.5" /> Sponsorships</h2>
+            <span className="text-[11px] tabular-nums text-muted-foreground" title="Counted in the profit once approved">
+              Counted {money(fulfilment.sponsorships.reduce((n, x) => n + (x.cost ?? 0), 0))}
+            </span>
+          </div>
+          <ul className="divide-y divide-border/60">
+            {fulfilment.sponsorships.map((x) => (
+              <li key={x.id}>
+                <button type="button" onClick={() => router.push(`/dashboard/sponsorship/${x.id}`)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-2 text-left text-xs hover:bg-muted/30">
+                  <span className="font-mono font-medium text-blue-600 dark:text-blue-400">{x.sponsorshipNo}</span>
+                  <span className="truncate">{x.title}</span>
+                  <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground capitalize">{label(x.status.toLowerCase())}</span>
+                  {x.productCode && <span className="font-mono text-[10px] text-muted-foreground">for {x.productCode}</span>}
+                  <span className="ml-auto tabular-nums font-medium">{x.cost != null ? money(x.cost) : <span className="font-normal text-muted-foreground">{money(x.requested)} requested · not counted yet</span>}</span>
                 </button>
               </li>
             ))}

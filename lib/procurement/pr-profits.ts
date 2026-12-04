@@ -6,6 +6,7 @@ import { inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { purchaseRequisitionItem, salesOrder, salesOrderItem } from "@/db/schema";
 import { prProfit, type Expense, type ProfitLine, type Rates } from "@/lib/procurement/profit";
+import { sponsorshipExpensesForPrs } from "@/lib/sponsorship/for-so";
 
 type PrForProfit = {
   id: string;
@@ -25,6 +26,7 @@ export async function prGrossProfits(prs: PrForProfit[]): Promise<Map<string, nu
   const live = prs.filter((p) => !["draft", "cancelled", "rejected"].includes(p.status));
   if (live.length === 0) return out;
 
+  const sponsored = await sponsorshipExpensesForPrs(live.map((p) => ({ id: p.id, salesOrderId: p.salesOrderId })));
   const soIds = [...new Set(live.map((p) => p.salesOrderId).filter((v): v is string => !!v))];
   const [items, soItems, sos] = await Promise.all([
     db.select({
@@ -61,7 +63,7 @@ export async function prGrossProfits(prs: PrForProfit[]): Promise<Map<string, nu
       const selling = priced ? Number(priced.unitPrice) * (1 - (Number(priced.discountPct) || 0) / 100) : sold.length > 0 ? 0 : null;
       return { rowNo: l.rowNo, qty: l.qty, cost: l.cost, discountPct: l.discountPct, discountAmt: l.discountAmt, currency: l.currency, selling };
     });
-    const expenses = Array.isArray(pr.miscExpenses) ? (pr.miscExpenses as Expense[]) : [];
+    const expenses = [...(Array.isArray(pr.miscExpenses) ? (pr.miscExpenses as Expense[]) : []), ...(sponsored.get(pr.id) ?? [])];
     const rates = (pr.exchangeRates && typeof pr.exchangeRates === "object" ? pr.exchangeRates : {}) as Rates;
     // a whole-requisition amount is in the currency the lines share (MYR when they are mixed)
     const currencies = [...new Set(lines.map((l) => (l.currency || "MYR").toUpperCase()))];

@@ -1836,6 +1836,9 @@ export const sponsorship = pgTable(
     eventDateFrom: date("event_date_from"),
     eventDateTo: date("event_date_to"),
     venue: text("venue"),
+    // for a sales order (and one product on it): its cost counts in that order's profit once approved (lib/sponsorship/for-so.ts)
+    salesOrderId: text("sales_order_id").references(() => salesOrder.id, { onDelete: "set null" }),
+    productCode: text("product_code"),
     totalRequested: text("total_requested").notNull().default("0"),
     approvedAmount: text("approved_amount"),
     declarationAccepted: boolean("declaration_accepted").notNull().default(false),
@@ -1863,6 +1866,7 @@ export const sponsorship = pgTable(
   },
   (t) => [
     uniqueIndex("sponsorship_no_org_uidx").on(t.organizationId, t.sponsorshipNo),
+    index("sponsorship_sales_order_idx").on(t.salesOrderId),
     index("sponsorship_requester_idx").on(t.requestedBy, t.organizationId),
     index("sponsorship_status_idx").on(t.status, t.organizationId),
   ],

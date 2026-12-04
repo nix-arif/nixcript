@@ -3,6 +3,7 @@
 import { isIntercompanyAllowed } from "@/lib/intercompany/allowed";
 import { recordRecall, completeRecall } from "@/lib/amendment/recall";
 import { poGrossProfits } from "@/lib/procurement/po-profits";
+import { countedSponsorships } from "@/lib/sponsorship/for-so";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { notifyUsersWithPermission } from "@/server/notifications";
@@ -33,6 +34,7 @@ import {
   member,
   purchaseRequisition,
   product,
+  sponsorship,
 } from "@/db/schema";
 import { buildCustomerSnapshot } from "@/server/customer";
 import { nanoid } from "nanoid";
@@ -208,13 +210,15 @@ export type SoListDetail = {
   approvedByName: string | null;
   /** profit on the lines already ordered from suppliers (their POs' profits added up); null when it can't be told or the viewer may not see it */
   profit: number | null;
+  /** what the approved sponsorships made for this order cost; null when none, or the viewer may not see costs */
+  sponsored: number | null;
 };
 
 const SO_PREVIEW_LINES = 3;
 
 // The extra row detail for a list of sales orders, in a handful of queries for the whole list.
-async function getSoListDetails(rows: SalesOrderRow[]): Promise<Map<string, Omit<SoListDetail, "profit">>> {
-  const out = new Map<string, Omit<SoListDetail, "profit">>();
+async function getSoListDetails(rows: SalesOrderRow[]): Promise<Map<string, Omit<SoListDetail, "profit" | "sponsored">>> {
+  const out = new Map<string, Omit<SoListDetail, "profit" | "sponsored">>();
   if (rows.length === 0) return out;
   const ids = rows.map((r) => r.id);
   const userIds = [...new Set(rows.flatMap((r) => [r.submittedBy, r.approvedBy]).filter((x): x is string => !!x))];
@@ -254,6 +258,18 @@ async function getSoListDetails(rows: SalesOrderRow[]): Promise<Map<string, Omit
       submittedByName: nameOf(r.submittedBy),
       approvedByName: nameOf(r.approvedBy),
     });
+  }
+  return out;
+}
+
+// What the approved sponsorships made for each sales order cost, for the viewer in each company where they may see costs.
+async function getSoListSponsored(rows: SalesOrderRow[], userId: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const oid of [...new Set(rows.map((r) => r.organizationId))]) {
+    if (!hasAccess(await getUserPermissions(userId, oid), "purchase-order:view-cost")) continue;
+    for (const { row, cost } of await countedSponsorships(rows.filter((r) => r.organizationId === oid).map((r) => r.id))) {
+      if (row.salesOrderId) out.set(row.salesOrderId, (out.get(row.salesOrderId) ?? 0) + cost);
+    }
   }
   return out;
 }
@@ -465,9 +481,10 @@ export async function getSalesOrdersCentralized(): Promise<CentralizedSalesOrder
 
 async function enrichSalesOrderRows(rows: SalesOrderRow[], viewerId?: string): Promise<SalesOrderListRow[]> {
   if (rows.length === 0) return [];
-  const [details, profits] = await Promise.all([
+  const [details, profits, sponsored] = await Promise.all([
     getSoListDetails(rows),
     viewerId ? getSoListProfits(rows, viewerId) : Promise.resolve(new Map<string, number | null>()),
+    viewerId ? getSoListSponsored(rows, viewerId) : Promise.resolve(new Map<string, number>()),
   ]);
 
   const creatorIds = [...new Set(rows.map((r) => r.createdBy))];
@@ -511,8 +528,14 @@ async function enrichSalesOrderRows(rows: SalesOrderRow[], viewerId?: string): P
         overallDiscountAmt: cpo?.overallDiscountAmt ?? null,
       };
     });
-    return { ...r, createdByName: nameOf(r.createdBy), cpoCustomers, detail: { ...details.get(r.id)!, profit: profits.get(r.id) ?? null } };
+    return { ...r, createdByName: nameOf(r.createdBy), cpoCustomers, detail: { ...details.get(r.id)!, profit: profits.get(r.id) ?? null, sponsored: sponsored.get(r.id) ?? null } };
   });
+}
+
+async function soSponsorships(soId: string) {
+  const rows = await db.select().from(sponsorship).where(eq(sponsorship.salesOrderId, soId)).orderBy(asc(sponsorship.createdAt));
+  const counted = new Map((await countedSponsorships([soId])).map((c) => [c.row.id, c.cost]));
+  return rows.filter((r) => r.status !== "CANCELLED" && r.status !== "REJECTED" && r.status !== "DRAFT").map((r) => ({ id: r.id, sponsorshipNo: r.sponsorshipNo, title: r.title || r.recipientName, status: r.status, productCode: r.productCode, requested: r.totalRequested, cost: counted.get(r.id) ?? null }));
 }
 
 export type SoFulfilment = {
@@ -522,13 +545,15 @@ export type SoFulfilment = {
   orderedCost: { currency: string; amount: number }[] | null;
   /** profit on the lines already ordered from suppliers; null when it can't be told or the viewer may not see it */
   profit: number | null;
+  /** the sponsorships made for this order (null for someone who may not see costs): the approved ones' cost counts in the profit */
+  sponsorships: { id: string; sponsorshipNo: string; title: string; status: string; productCode: string | null; requested: string; cost: number | null }[] | null;
 };
 
 // What was invoiced and bought for a sales order, for its page: its invoices, its supplier POs, their cost and profit.
 export async function getSoFulfilment(soId: string): Promise<SoFulfilment> {
   const { orgId, userId } = await requireAccess("sales-order:read");
   const [so] = await db.select({ id: salesOrder.id }).from(salesOrder).where(and(eq(salesOrder.id, soId), eq(salesOrder.organizationId, orgId)));
-  if (!so) return { invoices: [], supplierPos: [], orderedCost: null, profit: null };
+  if (!so) return { invoices: [], supplierPos: [], orderedCost: null, profit: null, sponsorships: null };
   const perms = await getUserPermissions(userId, orgId);
   const mayCost = hasAccess(perms, "purchase-order:view-cost");
   const [invs, pos] = await Promise.all([
@@ -556,6 +581,7 @@ export async function getSoFulfilment(soId: string): Promise<SoFulfilment> {
     })),
     orderedCost: mayCost ? [...cost].map(([currency, amount]) => ({ currency, amount })) : null,
     profit,
+    sponsorships: mayCost ? await soSponsorships(soId) : null,
   };
 }
 

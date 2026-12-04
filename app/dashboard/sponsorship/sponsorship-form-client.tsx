@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DraftSavedNote } from "@/components/draft-saved-note";
 import { toast } from "sonner";
-import { saveSponsorship, type SponsorshipInput } from "@/server/sponsorship";
+import { saveSponsorship, searchSponsorshipSalesOrders, getSponsorshipSoProducts, type SponsorshipInput } from "@/server/sponsorship";
 import { DECLARATION, fmtRM, ITEM_CATEGORIES, RECIPIENT_TYPES, sumAmounts } from "@/lib/sponsorship/core";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ type ItemRow = { key: string; category: string; description: string; amount: str
 const row = (r: Partial<ItemRow> = {}): ItemRow => ({ key: Math.random().toString(36).slice(2), category: "registration", description: "", amount: "", ...r });
 const selectCls = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
 
-export type FormInitial = Partial<SponsorshipInput> & { id?: string; rejectReason?: string | null; sponsorshipNo?: string };
+export type FormInitial = Partial<SponsorshipInput> & { id?: string; rejectReason?: string | null; sponsorshipNo?: string; salesOrderNo?: string | null };
 
 export function SponsorshipFormClient({ initial }: { initial?: FormInitial }) {
   const router = useRouter();
@@ -35,6 +35,25 @@ export function SponsorshipFormClient({ initial }: { initial?: FormInitial }) {
   const [venue, setVenue] = useState(initial?.venue ?? "");
   const [declarationAccepted, setDeclaration] = useState(initial?.declarationAccepted ?? false);
   const [items, setItems] = useState<ItemRow[]>(initial?.items?.length ? initial.items.map((i) => row({ category: i.category, description: i.description, amount: String(i.amount) })) : [row()]);
+  // the sales order it is for (and one product on it): its cost counts in that order's profit once approved
+  const [salesOrderId, setSalesOrderId] = useState(initial?.salesOrderId ?? "");
+  const [salesOrderNo, setSalesOrderNo] = useState(initial?.salesOrderNo ?? "");
+  const [productCode, setProductCode] = useState(initial?.productCode ?? "");
+  const [soQuery, setSoQuery] = useState("");
+  const [soHits, setSoHits] = useState<{ id: string; soNo: string; status: string; customerName: string | null }[]>([]);
+  const [soProducts, setSoProducts] = useState<{ code: string; description: string }[]>([]);
+  useEffect(() => {
+    if (!soQuery.trim()) { setSoHits([]); return; }
+    let live = true;
+    const t = setTimeout(() => { searchSponsorshipSalesOrders(soQuery).then((r) => { if (live) setSoHits(r); }).catch(() => {}); }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [soQuery]);
+  useEffect(() => {
+    if (!salesOrderId) { setSoProducts([]); return; }
+    let live = true;
+    getSponsorshipSoProducts(salesOrderId).then((r) => { if (live) setSoProducts(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [salesOrderId]);
   const [busy, setBusy] = useState(false);
   // Saving a draft keeps the user on the form (no redirect) and says it's saved.
   const searchParams = useSearchParams();
@@ -52,6 +71,7 @@ export function SponsorshipFormClient({ initial }: { initial?: FormInitial }) {
     try {
       const r = await saveSponsorship({
         id: initial?.id, recipientType, recipientName, recipientOrganization, isHcp, isGovernment, institutionApproved, title, purpose, eventDateFrom, eventDateTo, venue, declarationAccepted,
+        salesOrderId: salesOrderId || undefined, productCode: salesOrderId ? productCode || undefined : undefined,
         items: items.map((i) => ({ category: i.category, description: i.description, amount: i.amount })),
       }, submit);
       if (!r.ok) { toast.error(r.error, { duration: 9000 }); return; }
@@ -106,6 +126,36 @@ export function SponsorshipFormClient({ initial }: { initial?: FormInitial }) {
           <div className="space-y-1.5"><Label>Venue</Label><Input value={venue} onChange={(e) => setVenue(e.target.value)} placeholder="City / venue" /></div>
         </div>
         <div className="space-y-1.5"><Label>Purpose and justification <span className="text-destructive">*</span></Label><Textarea rows={4} value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="What is the event, and why is the company sponsoring it? (education, training, product knowledge …)" /></div>
+      </section>
+
+      <section className="rounded-xl border border-border bg-background p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Is it for a sales order? <span className="font-normal text-muted-foreground">(optional)</span></h2>
+        <p className="text-xs text-muted-foreground">Once approved, the cost counts in that order&apos;s profit: on its requisition and its supplier PO. Tag one product on it to follow that product.</p>
+        {salesOrderId ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono text-sm font-medium">{salesOrderNo || "Sales order"}</span>
+            <select className={selectCls + " max-w-xs"} value={productCode} onChange={(e) => setProductCode(e.target.value)} aria-label="Product it is for">
+              <option value="">The whole order</option>
+              {soProducts.map((p) => <option key={p.code} value={p.code}>{p.code} — {p.description.slice(0, 40)}</option>)}
+            </select>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setSalesOrderId(""); setSalesOrderNo(""); setProductCode(""); }}>Remove</Button>
+          </div>
+        ) : (
+          <div className="relative max-w-sm">
+            <Input value={soQuery} onChange={(e) => setSoQuery(e.target.value)} placeholder="Search a sales order by number…" aria-label="Search sales orders" />
+            {soHits.length > 0 && (
+              <ul className="absolute z-20 mt-1 w-full rounded-md border border-border bg-background shadow-md">
+                {soHits.map((h) => (
+                  <li key={h.id}>
+                    <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted" onClick={() => { setSalesOrderId(h.id); setSalesOrderNo(h.soNo); setSoQuery(""); setSoHits([]); }}>
+                      <span className="font-mono">{h.soNo}</span><span className="truncate text-xs text-muted-foreground">{h.customerName ?? ""}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="rounded-xl border border-border bg-background p-4 space-y-3">

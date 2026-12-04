@@ -1,7 +1,7 @@
 // Sponsorship service: all the rules, with the caller passed in so it can be tested without a login.
 import { db } from "@/db";
-import { sponsorship, sponsorshipItem, sponsorshipDocument, user, notification, userPermission, member } from "@/db/schema";
-import { and, asc, desc, eq, inArray, like, isNull } from "drizzle-orm";
+import { sponsorship, sponsorshipItem, sponsorshipDocument, user, notification, userPermission, member, salesOrder, salesOrderItem } from "@/db/schema";
+import { and, asc, desc, eq, inArray, like, isNull, ilike, notInArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { assertSelfActionAllowed } from "@/lib/approvals/guard";
@@ -47,6 +47,9 @@ export type SponsorshipInput = {
   eventDateTo?: string;
   venue?: string;
   declarationAccepted: boolean;
+  /** the sales order it is for (and one product on it): its cost counts in that order's profit once approved */
+  salesOrderId?: string;
+  productCode?: string;
   items: { category: string; description: string; amount: string | number }[];
 };
 
@@ -79,6 +82,10 @@ async function nextNo(orgId: string): Promise<string> {
 export async function saveSponsorship(ctx: Ctx, input: SponsorshipInput, submit: boolean): Promise<Result<{ id: string; status: SponsorshipStatus }>> {
   if (!can(ctx, "sponsorship:read:own")) return NO_ACCESS;
   if (submit) { const bad = validateForSubmit(input); if (bad) return fail(bad); }
+  if (input.salesOrderId?.trim()) {
+    const [so] = await db.select({ id: salesOrder.id }).from(salesOrder).where(and(eq(salesOrder.id, input.salesOrderId.trim()), eq(salesOrder.organizationId, ctx.orgId)));
+    if (!so) return fail("That sales order isn't in this company.");
+  }
   const items = input.items.filter((x) => money(x.amount) > 0 || x.description?.trim());
   const total = sumAmounts(items);
   const base = {
@@ -86,6 +93,7 @@ export async function saveSponsorship(ctx: Ctx, input: SponsorshipInput, submit:
     isHcp: !!input.isHcp, isGovernment: !!input.isGovernment, institutionApproved: !!input.isGovernment && !!input.institutionApproved,
     title: input.title?.trim() ?? "", purpose: input.purpose?.trim() ?? "", eventDateFrom: input.eventDateFrom || null, eventDateTo: input.eventDateTo || null,
     venue: input.venue?.trim() || null, totalRequested: String(total), declarationAccepted: !!input.declarationAccepted,
+    salesOrderId: input.salesOrderId?.trim() || null, productCode: input.salesOrderId?.trim() ? input.productCode?.trim() || null : null,
   };
 
   let id = input.id;
@@ -160,13 +168,14 @@ export async function getSponsorship(ctx: Ctx, id: string) {
     db.select().from(sponsorshipDocument).where(eq(sponsorshipDocument.sponsorshipId, id)).orderBy(asc(sponsorshipDocument.uploadedAt)),
   ]);
   const nameOf = await names([s.requestedBy, s.checkedBy, s.approvedBy, s.rejectedBy, s.cancelledBy, s.paidBy, s.closedBy, ...docs.map((d) => d.uploadedBy)]);
+  const [linkedSo] = s.salesOrderId ? await db.select({ id: salesOrder.id, soNo: salesOrder.soNo }).from(salesOrder).where(eq(salesOrder.id, s.salesOrderId)) : [];
   const status = s.status as SponsorshipStatus;
   const open = isOpen(status);
   // acting on your own request follows the organization's approval settings (off by default)
   const selfCheck = !mine || (await isSelfActionAllowed(ctx.orgId, "sponsorship:check"));
   const selfApprove = !mine || (await isSelfActionAllowed(ctx.orgId, "sponsorship:approve"));
   return {
-    ...s, status, items, requestedByName: nameOf(s.requestedBy), checkedByName: nameOf(s.checkedBy), approvedByName: nameOf(s.approvedBy), rejectedByName: nameOf(s.rejectedBy),
+    ...s, salesOrderNo: linkedSo?.soNo ?? null, status, items, requestedByName: nameOf(s.requestedBy), checkedByName: nameOf(s.checkedBy), approvedByName: nameOf(s.approvedBy), rejectedByName: nameOf(s.rejectedBy),
     cancelledByName: nameOf(s.cancelledBy), paidByName: nameOf(s.paidBy), closedByName: nameOf(s.closedBy),
     documents: docs.map((d) => ({ ...d, uploadedByName: nameOf(d.uploadedBy) })),
     isMine: mine,
@@ -296,4 +305,26 @@ export async function findDocument(ctx: Ctx, docId: string) {
   if (!doc) return null;
   const d = await getSponsorship(ctx, doc.sponsorshipId);
   return d ? doc : null;
+}
+
+
+// ── the sales order a sponsorship is for ────────────────────────────────────
+/** Sales orders of this company to pick from (by number or customer), for linking a sponsorship. */
+export async function searchSalesOrders(ctx: Ctx, query: string) {
+  if (!can(ctx, "sponsorship:read:own")) return [];
+  const q = query.trim();
+  const rows = await db.select({ id: salesOrder.id, soNo: salesOrder.soNo, status: salesOrder.status, customer: salesOrder.customerSnapshot })
+    .from(salesOrder)
+    .where(and(eq(salesOrder.organizationId, ctx.orgId), notInArray(salesOrder.status, ["cancelled"]), ...(q ? [ilike(salesOrder.soNo, `%${q}%`)] : [])))
+    .orderBy(desc(salesOrder.createdAt)).limit(15);
+  return rows.map((r) => ({ id: r.id, soNo: r.soNo, status: r.status, customerName: (r.customer as { organizationName?: string; name?: string } | null)?.organizationName ?? (r.customer as { name?: string } | null)?.name ?? null }));
+}
+
+/** The products on a sales order, to pick the one a sponsorship is for. */
+export async function salesOrderProducts(ctx: Ctx, soId: string) {
+  if (!can(ctx, "sponsorship:read:own")) return [];
+  const [so] = await db.select({ id: salesOrder.id }).from(salesOrder).where(and(eq(salesOrder.id, soId), eq(salesOrder.organizationId, ctx.orgId)));
+  if (!so) return [];
+  const rows = await db.select({ code: salesOrderItem.productCode, description: salesOrderItem.description }).from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, soId)).orderBy(asc(salesOrderItem.rowNo));
+  return [...new Map(rows.filter((r) => r.code).map((r) => [r.code as string, { code: r.code as string, description: r.description ?? "" }])).values()];
 }

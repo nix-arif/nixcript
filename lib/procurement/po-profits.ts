@@ -32,7 +32,7 @@ export async function poGrossProfits(pos: PoForProfit[], mayUseCustomerPos: bool
   const live = pos.filter((p) => p.status === "confirmed" || p.status === "fulfilled");
   if (live.length === 0) return out;
 
-  const inherited = await inheritedExpensesForPos(live.map((p) => ({ id: p.id, purchaseRequisitionId: p.purchaseRequisitionId ?? null, miscExpenses: p.miscExpenses })));
+  const inherited = await inheritedExpensesForPos(live.map((p) => ({ id: p.id, purchaseRequisitionId: p.purchaseRequisitionId ?? null, salesOrderId: p.salesOrderId, miscExpenses: p.miscExpenses })));
   const soIds = [...new Set(live.map((p) => p.salesOrderId).filter((v): v is string => !!v))];
   const cpoLinkedPoIds = live.filter((p) => !p.salesOrderId).map((p) => p.id);
   const [items, soItems, sos, links] = await Promise.all([

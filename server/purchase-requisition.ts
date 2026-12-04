@@ -41,6 +41,7 @@ import { assertSelfActionAllowed } from "@/lib/approvals/guard";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { revalidatePath } from "next/cache";
 import { recordRecall, completeRecall } from "@/lib/amendment/recall";
+import { sponsorshipExpensesForPrs } from "@/lib/sponsorship/for-so";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -120,7 +121,11 @@ export type PrItemRowEnriched = PrItemRow & {
   isAdditional: boolean;
   editedBy: string | null;
 };
-export type PrWithItems = PrRow & { items: PrItemRowEnriched[]; requestedByName: string | null; approvedByName: string | null };
+export type PrWithItems = PrRow & {
+  items: PrItemRowEnriched[]; requestedByName: string | null; approvedByName: string | null;
+  /** the sponsorships made for its sales order that it takes into its profit (read from them; empty for someone who may not see costs) */
+  sponsorshipExpenses: { description: string; amount: string; productCode?: string | null; source?: string | null }[];
+};
 // grossProfit: the requisition's expected profit in MYR; null when it can't be told, or the viewer may not see it
 export type PrListRow = PrRow & {
   requestedByName: string | null;
@@ -323,7 +328,7 @@ export async function getPurchaseRequisitionHistory(prId: string): Promise<PrHis
 }
 
 export async function getPurchaseRequisitionDetail(id: string): Promise<PrWithItems | null> {
-  const { orgId } = await requireAccess("purchase-requisition:read");
+  const { orgId, userId: viewerId } = await requireAccess("purchase-requisition:read");
   const [row] = await db
     .select()
     .from(purchaseRequisition)
@@ -397,7 +402,9 @@ export async function getPurchaseRequisitionDetail(id: string): Promise<PrWithIt
   const users = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds));
   const nameOf = (uid: string | null) => users.find((u) => u.id === uid)?.name ?? null;
 
-  return { ...row, items, requestedByName: nameOf(row.requestedBy), approvedByName: nameOf(row.approvedBy) };
+  const mayCost = hasAccess(await getUserPermissions(viewerId, orgId), "purchase-order:view-cost");
+  const sponsorshipExpenses = mayCost ? (await sponsorshipExpensesForPrs([{ id: row.id, salesOrderId: row.salesOrderId }])).get(row.id) ?? [] : [];
+  return { ...row, items, requestedByName: nameOf(row.requestedBy), approvedByName: nameOf(row.approvedBy), sponsorshipExpenses };
 }
 
 export async function getPrsBySoId(soId: string): Promise<PrListRow[]> {

@@ -993,7 +993,7 @@ export type PurchaseOrderWithItems = PurchaseOrderRow & {
   packingLists: { id: string; packingListNo: string; supplierRefNo: string | null; status: string }[];
   approvedByName: string | null;
   /** the requisition's expenses tagged to this PO's products: read from the requisition, changed there */
-  inheritedExpenses: { description: string; amount: string; productCode?: string | null }[];
+  inheritedExpenses: { description: string; amount: string; productCode?: string | null; source?: string | null }[];
   pendingReturnQty: number;
   pendingRepairQty: number;
   /** Set on an intercompany PO (its supplier is another company of the same owner): who raised it, who supplies it, and the customers behind it */

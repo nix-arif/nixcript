@@ -1011,6 +1011,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       </div>
 
       <PrProfit
+        lockedExpenses={pr.sponsorshipExpenses}
         lineChoices={[...new Map((editing ? lines : pr.items).filter((l) => l.productCode).map((l) => [l.productCode as string, { code: l.productCode as string, label: l.productCode as string }])).values()]}
         lines={(editing ? lines.filter((l) => l.description || l.productCode).map((l) => ({ key: l._key, rowNo: l.rowNo, qty: l.qty, cost: l.estimatedUnitCost, discountPct: l.discountPct, discountAmt: l.discountAmt, currency: l.currency }))
           : pr.items.map((i) => ({ key: i.id, rowNo: i.rowNo, qty: i.qty, cost: i.estimatedUnitCost, discountPct: i.discountPct, discountAmt: i.discountAmt, currency: i.currency })))

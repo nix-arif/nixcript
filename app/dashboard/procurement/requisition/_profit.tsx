@@ -69,7 +69,7 @@ export function PrProfit({ lockedExpenses = [], lineChoices, lines, discountShar
                   <li key={i} className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5">
                     <span className="min-w-0 flex-1 break-words text-xs">{e.description || "Expense"}{e.productCode && <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">for {e.productCode}</span>}</span>
                     <span className="text-xs tabular-nums">{show(parseFloat(e.amount) || 0)}</span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground" title="Read from the requisition: change it there and this follows">from requisition</span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground" title={e.source ? `Read from ${e.source}: change it there` : "Read from the requisition: change it there and this follows"}>{e.source ? `from ${e.source}` : "from requisition"}</span>
                   </li>
                 ))}
               </ul>
