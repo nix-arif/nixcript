@@ -115,7 +115,7 @@ export function CustomerPoClient({ initialPos, canCreateSo = false, categories =
       <StatCards f={f} />
       <CategoryFilter f={f} />
 
-      <div className="relative mb-4">
+      <div className="relative mb-4 w-full lg:w-1/2">
         <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
         <Input
           value={search}
