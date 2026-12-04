@@ -129,11 +129,28 @@ async function names(ids: (string | null)[]) {
 }
 
 async function rowsToList(rows: Row[]) {
-  const nameOf = await names(rows.map((r) => r.requestedBy));
+  const nameOf = await names(rows.flatMap((r) => [r.requestedBy, r.checkedBy, r.approvedBy]));
+  const ids = rows.map((r) => r.id);
+  const soIds = [...new Set(rows.map((r) => r.salesOrderId).filter((v): v is string => !!v))];
+  const [items, docs, sos] = await Promise.all([
+    ids.length ? db.select({ sponsorshipId: sponsorshipItem.sponsorshipId, category: sponsorshipItem.category, description: sponsorshipItem.description, amount: sponsorshipItem.amount, actualAmount: sponsorshipItem.actualAmount, sortOrder: sponsorshipItem.sortOrder }).from(sponsorshipItem).where(inArray(sponsorshipItem.sponsorshipId, ids)).orderBy(asc(sponsorshipItem.sortOrder)) : Promise.resolve([]),
+    ids.length ? db.select({ sponsorshipId: sponsorshipDocument.sponsorshipId }).from(sponsorshipDocument).where(inArray(sponsorshipDocument.sponsorshipId, ids)) : Promise.resolve([]),
+    soIds.length ? db.select({ id: salesOrder.id, soNo: salesOrder.soNo }).from(salesOrder).where(inArray(salesOrder.id, soIds)) : Promise.resolve([]),
+  ]);
   return rows.map((r) => ({
     id: r.id, sponsorshipNo: r.sponsorshipNo, status: r.status as SponsorshipStatus, title: r.title, recipientName: r.recipientName, recipientType: r.recipientType,
     requestedByName: nameOf(r.requestedBy) ?? "—", eventDateFrom: r.eventDateFrom, totalRequested: r.totalRequested, approvedAmount: r.approvedAmount,
     actualAmount: r.actualAmount, paidAt: r.paidAt, createdAt: r.createdAt,
+    // the detail each row shows (what it pays for, who handled it, the money, what it is linked to)
+    purpose: r.purpose, recipientOrganization: r.recipientOrganization, venue: r.venue, eventDateTo: r.eventDateTo,
+    isHcp: r.isHcp, isGovernment: r.isGovernment, institutionApproved: r.institutionApproved,
+    checkedByName: nameOf(r.checkedBy), checkedAt: r.checkedAt, approvedByName: nameOf(r.approvedBy), approvedAt: r.approvedAt,
+    paymentRef: r.paymentRef,
+    items: items.filter((i) => i.sponsorshipId === r.id).map((i) => ({ category: i.category, description: i.description, amount: i.amount, actualAmount: i.actualAmount })),
+    documentCount: docs.filter((d) => d.sponsorshipId === r.id).length,
+    salesOrderId: r.salesOrderId, salesOrderNo: sos.find((o) => o.id === r.salesOrderId)?.soNo ?? null, productCode: r.productCode,
+    // counted in its order's profit (approved or closed)
+    countedInProfit: r.status === "APPROVED" || r.status === "CLOSED",
   }));
 }
 export type SponsorshipListRow = Awaited<ReturnType<typeof rowsToList>>[number];
