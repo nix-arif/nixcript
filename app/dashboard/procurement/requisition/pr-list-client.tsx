@@ -51,16 +51,14 @@ interface Props {
 export function PrListClient({ requisitions, pendingSos, permissions, categories = [], canSeeProfit = false, canSeeCost = false }: Props) {
   const router = useRouter();
   const [search, setSearch] = useState("");
-  const [cpoFilter, setCpoFilter] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const canCreate  = hasAccess(permissions, "purchase-requisition:create");
   const canDelete  = hasAccess(permissions, "purchase-requisition:delete");
   const f = useListFilters(requisitions, categories, prStats(canSeeProfit));
   const q = search.trim().toLowerCase();
-  const cpoOptions = [...new Set(requisitions.flatMap((r) => r.cpoNos))].sort();
   const filtered = f.inScope.filter((r) =>
-    f.inBucketNow(r) && (!cpoFilter || r.cpoNos.includes(cpoFilter)) && (!q ||
+    f.inBucketNow(r) && (!q ||
       r.prNo.toLowerCase().includes(q) ||
       (r.salesOrderNo ?? "").toLowerCase().includes(q) ||
       r.cpoNos.some((n) => n.toLowerCase().includes(q)) ||
@@ -113,25 +111,10 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by PR, SO or customer PO number, category…"
+          placeholder="Search by PR, SO, customer PO (e.g. PO2600…), supplier, customer, category…"
           className="pl-9 h-9 text-sm max-w-sm"
         />
       </div>
-      {cpoOptions.length > 0 && (
-        <div className="flex items-center gap-2">
-          <label htmlFor="pr-cpo-filter" className="text-xs text-muted-foreground">Customer PO</label>
-          <select
-            id="pr-cpo-filter"
-            value={cpoFilter}
-            onChange={(e) => setCpoFilter(e.target.value)}
-            className="h-8 max-w-64 rounded-md border bg-background px-2 text-xs font-mono"
-          >
-            <option value="">All customer POs</option>
-            {cpoOptions.map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-          {cpoFilter && <button type="button" onClick={() => setCpoFilter("")} className="text-xs text-muted-foreground underline">Clear</button>}
-        </div>
-      )}
 
       {pendingSos.length > 0 && (
         <div className="border border-orange-200 dark:border-orange-800/50 rounded-xl overflow-hidden">
@@ -203,7 +186,7 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
         <div className="rounded-xl border border-border bg-background p-10 text-center">
           <FileTextIcon className="w-8 h-8 text-muted-foreground mx-auto mb-3" />
           <p className="text-sm text-muted-foreground">
-            {search || cpoFilter || f.anyActive ? "No requisitions match" : "No purchase requisitions yet"}
+            {search || f.anyActive ? "No requisitions match" : "No purchase requisitions yet"}
           </p>
           {!search && !f.anyActive && canCreate && (
             <Button size="sm" className="mt-3 gap-1.5" onClick={() => router.push("/dashboard/procurement/requisition/create")}>
@@ -293,7 +276,7 @@ export function PrListClient({ requisitions, pendingSos, permissions, categories
                       {pr.cpoNos.length > 0 ? (
                         <div className="flex flex-col items-start gap-1">
                           {pr.cpoNos.map((n) => (
-                            <button key={n} type="button" onClick={() => setCpoFilter(n)} title="Filter by this customer PO" className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100">
+                            <button key={n} type="button" onClick={() => setSearch(n)} title="Search this customer PO" className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100">
                               <Highlight text={n} query={search} />
                             </button>
                           ))}
