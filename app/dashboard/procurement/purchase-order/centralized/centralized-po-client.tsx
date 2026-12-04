@@ -168,7 +168,7 @@ export function CentralizedPurchaseOrderClient({ initialPos, initialSort = null,
       <CategoryFilter f={f} />
 
       <div className="flex items-center gap-2 mb-4 flex-wrap">
-        <div className="relative flex-1 min-w-48">
+        <div className="relative flex-1 min-w-48 lg:flex-none lg:w-1/2">
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <Input
             value={search}
