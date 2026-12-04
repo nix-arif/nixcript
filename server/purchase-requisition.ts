@@ -794,17 +794,27 @@ export async function cancelPurchaseRequisition(id: string): Promise<ActionResul
 
 // ── Helpers for create form ────────────────────────────────────────────────
 
+// One entry per supplier name: the same sister company is stored once per company (each has its own record), so a plain
+// search would list it twice. The active company's own record is the one kept; the company itself is never offered.
 export async function searchSuppliersForPr(query: string) {
   if (!query.trim()) return [];
   const { orgId } = await requireAccess("purchase-requisition:read");
   const orgIds = await getOwnerOrgIds(orgId);
   const orgFilter = orgIds.length === 1 ? eq(supplier.organizationId, orgIds[0]) : inArray(supplier.organizationId, orgIds);
-  return db
-    .select({ id: supplier.id, name: supplier.name })
+  const rows = await db
+    .select({ id: supplier.id, name: supplier.name, organizationId: supplier.organizationId, linked: supplier.linkedOrganizationId })
     .from(supplier)
     .where(and(orgFilter, ilike(supplier.name, `%${query}%`)))
     .orderBy(asc(supplier.name))
-    .limit(20);
+    .limit(60);
+  const byName = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    if (r.linked === orgId) continue; // the company itself
+    const key = r.name.trim().toLowerCase();
+    const cur = byName.get(key);
+    if (!cur || (r.organizationId === orgId && cur.organizationId !== orgId)) byName.set(key, r);
+  }
+  return [...byName.values()].slice(0, 20).map(({ id, name }) => ({ id, name }));
 }
 
 export type CpoLineItem = {

@@ -515,6 +515,50 @@ async function enrichSalesOrderRows(rows: SalesOrderRow[], viewerId?: string): P
   });
 }
 
+export type SoFulfilment = {
+  invoices: { id: string; invoiceNo: string; invoiceDate: string | null; status: string; grandTotal: string; paidAmount: string | null; dueDate: string | null }[];
+  supplierPos: { id: string; poNo: string; status: string; supplierName: string | null; currency: string | null; grandTotal: string | null; expectedDeliveryDate: Date | null; lines: number }[];
+  /** supplier PO cost per currency for the lines already ordered; null for someone who may not see costs */
+  orderedCost: { currency: string; amount: number }[] | null;
+  /** profit on the lines already ordered from suppliers; null when it can't be told or the viewer may not see it */
+  profit: number | null;
+};
+
+// What was invoiced and bought for a sales order, for its page: its invoices, its supplier POs, their cost and profit.
+export async function getSoFulfilment(soId: string): Promise<SoFulfilment> {
+  const { orgId, userId } = await requireAccess("sales-order:read");
+  const [so] = await db.select({ id: salesOrder.id }).from(salesOrder).where(and(eq(salesOrder.id, soId), eq(salesOrder.organizationId, orgId)));
+  if (!so) return { invoices: [], supplierPos: [], orderedCost: null, profit: null };
+  const perms = await getUserPermissions(userId, orgId);
+  const mayCost = hasAccess(perms, "purchase-order:view-cost");
+  const [invs, pos] = await Promise.all([
+    db.select({ id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceDate: invoice.invoiceDate, status: invoice.status, grandTotal: invoice.grandTotal, paidAmount: invoice.paidAmount, dueDate: invoice.dueDate })
+      .from(invoice).where(and(eq(invoice.salesOrderId, soId), ne(invoice.status, "cancelled"))).orderBy(asc(invoice.createdAt)),
+    db.select().from(purchaseOrder).where(and(eq(purchaseOrder.salesOrderId, soId), eq(purchaseOrder.organizationId, orgId), ne(purchaseOrder.status, "cancelled"))).orderBy(asc(purchaseOrder.createdAt)),
+  ]);
+  const lineCounts = pos.length
+    ? await db.select({ poId: purchaseOrderItem.purchaseOrderId, n: sql<number>`count(*)::int` }).from(purchaseOrderItem).where(inArray(purchaseOrderItem.purchaseOrderId, pos.map((p) => p.id))).groupBy(purchaseOrderItem.purchaseOrderId)
+    : [];
+  const issued = pos.filter((p) => p.poNo && p.status !== "draft");
+  const cost = new Map<string, number>();
+  for (const p of issued) cost.set(p.currency ?? "MYR", (cost.get(p.currency ?? "MYR") ?? 0) + (parseFloat(p.grandTotal ?? "0") || 0));
+  let profit: number | null = null;
+  if (mayCost) {
+    const profits = await poGrossProfits(pos, hasAccess(perms, "customer-po:read"));
+    const parts = pos.filter((p) => profits.has(p.id)).map((p) => profits.get(p.id));
+    if (parts.length > 0 && parts.every((v) => v != null)) profit = parts.reduce<number>((n, v) => n + (v as number), 0);
+  }
+  return {
+    invoices: invs.map((i) => ({ id: i.id, invoiceNo: i.invoiceNo, invoiceDate: i.invoiceDate ? String(i.invoiceDate) : null, status: i.status, grandTotal: i.grandTotal ?? "0", paidAmount: i.paidAmount ?? null, dueDate: i.dueDate ? String(i.dueDate) : null })),
+    supplierPos: pos.filter((p) => p.poNo).map((p) => ({
+      id: p.id, poNo: p.poNo as string, status: p.status, supplierName: (p.supplierSnapshot as { name?: string } | null)?.name ?? null, currency: p.currency,
+      grandTotal: mayCost ? p.grandTotal : null, expectedDeliveryDate: p.expectedDeliveryDate ?? null, lines: lineCounts.find((l) => l.poId === p.id)?.n ?? 0,
+    })),
+    orderedCost: mayCost ? [...cost].map(([currency, amount]) => ({ currency, amount })) : null,
+    profit,
+  };
+}
+
 export async function getSalesOrderDetail(id: string): Promise<SalesOrderWithItems | null> {
   const { orgId } = await requireAccess("sales-order:read");
 

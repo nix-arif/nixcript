@@ -10,6 +10,7 @@ import Link from "next/link";
 import { SoReferenceDocs } from "@/components/sales-order/reference-docs";
 import { soLineQty, soLineSets } from "@/lib/sales-order/set-qty";
 import { AmendmentHistory } from "@/components/amendment-history";
+import { SoFulfilmentSections } from "./so-fulfilment";
 import { DocumentCategoriesCard } from "@/components/document-categories-card";
 import { toast } from "sonner";
 import { useEffect, useState } from "react";
@@ -29,6 +30,7 @@ import {
   getStockInsight,
   type StockCheckResult,
 } from "@/server/stock-reservation";
+import type { SoFulfilment } from "@/server/sales-order";
 import { type QuotationBasic } from "@/server/quotation";
 import { type PrListRow } from "@/server/purchase-requisition";
 import { Button } from "@/components/ui/button";
@@ -107,12 +109,15 @@ export function SalesOrderDetailClient({
   deleteBlocker = null,
   cancelBlocker = null,
   hasLinesToRequisition = true,
+  fulfilment = null,
 }: {
   // Why Cancel isn't offered (live documents raised from it, or — for an
   // intercompany SO — the buyer's PO still live). Hidden when set.
   cancelBlocker?: string | null;
   // False once its requisitions already ask for every line: no "Raise requisition" then
   hasLinesToRequisition?: boolean;
+  /** what was invoiced and bought for the order, with the profit (see getSoFulfilment) */
+  fulfilment?: SoFulfilment | null;
   order: SalesOrderWithItems;
   linkedQuotations?: QuotationBasic[];
   linkedDos: { id: string; doNo: string; customerPoId: string | null; customerPoNo: string | null; status: string }[];
@@ -1368,6 +1373,8 @@ export function SalesOrderDetailClient({
               )}
             </section>
           )}
+
+          <SoFulfilmentSections order={order} itemDeliveredQtys={itemDeliveredQtys} doCount={linkedDos.length} fulfilment={fulfilment} />
 
           {/* Purchase Requisitions */}
           {(linkedPrs.length > 0 || (can("purchase-requisition:read") && (status === "confirmed" || status === "fulfilled"))) && (
