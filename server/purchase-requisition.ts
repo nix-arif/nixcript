@@ -139,12 +139,14 @@ export type PrListRow = PrRow & {
   supplierNames: string[];
   /** the customers the lines are for, and the sets they belong to */
   customers: { name: string | null; organization: string | null }[];
+  /** every customer PO number it is for: its own, and those on its lines */
+  cpoNos: string[];
   setGroupLabels: string[];
   /** what it costs to buy, per currency, after the supplier's discounts; null when the viewer may not see costs */
   costByCurrency: Record<string, number> | null;
 };
 
-const NO_DETAIL = { approvedByName: null, orderedLines: 0, poNos: [] as string[], supplierNames: [] as string[], customers: [] as { name: string | null; organization: string | null }[], setGroupLabels: [] as string[], costByCurrency: null };
+const NO_DETAIL = { approvedByName: null, orderedLines: 0, poNos: [] as string[], supplierNames: [] as string[], customers: [] as { name: string | null; organization: string | null }[], setGroupLabels: [] as string[], cpoNos: [] as string[], costByCurrency: null };
 
 export interface PrItemInput {
   rowNo: number;
@@ -235,7 +237,7 @@ export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
       prId: purchaseRequisitionItem.purchaseRequisitionId, qty: purchaseRequisitionItem.qty, cost: purchaseRequisitionItem.estimatedUnitCost,
       discountPct: purchaseRequisitionItem.discountPct, discountAmt: purchaseRequisitionItem.discountAmt, currency: purchaseRequisitionItem.currency,
       poId: purchaseRequisitionItem.purchaseOrderId, poNo: purchaseRequisitionItem.purchaseOrderNo, supplier: purchaseRequisitionItem.preferredSupplierName,
-      customerName: purchaseRequisitionItem.customerName, customerOrganization: purchaseRequisitionItem.customerOrganization, setLabel: purchaseRequisitionItem.setGroupLabel,
+      customerName: purchaseRequisitionItem.customerName, customerOrganization: purchaseRequisitionItem.customerOrganization, setLabel: purchaseRequisitionItem.setGroupLabel, cpoNo: purchaseRequisitionItem.cpoNo,
     })
     .from(purchaseRequisitionItem)
     .where(inArray(purchaseRequisitionItem.purchaseRequisitionId, prIds));
@@ -272,6 +274,7 @@ export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
       poNos: uniq(mine.map((i) => i.poNo)).sort(),
       supplierNames: uniq(mine.map((i) => i.supplier?.trim())).sort(),
       customers: [...customers.values()],
+      cpoNos: uniq([r.customerPoNo?.trim(), ...mine.map((i) => i.cpoNo?.trim())]).sort(),
       setGroupLabels: uniq(mine.map((i) => i.setLabel?.trim())),
       costByCurrency,
     };
