@@ -2,6 +2,9 @@
 
 import { isIntercompanyAllowed } from "@/lib/intercompany/allowed";
 import { recordRecall, completeRecall } from "@/lib/amendment/recall";
+import { poGrossProfits } from "@/lib/procurement/po-profits";
+import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
+import { hasAccess } from "@/lib/permissions/has-access";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { discardDraftPos, draftPosOfSo } from "@/lib/purchase-order/draft-pos";
 import { isSelfActionAllowed } from "@/server/approval-settings";
@@ -17,6 +20,7 @@ import {
   purchaseOrderItem,
   supplier,
   deliveryOrder,
+  deliveryOrderItem,
   customer,
   customerPurchaseOrder,
   quotation,
@@ -187,7 +191,93 @@ export type CpoCustomer = {
 export type SalesOrderListRow = SalesOrderRow & {
   createdByName: string | null;
   cpoCustomers: CpoCustomer[];
+  /** the extra detail the list rows show (lines, delivery, invoices, what was raised from it) */
+  detail: SoListDetail;
 };
+
+export type SoListDetail = {
+  itemCount: number;
+  items: { productCode: string | null; description: string; qty: string; uom: string | null; unitPrice: string | null }[];
+  orderedQty: number;
+  deliveredQty: number;
+  deliveryOrders: { id: string; doNo: string; status: string }[];
+  invoices: { id: string; invoiceNo: string; status: string }[];
+  requisitions: { id: string; prNo: string; status: string }[];
+  supplierPos: { id: string; poNo: string; status: string }[];
+  submittedByName: string | null;
+  approvedByName: string | null;
+  /** profit on the lines already ordered from suppliers (their POs' profits added up); null when it can't be told or the viewer may not see it */
+  profit: number | null;
+};
+
+const SO_PREVIEW_LINES = 3;
+
+// The extra row detail for a list of sales orders, in a handful of queries for the whole list.
+async function getSoListDetails(rows: SalesOrderRow[]): Promise<Map<string, Omit<SoListDetail, "profit">>> {
+  const out = new Map<string, Omit<SoListDetail, "profit">>();
+  if (rows.length === 0) return out;
+  const ids = rows.map((r) => r.id);
+  const userIds = [...new Set(rows.flatMap((r) => [r.submittedBy, r.approvedBy]).filter((x): x is string => !!x))];
+  const [items, dos, invs, prs, pos, users] = await Promise.all([
+    db.select().from(salesOrderItem).where(inArray(salesOrderItem.salesOrderId, ids)).orderBy(asc(salesOrderItem.rowNo)),
+    db.select({ id: deliveryOrder.id, soId: deliveryOrder.salesOrderId, doNo: deliveryOrder.doNo, status: deliveryOrder.status }).from(deliveryOrder)
+      .where(and(inArray(deliveryOrder.salesOrderId, ids), ne(deliveryOrder.status, "cancelled"))).orderBy(asc(deliveryOrder.createdAt)),
+    db.select({ id: invoice.id, soId: invoice.salesOrderId, invoiceNo: invoice.invoiceNo, status: invoice.status }).from(invoice)
+      .where(and(inArray(invoice.salesOrderId, ids), ne(invoice.status, "cancelled"))).orderBy(asc(invoice.createdAt)),
+    db.select({ id: purchaseRequisition.id, soId: purchaseRequisition.salesOrderId, prNo: purchaseRequisition.prNo, status: purchaseRequisition.status }).from(purchaseRequisition)
+      .where(and(inArray(purchaseRequisition.salesOrderId, ids), ne(purchaseRequisition.status, "cancelled"))).orderBy(asc(purchaseRequisition.createdAt)),
+    db.select({ id: purchaseOrder.id, soId: purchaseOrder.salesOrderId, poNo: purchaseOrder.poNo, status: purchaseOrder.status }).from(purchaseOrder)
+      .where(and(inArray(purchaseOrder.salesOrderId, ids), ne(purchaseOrder.status, "cancelled"))).orderBy(asc(purchaseOrder.createdAt)),
+    userIds.length ? db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds)) : Promise.resolve([]),
+  ]);
+  const doItems = dos.length
+    ? await db.select({ doId: deliveryOrderItem.deliveryOrderId, soItemId: deliveryOrderItem.soItemId, qty: deliveryOrderItem.qty }).from(deliveryOrderItem)
+        .where(inArray(deliveryOrderItem.deliveryOrderId, dos.filter((d) => d.status === "delivered").map((d) => d.id).concat("-")))
+    : [];
+  const deliveredBySoItem = new Map<string, number>();
+  for (const d of doItems) if (d.soItemId) deliveredBySoItem.set(d.soItemId, (deliveredBySoItem.get(d.soItemId) ?? 0) + (parseFloat(d.qty ?? "0") || 0));
+  const nameOf = (id: string | null) => (id ? users.find((u) => u.id === id)?.name ?? null : null);
+
+  for (const r of rows) {
+    const mine = items.filter((i) => i.salesOrderId === r.id);
+    const ordered = mine.reduce((n, i) => n + soLineQty(i), 0);
+    const delivered = mine.reduce((n, i) => n + Math.min(deliveredBySoItem.get(i.id) ?? 0, soLineQty(i)), 0);
+    out.set(r.id, {
+      itemCount: mine.length,
+      items: mine.slice(0, SO_PREVIEW_LINES).map((i) => ({ productCode: i.productCode, description: i.description ?? "", qty: i.qty ?? "0", uom: i.uom, unitPrice: i.unitPrice })),
+      orderedQty: ordered,
+      deliveredQty: delivered,
+      deliveryOrders: dos.filter((d) => d.soId === r.id).map(({ id, doNo, status }) => ({ id, doNo, status })),
+      invoices: invs.filter((d) => d.soId === r.id).map(({ id, invoiceNo, status }) => ({ id, invoiceNo, status })),
+      requisitions: prs.filter((d) => d.soId === r.id).map(({ id, prNo, status }) => ({ id, prNo, status })),
+      supplierPos: pos.filter((d) => d.soId === r.id && d.poNo).map(({ id, poNo, status }) => ({ id, poNo: poNo as string, status })),
+      submittedByName: nameOf(r.submittedBy),
+      approvedByName: nameOf(r.approvedBy),
+    });
+  }
+  return out;
+}
+
+// Profit on the ordered lines of each sales order, for the viewer in each company where they may see profits.
+async function getSoListProfits(rows: SalesOrderRow[], userId: string): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
+  const orgIds = [...new Set(rows.map((r) => r.organizationId))];
+  for (const oid of orgIds) {
+    const perms = await getUserPermissions(userId, oid);
+    if (!hasAccess(perms, "sales-order:read") || !hasAccess(perms, "purchase-order:view-cost")) continue;
+    const soIds = rows.filter((r) => r.organizationId === oid).map((r) => r.id);
+    const pos = await db.select().from(purchaseOrder).where(and(inArray(purchaseOrder.salesOrderId, soIds), eq(purchaseOrder.organizationId, oid)));
+    if (pos.length === 0) continue;
+    const profits = await poGrossProfits(pos, hasAccess(perms, "customer-po:read"));
+    for (const soId of soIds) {
+      const mine = pos.filter((p) => p.salesOrderId === soId && profits.has(p.id));
+      if (mine.length === 0) continue;
+      const parts = mine.map((p) => profits.get(p.id));
+      out.set(soId, parts.some((v) => v == null) ? null : parts.reduce<number>((n, v) => n + (v as number), 0));
+    }
+  }
+  return out;
+}
 
 export interface SalesOrderItemInput {
   rowNo: number;
@@ -341,7 +431,7 @@ export async function searchConfirmedSalesOrders(
 }
 
 export async function getSalesOrders(): Promise<SalesOrderListRow[]> {
-  const { orgId } = await requireAccess("sales-order:read");
+  const { orgId, userId } = await requireAccess("sales-order:read");
 
   const rows = await db
     .select()
@@ -349,7 +439,7 @@ export async function getSalesOrders(): Promise<SalesOrderListRow[]> {
     .where(eq(salesOrder.organizationId, orgId))
     .orderBy(desc(salesOrder.createdAt));
 
-  return enrichSalesOrderRows(rows);
+  return enrichSalesOrderRows(rows, userId);
 }
 
 export type CentralizedSalesOrder = SalesOrderListRow & { organizationName: string };
@@ -369,12 +459,16 @@ export async function getSalesOrdersCentralized(): Promise<CentralizedSalesOrder
     .orderBy(desc(salesOrder.createdAt));
 
   const orgNameById = new Map(rows.map((r) => [r.so.id, r.organizationName]));
-  const enriched = await enrichSalesOrderRows(rows.map((r) => r.so));
+  const enriched = await enrichSalesOrderRows(rows.map((r) => r.so), userId);
   return enriched.map((r) => ({ ...r, organizationName: orgNameById.get(r.id)! }));
 }
 
-async function enrichSalesOrderRows(rows: SalesOrderRow[]): Promise<SalesOrderListRow[]> {
+async function enrichSalesOrderRows(rows: SalesOrderRow[], viewerId?: string): Promise<SalesOrderListRow[]> {
   if (rows.length === 0) return [];
+  const [details, profits] = await Promise.all([
+    getSoListDetails(rows),
+    viewerId ? getSoListProfits(rows, viewerId) : Promise.resolve(new Map<string, number | null>()),
+  ]);
 
   const creatorIds = [...new Set(rows.map((r) => r.createdBy))];
 
@@ -417,7 +511,7 @@ async function enrichSalesOrderRows(rows: SalesOrderRow[]): Promise<SalesOrderLi
         overallDiscountAmt: cpo?.overallDiscountAmt ?? null,
       };
     });
-    return { ...r, createdByName: nameOf(r.createdBy), cpoCustomers };
+    return { ...r, createdByName: nameOf(r.createdBy), cpoCustomers, detail: { ...details.get(r.id)!, profit: profits.get(r.id) ?? null } };
   });
 }
 

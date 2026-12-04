@@ -2,6 +2,7 @@
 
 import { GoneNotice } from "@/components/gone-notice";
 import { RevBadge, useRevisions } from "@/components/amendment-history";
+import { SoRowDetail } from "./_shared/so-row-detail";
 import { SoTrailHover } from "./so-trail-hover";
 import { SoStockChip } from "@/components/so-stock-chip";
 import { useEffect, useState } from "react";
@@ -437,6 +438,7 @@ export function SalesOrderListClient({ initialOrders, permissions, currentUserId
                       )}
                     </div>
                   </div>
+                  <SoRowDetail o={o} />
                 </div>
               </div>
               </SoTrailHover>

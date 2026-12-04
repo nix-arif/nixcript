@@ -3,6 +3,7 @@
 import { GoneNotice } from "@/components/gone-notice";
 import { RevBadge, useRevisions } from "@/components/amendment-history";
 import { SoTrailHover } from "../so-trail-hover";
+import { SoRowDetail } from "../_shared/so-row-detail";
 import { SoStockChip } from "@/components/so-stock-chip";
 import { useState } from "react";
 import Link from "next/link";
@@ -253,6 +254,7 @@ export function CentralizedSalesOrderClient({ initialOrders, categories = [] }: 
                         {fmt(o.grandTotal)}
                       </span>
                     </div>
+                    <SoRowDetail o={o} />
                   </div>
                 </div>
               </div>
