@@ -1345,6 +1345,9 @@ export const quotation = pgTable(
     inclLampiran12: integer("incl_lampiran12").notNull().default(1),
     inclLampiran13: integer("incl_lampiran13").notNull().default(1),
 
+    // The company's own uploaded documents (organization_document ids) appended to the quotation PDF
+    customDocIds: json("custom_doc_ids").$type<string[]>().default([]).notNull(),
+
     // Document
     title: text("title").default("Loose Items"),
     sets: integer("sets").notNull().default(1),
@@ -6048,4 +6051,22 @@ export const returnReplacementAttempt = pgTable(
     uniqueIndex("rra_return_plitem_uidx").on(t.goodsReceiptItemId, t.packingListItemId),
     index("rra_plitem_idx").on(t.packingListItemId),
   ],
+);
+
+// ── Company documents: PDFs a company uploads itself (price lists, profiles, ...), attachable to quotations ──
+export const organizationDocument = pgTable(
+  "organization_document",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    fileKey: text("file_key").notNull(),
+    fileName: text("file_name").notNull(),
+    fileSize: integer("file_size").notNull().default(0),
+    createdBy: text("created_by").references(() => user.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("organization_document_org_idx").on(t.organizationId)],
 );

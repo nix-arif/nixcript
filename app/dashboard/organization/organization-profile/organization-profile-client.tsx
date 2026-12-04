@@ -14,6 +14,7 @@ import { FullOrganizationProfile } from "@/server/organization-profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
+import { OrganizationDocuments } from "./organization-documents";
 import {
   Select,
   SelectContent,
@@ -1055,6 +1056,8 @@ export function OrganizationProfileClient({ data }: Props) {
             ))}
           </div>
         </div>
+
+        <OrganizationDocuments canEdit />
       </div>
     </div>
   );

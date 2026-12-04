@@ -6,6 +6,7 @@ import { generateQuotationAura } from "@/app/dashboard/sales/quotation/[id]/prin
 import { generateQuotationZinc } from "@/app/dashboard/sales/quotation/[id]/print/zinc";
 import { generateQuotationEmber } from "@/app/dashboard/sales/quotation/[id]/print/ember";
 import { generateQuotationMono } from "@/app/dashboard/sales/quotation/[id]/print/mono";
+import { appendCustomDocs } from "@/lib/quotation/custom-docs";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 
@@ -44,6 +45,7 @@ export async function GET(_req: Request, { params }: Props) {
   let bytes: Uint8Array;
   try {
     bytes = await generate(data);
+    bytes = await appendCustomDocs(bytes, data.quotation.organizationId, data.quotation.customDocIds);
   } catch (err) {
     console.error("[pdf/route] PDF generation failed:", err);
     return new Response("PDF generation failed", { status: 500 });

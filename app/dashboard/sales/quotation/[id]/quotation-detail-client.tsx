@@ -4,6 +4,7 @@ import { navigateBack } from "@/hooks/use-back";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
+import { listDocumentsForQuotation, setQuotationCustomDocs, type OrgDocument } from "@/server/organization-document";
 import { toast } from "sonner";
 import {
   finalizeQuotation,
@@ -142,6 +143,9 @@ export function QuotationDetailClient({ group, initialId }: Props) {
   const [inclMdaEstablishment, setInclMdaEstablishment] = useState(!!Number(q.inclMdaEstablishment));
   const [inclLampiran12, setInclLampiran12] = useState(!!Number(q.inclLampiran12));
   const [inclLampiran13, setInclLampiran13] = useState(!!Number(q.inclLampiran13));
+  // The company's own uploaded documents (Organization profile → Custom documents) and the ones this quotation attaches
+  const [orgDocs, setOrgDocs] = useState<OrgDocument[]>([]);
+  const [customDocIds, setCustomDocIds] = useState<string[]>(((q as any).customDocIds as string[] | undefined) ?? []);
   const [showItemizeDiscount, setShowItemizeDiscount] = useState(!!Number(q.showItemizeDiscount));
   const [showItemizedPricing, setShowItemizedPricing] = useState(!!Number(q.showItemizedPricing ?? 1));
   const [showTotalPrice, setShowTotalPrice] = useState(!!Number(q.showTotalPrice ?? 1));
@@ -167,6 +171,8 @@ export function QuotationDetailClient({ group, initialId }: Props) {
     setShowItemizeDiscount(!!Number(q.showItemizeDiscount));
     setShowItemizedPricing(!!Number(q.showItemizedPricing ?? 1));
     setShowTotalPrice(!!Number(q.showTotalPrice ?? 1));
+    setCustomDocIds(((q as any).customDocIds as string[] | undefined) ?? []);
+    listDocumentsForQuotation(q.id).then(setOrgDocs).catch(() => setOrgDocs([]));
   }, [q.id]);
 
   const saveSettings = async (patch: Partial<{
@@ -1267,6 +1273,25 @@ export function QuotationDetailClient({ group, initialId }: Props) {
                     <span>{label}</span>
                   </label>
                 ))}
+                {orgDocs.map((d) => (
+                  <label key={d.id} className="flex items-center gap-2 py-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customDocIds.includes(d.id)}
+                      onChange={async (e) => {
+                        const next = e.target.checked ? [...customDocIds, d.id] : customDocIds.filter((x) => x !== d.id);
+                        const before = customDocIds;
+                        setCustomDocIds(next);
+                        try { await setQuotationCustomDocs(q.id, next); } catch (err: any) { setCustomDocIds(before); toast.error(err.message); }
+                      }}
+                      className="w-3.5 h-3.5"
+                    />
+                    <span className="truncate" title={d.fileName}>{d.name}</span>
+                  </label>
+                ))}
+                {orgDocs.length === 0 && (
+                  <p className="text-[10px] text-muted-foreground pt-1">Your own PDFs can be attached here: upload them under Organization profile → Custom documents.</p>
+                )}
               </div>
             </div>
           </div>
