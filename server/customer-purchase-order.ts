@@ -38,6 +38,8 @@ import { PO_TBC_PREFIX } from "@/lib/customer-po/po-number";
 import { findCpoNoClash, clashMessage } from "@/lib/customer-po/unique-no";
 import { planCustomerPoAmendment, recordCpoAmendment, applyAmendmentDownstream, nextRevision, type AmendmentPlan } from "@/lib/amendment/customer-po";
 import { revalidatePath } from "next/cache";
+import { recordRecall, completeRecall, pendingRecall } from "@/lib/amendment/recall";
+import { isDraftRef } from "@/lib/draft-ref";
 const s3 = new S3Client({
   region: "auto",
   endpoint: process.env.R2_ENDPOINT!,
@@ -610,16 +612,33 @@ export async function updateCustomerPoCentralized(input: UpdateCustomerPoInput):
 // they're what the SO was made and approved from, and a change there wouldn't reach the SO (or what
 // was bought from it). Other details (number, document, dates, address, notes) stay editable.
 const SO_LOCKING_STATUSES = new Set(["submitted", "confirmed", "fulfilled"]);
-export type CpoSoLock = { soId: string; soNo: string; status: string };
+export type CpoSoLock = {
+  soId: string; soNo: string; status: string;
+  /** the sales order is a draft again (recalled), but it was approved before: the CPO has to be recalled too before its lines change */
+  needsRecall?: boolean;
+};
 
-async function soLockFor(cpo: Pick<CustomerPo, "salesOrderId">): Promise<CpoSoLock | null> {
+// The lines of a CPO are locked while its sales order is submitted or later (amend it instead), and, once that order has
+// been approved before (it has its real number), while it isn't recalled: recall the CPO (a new revision), change the
+// lines, and the draft sales order follows. A sales order that was never approved (a draft reference) is free.
+async function soLockFor(cpo: Pick<CustomerPo, "id" | "salesOrderId">): Promise<CpoSoLock | null> {
   if (!cpo.salesOrderId) return null;
   const [so] = await db
     .select({ soId: salesOrder.id, soNo: salesOrder.soNo, status: salesOrder.status })
     .from(salesOrder)
     .where(eq(salesOrder.id, cpo.salesOrderId))
     .limit(1);
-  return so && SO_LOCKING_STATUSES.has(so.status) ? so : null;
+  if (!so) return null;
+  if (SO_LOCKING_STATUSES.has(so.status)) return so;
+  if (so.status !== "cancelled" && !isDraftRef(so.soNo) && !(await pendingRecall("cpo", cpo.id))) return { ...so, needsRecall: true };
+  return null;
+}
+
+/** For the CPO edit form: the recall (revision and reason) it is in now, null when it isn't recalled. */
+export async function getCpoRecallState(cpoId: string): Promise<{ revision: number; reason: string } | null> {
+  await requireAccess("customer-po:read").catch(() => requireAccess("customer-po:read:centralized"));
+  const r = await pendingRecall("cpo", cpoId);
+  return r ? { revision: r.revision, reason: r.reason } : null;
 }
 
 /** For the CPO edit form: the sales order that locks its lines and amount, if any. */
@@ -628,7 +647,7 @@ export async function getCustomerPoSoLock(cpoId: string): Promise<CpoSoLock | nu
   const { orgId, userId } = await requireAccess("customer-po:read").catch(() => requireAccess("customer-po:read:centralized"));
   const ownerOrgIds = await getAllOwnerOrgIds(userId, orgId);
   const [cpo] = await db
-    .select({ salesOrderId: customerPurchaseOrder.salesOrderId })
+    .select({ id: customerPurchaseOrder.id, salesOrderId: customerPurchaseOrder.salesOrderId })
     .from(customerPurchaseOrder)
     .where(and(eq(customerPurchaseOrder.id, cpoId), inArray(customerPurchaseOrder.organizationId, ownerOrgIds)));
   return cpo ? soLockFor(cpo) : null;
@@ -645,7 +664,9 @@ async function applyCustomerPoUpdate(existing: CustomerPo, input: UpdateCustomer
       (input.overallDiscountPct !== undefined && input.overallDiscountPct !== existing.overallDiscountPct) ||
       (input.overallDiscountAmt !== undefined && input.overallDiscountAmt !== existing.overallDiscountAmt);
     if (changesMoney) {
-      throw new Error(`The lines, amount and discount can't be changed: sales order ${lock.soNo} made from this CPO is ${lock.status}. Use Amend to change them.`);
+      throw new Error(lock.needsRecall
+        ? `The lines, amount and discount can't be changed: sales order ${lock.soNo} made from this CPO was approved before. Recall this customer PO first (it becomes a new revision), then change them.`
+        : `The lines, amount and discount can't be changed: sales order ${lock.soNo} made from this CPO is ${lock.status}. Use Amend to change them.`);
     }
   }
   const wasDraft = existing.status === "draft";
@@ -711,12 +732,60 @@ async function applyCustomerPoUpdate(existing: CustomerPo, input: UpdateCustomer
   // an amendment keeps the customer's earlier document: the earlier revision still shows it
   if (oldDocument && !opts.amending) await deleteDocumentAfterSave(oldDocument);
   if (renamed) await renameCustomerPoNoOnDocuments(existing, oldNo, newNo);
+  // recalled and its lines changed: the draft sales order follows, and the recall's new version is closed
+  if (!opts.amending) await followRecalledCpo(existing, row, input, userId);
   // its sales order (and on down) follows, unless its categories were changed there by hand
   await cascadeCategories("cpo", existing.id, oldCategories, categoryIds);
   // recorded now: tell the sales approvers, as if it had just been received
   if (wasDraft && !staysDraft && nextStatus !== "cancelled") await notifyNewCpo(existing.organizationId, userId, existing.id, newNo, row.customerSnapshot);
   revalidateCpoLists();
   return row;
+}
+
+// A recalled customer PO whose lines changed: the sales order made from it (a draft again) is rebuilt from them, and the
+// recall's revision is completed with what changed. Without a change to the lines nothing happens (it stays recalled).
+async function followRecalledCpo(existing: CustomerPo, row: CustomerPo, input: UpdateCustomerPoInput, userId: string) {
+  const changed = input.items !== undefined || (input.amount !== undefined && input.amount !== existing.amount)
+    || (input.overallDiscountPct !== undefined && input.overallDiscountPct !== existing.overallDiscountPct)
+    || (input.overallDiscountAmt !== undefined && input.overallDiscountAmt !== existing.overallDiscountAmt);
+  if (!changed) return;
+  const pending = await pendingRecall("cpo", existing.id);
+  if (!pending) return;
+  if (row.salesOrderId) {
+    try {
+      const work = await planCustomerPoAmendment(row, (row.items ?? []) as CpoItemInput[], { pct: row.overallDiscountPct ?? null, amt: row.overallDiscountAmt ?? null }, { cascade: true });
+      if (work.plan.soChanged) {
+        work.plan.cpoRevision = pending.revision; // the sales order's note says which customer PO revision it follows
+        await applyAmendmentDownstream(work, userId, pending.reason, [], pending.id);
+      }
+    } catch (e) {
+      console.error("sales order did not follow the recalled customer PO", e);
+      throw new Error("The customer PO was saved, but its sales order couldn't be updated from it. Open the sales order and update its lines by hand.");
+    }
+  }
+  await completeRecall("cpo", existing.id);
+  if (row.salesOrderId) revalidatePath(`/dashboard/sales/order/${row.salesOrderId}`);
+  revalidatePath(`/dashboard/sales/customer-po/${existing.id}`);
+}
+
+/**
+ * Recalls a recorded customer PO so its lines, prices and amount can be changed: a new revision with the reason. Allowed once the
+ * sales order made from it isn't submitted or later (recall that first). Saving changed lines then updates the draft sales order.
+ */
+export async function recallCustomerPo(id: string, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { orgId, userId } = await requireAccess("customer-po:update");
+  if (!reason?.trim()) return { ok: false, error: "Say why it is being recalled" };
+  const [cpo] = await db.select().from(customerPurchaseOrder).where(and(eq(customerPurchaseOrder.id, id), eq(customerPurchaseOrder.organizationId, orgId)));
+  if (!cpo) return { ok: false, error: "Customer PO not found" };
+  if (cpo.status !== "received") return { ok: false, error: `Only a recorded customer PO can be recalled (this one is ${cpo.status})` };
+  if (!cpo.salesOrderId) return { ok: false, error: "It has no sales order: just edit it" };
+  const lock = await soLockFor(cpo);
+  if (!lock) return { ok: false, error: "Nothing to recall: its lines can be edited already" };
+  if (!lock.needsRecall) return { ok: false, error: `Sales order ${lock.soNo} is ${lock.status}: recall (or amend) that first` };
+  await recordRecall("cpo", id, userId, reason);
+  revalidatePath(`/dashboard/sales/customer-po/${id}`);
+  revalidateCpoLists();
+  return { ok: true };
 }
 
 // ── Amendment (its sales order is submitted or later) — see lib/amendment/customer-po.ts ──

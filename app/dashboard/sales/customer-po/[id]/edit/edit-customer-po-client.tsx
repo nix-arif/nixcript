@@ -7,7 +7,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { DraftSavedNote } from "@/components/draft-saved-note";
 import { toast } from "sonner";
-import { updateCustomerPo, getNextCashSaleNo, getNextPoTbcNo, checkCustomerPoNo, type CpoItemInput, type CustomerPo, type CpoSoLock } from "@/server/customer-purchase-order";
+import { updateCustomerPo, recallCustomerPo, getNextCashSaleNo, getNextPoTbcNo, checkCustomerPoNo, type CpoItemInput, type CustomerPo, type CpoSoLock } from "@/server/customer-purchase-order";
 import { type OrgMember } from "@/server/members";
 import { getCustomer } from "@/server/customer";
 import { searchQuotationsByNo, getQuotationForSO, getQuotationDiscounts } from "@/server/quotation";
@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { AMOUNT_TONE, AmountCheckNote, DocTotalCheck, amountCheck, usePoDocumentTotal } from "../../amount-check";
 import { CpoDiscountPanel, useCpoDiscount } from "../../use-cpo-discount";
 import { AmendPanel } from "./amend-panel";
+import { askRecallReason } from "@/lib/recall-reason";
 import { overallDiscountAmount, type OverallDiscount } from "@/lib/sales-order/overall-discount";
 import { useUnsavedUpload } from "../../use-unsaved-upload";
 import { sumLines, setTotal, bookSetPrices } from "@/lib/customer-po/set-price";
@@ -106,6 +107,7 @@ export function EditCustomerPoClient({
   updateFn = updateCustomerPo,
   detailHref,
   soLock = null,
+  recalled = null,
   categories = [],
 }: {
   cpo: CustomerPo;
@@ -115,6 +117,8 @@ export function EditCustomerPoClient({
   detailHref?: string;
   /** Its sales order is submitted or later: lines, prices, amount and discount are locked */
   soLock?: CpoSoLock | null;
+  /** the customer PO is recalled (a new revision): its lines can be changed, and the draft sales order follows */
+  recalled?: { revision: number; reason: string } | null;
   /** Its company's document categories, to pick from */
   categories?: CategoryOption[];
 }) {
@@ -124,6 +128,18 @@ export function EditCustomerPoClient({
   const locked = !!soLock && !amendMode;
   // amending works on this organization's CPOs (not from the centralized view)
   const canAmend = updateFn === updateCustomerPo;
+  const [recalling, setRecalling] = useState(false);
+  async function recallCpo() {
+    const reason = askRecallReason(cpo.customerPoNo, `Recall ${cpo.customerPoNo} so its lines, prices and amount can be changed? It becomes a new revision. When you save, the draft sales order is updated from it.`);
+    if (!reason) return;
+    setRecalling(true);
+    try {
+      const res = await recallCustomerPo(cpo.id, reason);
+      if (!res.ok) { toast.error(res.error); return; }
+      toast.success("Recalled: change the lines, then save");
+      router.refresh();
+    } catch (e: unknown) { toast.error(e instanceof Error ? e.message : "Something went wrong"); } finally { setRecalling(false); }
+  }
   const snap   = cpo.customerSnapshot as any;
   const cpoAny = cpo as any;
   const backHref = detailHref ?? `/dashboard/sales/customer-po/${cpo.id}`;
@@ -998,7 +1014,28 @@ export function EditCustomerPoClient({
       <div className="space-y-5 w-full">
         <DraftSavedNote docNo={cpo.customerPoNo} savedAt={savedAt} />
 
-        {soLock && (
+        {soLock?.needsRecall && (
+          <div role="note" className="flex gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
+            <LockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="space-y-1">
+              <p>
+                <span className="font-semibold">Lines, prices, amount and discount are locked.</span>{" "}
+                Sales order <span className="font-mono font-medium">{soLock.soNo}</span> was approved before and is a draft now.
+              </p>
+              <p className="text-xs">To change the lines, recall this customer PO: it becomes a new revision (with your reason), the lines open for editing, and when you save the draft sales order is updated from them. The PO number, document, dates, address, sales person and notes can be changed without recalling.</p>
+              <Button type="button" size="sm" variant="outline" disabled={recalling} className="mt-1 h-7 gap-1.5 border-amber-400 bg-white text-amber-900 hover:bg-amber-100 dark:bg-transparent dark:text-amber-200" onClick={recallCpo}>
+                {recalling ? "Recalling…" : "Recall to edit"}
+              </Button>
+            </div>
+          </div>
+        )}
+        {recalled && !soLock && (
+          <div role="note" className="flex gap-2.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2.5 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-950/30 dark:text-sky-200">
+            <FilePenLineIcon className="mt-0.5 h-4 w-4 shrink-0" />
+            <p><span className="font-semibold">Recalled (Rev {recalled.revision}):</span> {recalled.reason}. Change the lines and save: the draft sales order is updated from them.</p>
+          </div>
+        )}
+        {soLock && !soLock.needsRecall && (
           <div role="note" className="flex gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
             <LockIcon className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="space-y-1">

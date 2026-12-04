@@ -1479,6 +1479,8 @@ async function confirmSubmittedSo(orgId: string, userId: string, actorName: stri
   const id = so.id;
   await db.update(salesOrder).set({ status: "confirmed", approvedBy: userId, approvedAt: new Date() }).where(eq(salesOrder.id, id));
   await completeRecall("so", id); // approved again after a recall: what changed
+  // its customer POs recalled with it (and not changed since) are settled too
+  for (const c of await db.select({ id: customerPurchaseOrder.id }).from(customerPurchaseOrder).where(eq(customerPurchaseOrder.salesOrderId, id))) await completeRecall("cpo", c.id);
   const soNo = await assignSoNumber(orgId, id, so.soNo);
 
   const soItems = await db

@@ -5,10 +5,10 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
-import { documentAmendment, purchaseOrder, purchaseOrderItem, purchaseRequisition, purchaseRequisitionItem, salesOrder, salesOrderItem } from "@/db/schema";
+import { customerPurchaseOrder, documentAmendment, purchaseOrder, purchaseOrderItem, purchaseRequisition, purchaseRequisitionItem, salesOrder, salesOrderItem } from "@/db/schema";
 import type { DocSnapshot } from "@/lib/amendment/customer-po";
 
-type RecallDoc = "so" | "po" | "pr";
+type RecallDoc = "so" | "po" | "pr" | "cpo";
 type Row = Record<string, unknown>;
 
 const num = (v: unknown) => parseFloat(String(v ?? "")) || 0;
@@ -20,6 +20,12 @@ const prLine = (i: Row): Row => ({ ...i, unitPrice: i.estimatedUnitCost, totalPr
 
 /** The live document as a snapshot: its header and its lines. */
 export async function liveSnapshot(docType: RecallDoc, docId: string): Promise<{ orgId: string; docNo: string | null; snap: DocSnapshot } | null> {
+  if (docType === "cpo") {
+    const [d] = await db.select().from(customerPurchaseOrder).where(eq(customerPurchaseOrder.id, docId));
+    if (!d) return null;
+    const { items, ...doc } = d;
+    return { orgId: d.organizationId, docNo: d.customerPoNo, snap: plain({ doc, items: items ?? [] }) };
+  }
   if (docType === "so") {
     const [d] = await db.select().from(salesOrder).where(eq(salesOrder.id, docId));
     if (!d) return null;
@@ -43,7 +49,7 @@ const lineKey = (l: Row) => String(l.productCode ?? "").trim().toLowerCase() || 
 /** What changed between two versions of a document, in words. */
 export function describeChanges(before: DocSnapshot, after: DocSnapshot, docType: RecallDoc): string[] {
   const out: string[] = [];
-  const key = docType === "pr" ? "totalEstimatedCost" : docType === "po" ? "grandTotal" : "grandTotal";
+  const key = docType === "cpo" ? "amount" : "grandTotal";
   const b = before.items, a = after.items;
   const used = new Set<number>();
   for (const l of b) {
@@ -93,5 +99,17 @@ export async function completeRecall(docType: RecallDoc, docId: string): Promise
     await db.update(documentAmendment).set({ changes: { ...row.changes, summary: summary.length ? summary : ["No changes to the lines or totals"], pending: false } }).where(eq(documentAmendment.id, row.id));
   } catch (e) {
     console.error("completeRecall failed", e); // never blocks an approval
+  }
+}
+
+/** The document's recall that is waiting for its new version (null: it isn't recalled). */
+export async function pendingRecall(docType: RecallDoc, docId: string): Promise<{ id: string; revision: number; reason: string } | null> {
+  try {
+    const [row] = await db.select({ id: documentAmendment.id, revision: documentAmendment.revision, reason: documentAmendment.reason }).from(documentAmendment)
+      .where(and(eq(documentAmendment.docType, docType), eq(documentAmendment.docId, docId), sql`(${documentAmendment.changes}->>'pending') = 'true'`))
+      .orderBy(desc(documentAmendment.revision)).limit(1);
+    return row ?? null;
+  } catch {
+    return null;
   }
 }
