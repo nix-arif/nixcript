@@ -34,6 +34,11 @@ import { cn } from "@/lib/utils";
 import { CategoryFilter, CategoryTags, RecordCount, SO_STATS, StatCards, useListFilters } from "@/components/list-stat-filters";
 import type { CategoryOption } from "@/server/document-category-chain";
 
+// every customer PO number on the order
+function cpoNosOf(o: { customerPoNo?: string | null; cpoCustomers: { customerPoNo?: string | null }[] }): string[] {
+  return [...new Set([o.customerPoNo, ...o.cpoCustomers.map((c) => c.customerPoNo)].map((n) => n?.trim()).filter((n): n is string => !!n))];
+}
+
 const fmt = (v: string | number | null | undefined) =>
   `RM ${Number(v ?? 0).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`;
 
@@ -122,6 +127,7 @@ export function SalesOrderListClient({ initialOrders, permissions, currentUserId
     });
     return (
       o.soNo.toLowerCase().includes(s) ||
+      cpoNosOf(o).some((n) => n.toLowerCase().includes(s)) ||
       snap?.name?.toLowerCase().includes(s) ||
       snap?.organizationName?.toLowerCase().includes(s) ||
       cpoTerms.some((t) => t.toLowerCase().includes(s)) ||
@@ -166,7 +172,7 @@ export function SalesOrderListClient({ initialOrders, permissions, currentUserId
       <StatCards f={f} />
       <CategoryFilter f={f} />
 
-      <div className="relative mb-4">
+      <div className="relative mb-4 w-full lg:w-1/2">
         <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
         <Input
           value={search}
@@ -352,6 +358,11 @@ export function SalesOrderListClient({ initialOrders, permissions, currentUserId
                         </Link>
                         <RevBadge revision={revs[o.id]} />
                       </span>
+                      {cpoNosOf(o).map((n) => (
+                        <span key={n} className="rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-700 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-300">
+                          <Highlight text={n} query={search} />
+                        </span>
+                      ))}
                       <StatusBadge status={o.status} />
                       <SoStockChip status={o.status} stockReservationStatus={o.stockReservationStatus} soId={o.id} />
                       {o.soType === "proforma" && (
