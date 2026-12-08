@@ -64,7 +64,7 @@ export const ALL_PERMISSIONS = [
   { key: "purchase-order:read:centralized",   label: "View All Supplier POs Across Owner's Organizations" },
   { key: "purchase-order:update:centralized", label: "Edit Supplier POs Across Owner's Organizations" },
   // the price paid to suppliers, where a page would otherwise show only quantities (Pending from Supplier)
-  { key: "purchase-order:view-cost", label: "View Supplier Cost Prices (Pending from Supplier)" },
+  { key: "purchase-order:view-cost", label: "View Supplier Cost Prices (requisitions and supplier POs; needed to create or edit them)" },
 
   // Goods Receipt
   { key: "goods-receipt:create", label: "Record Goods Receipt" },
@@ -297,7 +297,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "delivery-order:read", "delivery-order:create", "delivery-order:update", "delivery-order:delete", "delivery-order:internal-copy", "delivery-order:cancel",
       "invoice:read", "invoice:create", "invoice:update", "invoice:delete",
       "supplier:read", "supplier:create", "supplier:update", "supplier:delete",
-      "purchase-order:read", "purchase-order:create", "purchase-order:update", "purchase-order:delete",
+      "purchase-order:read", "purchase-order:view-cost", "purchase-order:create", "purchase-order:update", "purchase-order:delete",
       "purchase-requisition:read", "purchase-requisition:create", "purchase-requisition:update", "purchase-requisition:delete",
       "goods-receipt:create",
       "packing-list:create", "packing-list:inspect",
@@ -491,7 +491,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
   logistic: {
     manager: [
       "delivery-order:read", "delivery-order:create", "delivery-order:update", "delivery-order:delete", "delivery-order:internal-copy", "delivery-order:cancel",
-      "purchase-order:read", "purchase-order:create", "purchase-order:update", "purchase-order:delete",
+      "purchase-order:read", "purchase-order:view-cost", "purchase-order:create", "purchase-order:update", "purchase-order:delete",
       "purchase-requisition:read", "purchase-requisition:create", "purchase-requisition:update", "purchase-requisition:delete",
       "goods-receipt:create",
       "packing-list:create",
@@ -764,7 +764,7 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
     id: "purchase-requisition-creator",
     label: "Purchase Requisition Creator",
     description: "Raise and manage purchase requisitions linked to sales orders. Requires sales order and product read.",
-    permissions: [
+    permissions: ["purchase-order:view-cost",
       "purchase-requisition:read", "purchase-requisition:create", "purchase-requisition:update",
       "sales-order:read", "product:read", "supplier:read",
     ],
@@ -773,7 +773,7 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
     id: "purchase-order-creator",
     label: "Purchase Order Creator",
     description: "Create and manage purchase orders. Requires supplier and product read.",
-    permissions: ["purchase-order:read", "purchase-order:create", "purchase-order:update", "supplier:read", "product:read"],
+    permissions: ["purchase-order:view-cost", "purchase-order:read", "purchase-order:create", "purchase-order:update", "supplier:read", "product:read"],
   },
   {
     id: "warehouse-receiving",

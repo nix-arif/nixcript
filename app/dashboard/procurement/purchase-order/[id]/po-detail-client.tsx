@@ -253,7 +253,7 @@ export function PurchaseOrderDetailClient({
   backHref = "/dashboard/procurement/purchase-order",
   organizationName,
   editHref,
-  hidePricing = false,
+  hidePricing: hideForViewer = false,
   canEditPoNumber,
   recallBlockers = [],
   deleteBlocker = null,
@@ -292,6 +292,8 @@ export function PurchaseOrderDetailClient({
 }) {
   const showSourcing = businessType !== "trading";
   const router = useRouter();
+  // without the cost permission the server sends no prices at all
+  const hidePricing = hideForViewer || !order.canSeeCost;
   // where each unit price compares: what was last paid for the product (shown under it)
   const [priceSources, setPriceSources] = useState<Record<string, PriceSource> | null>(null);
   useEffect(() => {
@@ -518,7 +520,7 @@ export function PurchaseOrderDetailClient({
             <Button variant="outline" size="sm" onClick={() => navigateBack(router, backHref)} className="gap-1.5">
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
-            {isDraft && (editHref ? true : can("purchase-order:update")) && (
+            {isDraft && order.canSeeCost && (editHref ? true : can("purchase-order:update")) && (
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => router.push(editHref ?? `/dashboard/procurement/purchase-order/${order.id}/edit`)}>
                 <PencilIcon className="w-3.5 h-3.5" /> Edit
               </Button>
@@ -654,7 +656,7 @@ export function PurchaseOrderDetailClient({
                     For supplier: <span className="font-medium text-foreground">{order.originalSupplierName}</span>
                   </p>
                 )}
-                {order.pricingMethod && order.pricingMethod !== "manual" && (
+                {!hidePricing && order.pricingMethod && order.pricingMethod !== "manual" && (
                   <p className="text-xs pl-5 pt-1 text-muted-foreground">
                     Intercompany pricing: <span className="font-medium text-foreground">{pricingMethodLabel(order.pricingMethod, order.pricingMarginPct)}</span>
                   </p>
@@ -983,7 +985,7 @@ export function PurchaseOrderDetailClient({
             <section className="border border-amber-200 dark:border-amber-800/50 rounded-xl p-4 bg-amber-50/30 dark:bg-amber-950/10">
               <h2 className="text-xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wide mb-3">Draft — Recalled PO</h2>
               <div className="flex flex-col gap-2">
-                {(editHref ? true : can("purchase-order:update")) && (
+                {order.canSeeCost && (editHref ? true : can("purchase-order:update")) && (
                   <Button
                     size="sm" variant="outline" className="w-full gap-1.5 h-8 text-xs" disabled={!!actioning}
                     onClick={() => router.push(editHref ?? `/dashboard/procurement/purchase-order/${order.id}/edit`)}

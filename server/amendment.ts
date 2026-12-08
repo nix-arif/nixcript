@@ -10,10 +10,14 @@ import { getSession } from "@/lib/auth/require-access";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import type { AmendmentRecord, DocSnapshot, DocType } from "@/lib/amendment/customer-po";
 import { liveSnapshot } from "@/lib/amendment/recall";
+import { canViewCost } from "@/lib/permissions/view-cost";
 
 export async function getDocumentAmendments(docType: DocType, docId: string): Promise<AmendmentRecord[]> {
-  const { orgId } = await getSession();
+  const { orgId, userId } = await getSession();
   const orgIds = await getOwnerOrgIds(orgId);
+  // a requisition's or supplier PO's changes mention what we pay
+  const hideCost = (docType === "pr" || docType === "po") && !(await canViewCost(userId, orgId));
+  const visible = (lines: string[]) => (hideCost ? lines.filter((l) => !/price|total|\d\.\d{2}/i.test(l)) : lines);
   try {
     const rows = await db
       .select({
@@ -28,7 +32,7 @@ export async function getDocumentAmendments(docType: DocType, docId: string): Pr
       .leftJoin(user, eq(user.id, documentAmendment.createdBy))
       .where(and(eq(documentAmendment.docType, docType), eq(documentAmendment.docId, docId), inArray(documentAmendment.organizationId, orgIds)))
       .orderBy(desc(documentAmendment.revision));
-    return rows.map((r) => ({ id: r.id, revision: r.revision, reason: r.reason, summary: r.changes?.summary ?? [], createdAt: r.createdAt, kind: r.changes?.kind, pending: r.changes?.pending, createdByName: r.createdByName }));
+    return rows.map((r) => ({ id: r.id, revision: r.revision, reason: r.reason, summary: visible(r.changes?.summary ?? []), createdAt: r.createdAt, kind: r.changes?.kind, pending: r.changes?.pending, createdByName: r.createdByName }));
   } catch {
     return []; // a database without the amendments table yet
   }
@@ -92,7 +96,8 @@ async function currentSnapshot(docType: DocType, docId: string, orgIds: string[]
  * A version's contents are what the next amendment kept as "before"; the last one is the live document.
  */
 export async function getDocumentVersions(docType: DocType, docId: string): Promise<DocVersion[]> {
-  const { orgId } = await getSession();
+  const { orgId, userId } = await getSession();
+  if ((docType === "pr" || docType === "po") && !(await canViewCost(userId, orgId))) return [];
   const orgIds = await getOwnerOrgIds(orgId);
   const current = await currentSnapshot(docType, docId, orgIds);
   if (!current) return [];

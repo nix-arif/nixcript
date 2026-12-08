@@ -43,7 +43,7 @@ function buildPoHistory(h: PurchaseOrderHistory): HistoryEvent[] {
     at: new Date(po.createdAt),
     stage: STAGE.supplierPo,
     title: `Supplier PO ${po.poNo ?? po.prNo ?? ""}`.replace("  ", " ").trim(),
-    detail: [word(po.status), po.supplierName, po.createdByName && `by ${po.createdByName}`, amount(po.grandTotal, po.currency)].filter(Boolean).join(" · "),
+    detail: [word(po.status), po.supplierName, po.createdByName && `by ${po.createdByName}`, po.grandTotal != null && amount(po.grandTotal, po.currency)].filter(Boolean).join(" · "),
     tone: "blue",
     icon: <PackageIcon className={icon} />,
   });

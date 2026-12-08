@@ -34,6 +34,7 @@ import { revertAttemptsForPackingList } from "@/server/replacement-attempts-core
 
 import { getSession, requireAccess } from "@/lib/auth/require-access";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
+import { canViewCost } from "@/lib/permissions/view-cost";
 // ── Auth helpers ────────────────────────────────────────────────────────────
 
 
@@ -171,7 +172,8 @@ export type ConfirmedPoForGr = {
   prNo: string | null;
   poNo: string | null;
   supplierName: string | null;
-  grandTotal: string;
+  /** null for someone who may not see costs */
+  grandTotal: string | null;
   currency: string;
   expectedDeliveryDate: Date | null;
   grCount: number;
@@ -823,7 +825,8 @@ export async function reopenShortfall(purchaseOrderItemId: string): Promise<void
 }
 
 export async function getConfirmedPosForGr(): Promise<ConfirmedPoForGr[]> {
-  const { orgId } = await requireAccess("purchase-order:read");
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  const mayCost = await canViewCost(userId, orgId);
 
   const pos = await db
     .select()
@@ -851,7 +854,7 @@ export async function getConfirmedPosForGr(): Promise<ConfirmedPoForGr[]> {
       prNo:                 p.prNo,
       poNo:                 p.poNo,
       supplierName:         snap?.name ?? null,
-      grandTotal:           p.grandTotal,
+      grandTotal:           mayCost ? p.grandTotal : null,
       currency:             p.currency,
       expectedDeliveryDate: p.expectedDeliveryDate,
       grCount:              grCountByPo[p.id] ?? 0,
@@ -904,6 +907,18 @@ export async function createGoodsReceipt(input: CreateGoodsReceiptInput): Promis
   // The direct-receipt flow stays confirmed-only.
   const receivable = po.status === "confirmed" || (!!input.packingListId && po.status === "fulfilled");
   if (!receivable) throw new Error("Goods receipt can only be created for confirmed purchase orders");
+
+  // The cost of a received line is the supplier PO's: the page may not send it (a receiver who can't see costs)
+  const poLines = await db.select({ id: purchaseOrderItem.id, unitPrice: purchaseOrderItem.unitPrice, currency: purchaseOrderItem.currency })
+    .from(purchaseOrderItem).where(eq(purchaseOrderItem.purchaseOrderId, po.id));
+  const poLine = new Map(poLines.map((l) => [l.id, l]));
+  input = {
+    ...input,
+    items: input.items.map((item) => {
+      const line = item.purchaseOrderItemId ? poLine.get(item.purchaseOrderItemId) : undefined;
+      return line && !item.unitPrice ? { ...item, unitPrice: line.unitPrice ?? undefined, currency: line.currency ?? item.currency } : item;
+    }),
+  };
 
   const grNo = await generateGrNo(orgId);
 

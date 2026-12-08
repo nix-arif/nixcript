@@ -19,6 +19,7 @@ export default async function EditPurchaseOrderPage({ params }: { params: Promis
 
   if (!order) notFound();
   if (order.createdBy !== session.user.id) redirect(`/dashboard/procurement/purchase-order/${id}`);
+  if (!order.canSeeCost) redirect(`/dashboard/procurement/purchase-order/${id}`);
   if (order.status !== "draft") redirect(`/dashboard/procurement/purchase-order/${id}`);
 
   return (

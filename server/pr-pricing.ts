@@ -17,6 +17,7 @@ import { priceIntercompanyLines } from "@/lib/intercompany/pricing";
 import { routeRestrictedSupplier } from "@/lib/org/supplier-routing";
 import { lastPurchasePrices } from "@/lib/procurement/last-price";
 import type { LinePrice } from "@/lib/procurement/price-fill";
+import { canViewCost, permsAllowCost } from "@/lib/permissions/view-cost";
 
 /** Whoever works on a requisition or a supplier PO may look at these figures. */
 async function requireBuying(readers = false) {
@@ -44,6 +45,7 @@ export type PrPricingLine = { key: string; productCode?: string | null; supplier
 
 export async function getPrLinePrices(salesOrderId: string | null, lines: PrPricingLine[]): Promise<Record<string, LinePrice>> {
   const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  if (!(await canViewCost(userId, orgId))) return {};
   const coded = lines.filter((l) => l.productCode?.trim());
   if (coded.length === 0) return {};
   const ownerOrgIds = await getOwnerOrgIds(orgId);
@@ -188,7 +190,7 @@ export async function getPrProfitContext(salesOrderId: string | null, customerPo
   const perms = await getUserPermissions(userId, activeOrgId);
   // selling comes from the sales order, else (a supplier PO with none) from its customer POs
   const fromCpos = !salesOrderId && customerPoIds.length > 0;
-  const canSeeProfit = hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost") && (!fromCpos || hasAccess(perms, "customer-po:read"));
+  const canSeeProfit = hasAccess(perms, "sales-order:read") && permsAllowCost(perms) && (!fromCpos || hasAccess(perms, "customer-po:read"));
   if (canSeeProfit && fromCpos) {
     const cpos = await db.select({ items: customerPurchaseOrder.items, discount: customerPurchaseOrder.overallDiscountAmt }).from(customerPurchaseOrder)
       .where(and(eq(customerPurchaseOrder.organizationId, orgId), inArray(customerPurchaseOrder.id, customerPoIds)));
@@ -227,7 +229,7 @@ export type PoPreview = { sellerName: string; prices: Record<string, { price: st
 export async function getPoIntercompanyPreview(input: PoPreviewInput): Promise<PoPreview> {
   const { orgId: activeOrgId, userId, buyerId } = await buyingFor(input.organizationId);
   const orgId = buyerId ?? activeOrgId;
-  if (!input.supplierId) return null;
+  if (!input.supplierId || !(await canViewCost(userId, activeOrgId))) return null;
   const ownerOrgIds = await getOwnerOrgIds(orgId);
   const [sup] = await db.select({ name: supplier.name, linked: supplier.linkedOrganizationId }).from(supplier)
     .where(and(eq(supplier.id, input.supplierId), inArray(supplier.organizationId, ownerOrgIds)));

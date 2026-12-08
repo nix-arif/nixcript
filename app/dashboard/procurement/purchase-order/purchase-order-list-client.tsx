@@ -428,7 +428,7 @@ export function PurchaseOrderListClient({ initialOrders, pendingPrs, permissions
                         )}
                         <CategoryTags list={f.categoriesOf(o)} query={search} />
                         <span className="text-[11px] font-semibold text-foreground ml-auto tabular-nums">
-                          {fmt(o.grandTotal, o.currency ?? "MYR")}
+                          {o.grandTotal != null && fmt(o.grandTotal, o.currency ?? "MYR")}
                         </span>
                       </div>
                       <div className="flex items-center gap-3 mt-0.5">

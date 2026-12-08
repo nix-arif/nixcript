@@ -60,6 +60,7 @@ import { assertSelfActionAllowed } from "@/lib/approvals/guard";
 import SoNotificationEmail from "@/components/emails/so-notification";
 
 import { requireAccess } from "@/lib/auth/require-access";
+import { permsAllowCost } from "@/lib/permissions/view-cost";
 const resend = new Resend(process.env.RESEND_API_KEY as string);
 const baseUrl = process.env.NODE_ENV === "production"
   ? process.env.APP_DOMAIN!
@@ -266,7 +267,7 @@ async function getSoListDetails(rows: SalesOrderRow[]): Promise<Map<string, Omit
 async function getSoListSponsored(rows: SalesOrderRow[], userId: string): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   for (const oid of [...new Set(rows.map((r) => r.organizationId))]) {
-    if (!hasAccess(await getUserPermissions(userId, oid), "purchase-order:view-cost")) continue;
+    if (!permsAllowCost(await getUserPermissions(userId, oid))) continue;
     for (const { row, cost } of await countedSponsorships(rows.filter((r) => r.organizationId === oid).map((r) => r.id))) {
       if (row.salesOrderId) out.set(row.salesOrderId, (out.get(row.salesOrderId) ?? 0) + cost);
     }
@@ -280,7 +281,7 @@ async function getSoListProfits(rows: SalesOrderRow[], userId: string): Promise<
   const orgIds = [...new Set(rows.map((r) => r.organizationId))];
   for (const oid of orgIds) {
     const perms = await getUserPermissions(userId, oid);
-    if (!hasAccess(perms, "sales-order:read") || !hasAccess(perms, "purchase-order:view-cost")) continue;
+    if (!hasAccess(perms, "sales-order:read") || !permsAllowCost(perms)) continue;
     const soIds = rows.filter((r) => r.organizationId === oid).map((r) => r.id);
     const pos = await db.select().from(purchaseOrder).where(and(inArray(purchaseOrder.salesOrderId, soIds), eq(purchaseOrder.organizationId, oid)));
     if (pos.length === 0) continue;
@@ -555,7 +556,7 @@ export async function getSoFulfilment(soId: string): Promise<SoFulfilment> {
   const [so] = await db.select({ id: salesOrder.id }).from(salesOrder).where(and(eq(salesOrder.id, soId), eq(salesOrder.organizationId, orgId)));
   if (!so) return { invoices: [], supplierPos: [], orderedCost: null, profit: null, sponsorships: null };
   const perms = await getUserPermissions(userId, orgId);
-  const mayCost = hasAccess(perms, "purchase-order:view-cost");
+  const mayCost = permsAllowCost(perms);
   const [invs, pos] = await Promise.all([
     db.select({ id: invoice.id, invoiceNo: invoice.invoiceNo, invoiceDate: invoice.invoiceDate, status: invoice.status, grandTotal: invoice.grandTotal, paidAmount: invoice.paidAmount, dueDate: invoice.dueDate })
       .from(invoice).where(and(eq(invoice.salesOrderId, soId), ne(invoice.status, "cancelled"))).orderBy(asc(invoice.createdAt)),

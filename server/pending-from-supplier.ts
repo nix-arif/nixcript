@@ -23,6 +23,7 @@ import { requireAccess } from "@/lib/auth/require-access";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
+import { canViewCost } from "@/lib/permissions/view-cost";
 
 const num = (v: string | null | undefined) => parseFloat(v ?? "0") || 0;
 
@@ -65,11 +66,6 @@ async function shareBase(): Promise<string> {
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
   return publicBaseUrl(new Request(`${h.get("x-forwarded-proto") ?? "http"}://${host}/`, { headers: h }));
-}
-
-// May this user see what we pay suppliers?
-async function canViewCost(userId: string, orgId: string): Promise<boolean> {
-  return hasAccess(await getUserPermissions(userId, orgId), "purchase-order:view-cost");
 }
 
 export async function getPendingFromSupplier(): Promise<PendingLine[]> {

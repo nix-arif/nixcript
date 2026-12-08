@@ -287,9 +287,11 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
     return () => { live = false; };
   }, [pr.id]);
   const isOwner = pr.requestedBy === currentUserId;
-  const canEdit = can("purchase-requisition:update") && pr.status === "draft";
+  // without the cost permission the server sends no prices: nothing priced is shown, and nothing can be edited
+  const showCost = pr.canSeeCost;
+  const canEdit = showCost && can("purchase-requisition:update") && pr.status === "draft";
   // after approval only the expenses can change (a customer may sponsor something later); the supplier POs follow
-  const canEditExpenses = can("purchase-requisition:update") && ["approved", "partially_ordered", "ordered"].includes(pr.status);
+  const canEditExpenses = showCost && can("purchase-requisition:update") && ["approved", "partially_ordered", "ordered"].includes(pr.status);
   const [editingExpenses, setEditingExpenses] = useState(false);
   const [expensesDraft, setExpensesDraft] = useState<Expense[]>(pr.miscExpenses ?? []);
   const [savingExpenses, setSavingExpenses] = useState(false);
@@ -586,7 +588,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => navigateBack(router, "/dashboard/procurement/requisition")}>
               <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
             </Button>
-            {!editing && (
+            {showCost && !editing && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" className="gap-1.5" disabled={downloading}>
@@ -702,7 +704,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       </div>
 
       {/* Supplier summary */}
-      {Object.keys(totalBySupplier).length > 0 && (
+      {showCost && Object.keys(totalBySupplier).length > 0 && (
         <div className="rounded-xl border border-border bg-background p-5 space-y-3">
           <h2 className="text-sm font-semibold">Supplier Summary</h2>
           <div className="space-y-1.5">
@@ -740,16 +742,16 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">Qty</th>
                 <th className="text-left py-1.5 pr-3 min-w-16 text-[10px] tracking-wider font-medium uppercase">UOM</th>
                 <th className="text-left py-1.5 pr-3 min-w-30 text-[10px] tracking-wider font-medium uppercase">Selling price (CPO / SO)</th>
-                <th className="text-right py-1.5 pr-3 min-w-44 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>
-                {(editing || hasDiscount) && <th className="text-right py-1.5 pr-3 min-w-24 text-[10px] tracking-wider font-medium uppercase" title="The supplier's discount on this line: a percentage or an amount">Discount</th>}
-                <th className="text-right py-1.5 pr-3 min-w-22 text-[10px] tracking-wider font-medium uppercase">Total</th>
+                {showCost && <th className="text-right py-1.5 pr-3 min-w-44 text-[10px] tracking-wider font-medium uppercase">Est. Unit Cost</th>}
+                {showCost && (editing || hasDiscount) && <th className="text-right py-1.5 pr-3 min-w-24 text-[10px] tracking-wider font-medium uppercase" title="The supplier's discount on this line: a percentage or an amount">Discount</th>}
+                {showCost && <th className="text-right py-1.5 pr-3 min-w-22 text-[10px] tracking-wider font-medium uppercase">Total</th>}
                 <th className="text-left py-1.5 pr-3 min-w-32 text-[10px] tracking-wider font-medium uppercase">Preferred Supplier</th>
                 {editing && <th className="w-8" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
               {(() => {
-                const COL_COUNT = editing ? 11 : 10;
+                const COL_COUNT = editing ? 11 : showCost ? 10 : 8;
                 const sourceItems = editing ? lines : pr.items;
                 const getGroupId = (x: typeof sourceItems[0]) => editing ? (x as EditLine)._setGroupId : (x as any).setGroupId;
                 const getGroupLabel = (x: typeof sourceItems[0]) => editing ? (x as EditLine)._setGroupLabel : (x as any).setGroupLabel;
@@ -884,6 +886,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       </td>
                       <td data-label="UOM" className="px-3 py-2.5 text-muted-foreground">{item.uom || "—"}</td>
                       <td data-label="Selling price (CPO / SO)" className="px-3 py-2.5 align-top"><SellingPriceCell price={selling[item.id]} qty={item.qty} /></td>
+                      {showCost && (<>
                       <td data-label="Est. unit cost" className="px-3 py-2.5 text-right tabular-nums">
                         <span className="text-[10px] text-muted-foreground mr-1">{item.currency ?? "MYR"}</span>
                         {parseFloat(item.estimatedUnitCost ?? "0").toLocaleString("en-MY", { minimumFractionDigits: 2 })}
@@ -899,6 +902,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
                       <td data-label="Total" className="px-3 py-2.5 text-right tabular-nums font-medium">
                         <LineTotal total={total} currency={item.currency ?? "MYR"} qty={item.qty} price={selling[item.id]} />
                       </td>
+                      </>)}
                       <td data-label="Preferred supplier" className="px-3 py-2.5">
                         <div className="flex flex-col gap-0.5">
                           <span className="text-xs">{item.preferredSupplierName || "—"}</span>
@@ -986,7 +990,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
             </div>
           </div>
         )}
-        {!editing && (
+        {showCost && !editing && (
           <div className="px-4 py-3 border-t border-border flex justify-end">
             <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
               {(() => {
@@ -1010,6 +1014,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
         )}
       </div>
 
+      {showCost && (
       <PrProfit
         lockedExpenses={pr.sponsorshipExpenses}
         lineChoices={[...new Map((editing ? lines : pr.items).filter((l) => l.productCode).map((l) => [l.productCode as string, { code: l.productCode as string, label: l.productCode as string }])).values()]}
@@ -1021,6 +1026,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
         onExpenses={editing ? setExpenses : editingExpenses ? setExpensesDraft : undefined} onRates={editing ? setRates : undefined}
         supplierDiscount={editing ? { pct: discountPct, amt: discountAmt, currency: overallCurrency } : { pct: pr.discountPct, amt: pr.discountAmt, currency: [...new Set(pr.items.map((i) => i.currency ?? "MYR"))].length === 1 ? (pr.items[0]?.currency ?? "MYR") : "MYR" }}
       />
+      )}
       {canEditExpenses && !editing && (
         <div className="-mt-3 flex items-center gap-2">
           {editingExpenses ? (
@@ -1054,7 +1060,7 @@ export function PrDetailClient({ pr, permissions, currentUserId, currentUserName
       )}
 
       {/* Convert to PO (when approved) */}
-      {pr.status === "approved" && can("purchase-order:create") && (
+      {showCost && pr.status === "approved" && can("purchase-order:create") && (
         <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-5 space-y-2">
           <h2 className="text-sm font-semibold text-blue-800 dark:text-blue-300">Ready to Convert to Supplier PO</h2>
           <p className="text-xs text-blue-700 dark:text-blue-400">

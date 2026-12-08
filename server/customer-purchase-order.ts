@@ -1,5 +1,6 @@
 "use server";
 
+import { canViewCost } from "@/lib/permissions/view-cost";
 import { confirmSalesOrderIfNoApproval, intercompanySourceOf, type IntercompanySource } from "@/server/sales-order";
 import { cascadeCategories, mapCategoriesToOrg, quotationCategories, resolveCategories } from "@/lib/document-category/inherit";
 import { db } from "@/db";
@@ -1191,7 +1192,8 @@ async function fetchCpoTrackingData(cpo: CustomerPo, viewer: { userId: string; o
     intercompanySource: soSrc?.po ? await intercompanySourceOf(soSrc.po) : null,
     createdByName: userRows[0]?.name ?? null,
     so,
-    internalPos: internalPoRows,
+    // what we pay suppliers: only for someone who may see costs
+    internalPos: (await canViewCost(viewer.userId, viewer.orgId)) ? internalPoRows : internalPoRows.map((p) => ({ ...p, grandTotal: null })),
     requisitions: requisitionRows,
     packingLists: packingListRows,
     goodsReceipts: goodsReceiptRows,

@@ -9,12 +9,14 @@ import {
 import { getOrganizationProfile } from "@/server/organization-profile";
 import { redirect } from "next/navigation";
 import { CreatePurchaseOrderClient } from "./create-po-client";
+import { canViewCost } from "@/lib/permissions/view-cost";
 
 export default async function CreatePurchaseOrderPage({ searchParams }: { searchParams: Promise<{ soId?: string; prId?: string; from?: string }> }) {
   const session = await requirePermission("purchase-order:create");
   const currentUserName = session.user.name ?? "";
   const { soId, prId, from } = await searchParams;
   const backHref = from ? decodeURIComponent(from) : undefined;
+  if (!(await canViewCost(session.user.id, session.session.activeOrganizationId!))) redirect("/dashboard/procurement/purchase-order");
 
   // PR conversion path
   if (prId) {

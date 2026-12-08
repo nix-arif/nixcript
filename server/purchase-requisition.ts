@@ -50,6 +50,7 @@ import { requireAccess } from "@/lib/auth/require-access";
 // person otherwise never shows up here, since supplier.organizationId is
 // strictly per-org.
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
+import { assertViewCost, canViewCost, permsAllowCost, withoutDocCost, withoutLineCost } from "@/lib/permissions/view-cost";
 const s3 = new S3Client({
   region: "auto",
   endpoint: process.env.R2_ENDPOINT!,
@@ -125,6 +126,8 @@ export type PrWithItems = PrRow & {
   items: PrItemRowEnriched[]; requestedByName: string | null; approvedByName: string | null;
   /** the sponsorships made for its sales order that it takes into its profit (read from them; empty for someone who may not see costs) */
   sponsorshipExpenses: { description: string; amount: string; productCode?: string | null; source?: string | null }[];
+  /** false: every cost field is blank (lib/permissions/view-cost.ts) */
+  canSeeCost: boolean;
 };
 // grossProfit: the requisition's expected profit in MYR; null when it can't be told, or the viewer may not see it
 export type PrListRow = PrRow & {
@@ -206,14 +209,14 @@ export interface UpdatePrInput extends CreatePrInput {
 export async function canSeePrProfit(): Promise<boolean> {
   const { orgId, userId } = await requireAccess("purchase-requisition:read");
   const perms = await getUserPermissions(userId, orgId);
-  return hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+  return hasAccess(perms, "sales-order:read") && permsAllowCost(perms);
 }
 
 // What the viewer may see on the list: costs (purchase-order:view-cost), and profit (costs and selling prices together)
 export async function prListAccess(): Promise<{ cost: boolean; profit: boolean }> {
   const { orgId, userId } = await requireAccess("purchase-requisition:read");
   const perms = await getUserPermissions(userId, orgId);
-  const cost = hasAccess(perms, "purchase-order:view-cost");
+  const cost = permsAllowCost(perms);
   return { cost, profit: cost && hasAccess(perms, "sales-order:read") };
 }
 
@@ -265,7 +268,7 @@ export async function getPurchaseRequisitions(): Promise<PrListRow[]> {
       for (const c of currencies) costByCurrency[c] = afterDiscount(costByCurrency[c], { pct: r.discountPct, amt: currencies.length === 1 ? r.discountAmt : 0 });
     }
     return {
-      ...r,
+      ...(access.cost ? r : withoutDocCost(r)),
       requestedByName: nameOf(r.requestedBy),
       itemCount: mine.length,
       grossProfit: profits.get(r.id) ?? null,
@@ -405,13 +408,18 @@ export async function getPurchaseRequisitionDetail(id: string): Promise<PrWithIt
   const users = await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, userIds));
   const nameOf = (uid: string | null) => users.find((u) => u.id === uid)?.name ?? null;
 
-  const mayCost = hasAccess(await getUserPermissions(viewerId, orgId), "purchase-order:view-cost");
+  const mayCost = permsAllowCost(await getUserPermissions(viewerId, orgId));
   const sponsorshipExpenses = mayCost ? (await sponsorshipExpensesForPrs([{ id: row.id, salesOrderId: row.salesOrderId }])).get(row.id) ?? [] : [];
-  return { ...row, items, requestedByName: nameOf(row.requestedBy), approvedByName: nameOf(row.approvedBy), sponsorshipExpenses };
+  return {
+    ...(mayCost ? row : withoutDocCost(row)),
+    items: mayCost ? items : items.map(withoutLineCost),
+    requestedByName: nameOf(row.requestedBy), approvedByName: nameOf(row.approvedBy), sponsorshipExpenses, canSeeCost: mayCost,
+  };
 }
 
 export async function getPrsBySoId(soId: string): Promise<PrListRow[]> {
-  const { orgId } = await requireAccess("purchase-requisition:read");
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  const mayCost = await canViewCost(userId, orgId);
   const rows = await db
     .select()
     .from(purchaseRequisition)
@@ -434,7 +442,7 @@ export async function getPrsBySoId(soId: string): Promise<PrListRow[]> {
     countMap.set(i.purchaseRequisitionId, (countMap.get(i.purchaseRequisitionId) ?? 0) + 1);
   }
 
-  return rows.map((r) => ({ ...r, requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: null, ...NO_DETAIL }));
+  return rows.map((r) => ({ ...(mayCost ? r : withoutDocCost(r)), requestedByName: nameOf(r.requestedBy), itemCount: countMap.get(r.id) ?? 0, grossProfit: null, ...NO_DETAIL }));
 }
 
 // Whether the sales order still has something to request: a line its active requisitions don't fully ask for.
@@ -456,6 +464,7 @@ export async function soHasLinesToRequisition(soId: string): Promise<boolean> {
 
 export async function createPurchaseRequisition(input: CreatePrInput): Promise<PrRow> {
   const { orgId, userId } = await requireAccess("purchase-requisition:create");
+  await assertViewCost(userId, orgId);
   // The line keeps the supplier the requester asked for, even if another organization handles it (see Supplier Rules):
   // the PO that is issued from this PR is what gets routed to that organization.
   // the running number comes on approval; until then a draft reference (lib/draft-ref.ts)
@@ -538,7 +547,8 @@ export async function createPurchaseRequisition(input: CreatePrInput): Promise<P
 // only the expenses, nothing else. The supplier POs that order a tagged product read the expense from here, so their
 // profit follows at once.
 export async function updatePurchaseRequisitionExpenses(prId: string, expenses: { description: string; amount: string; productCode?: string | null }[]): Promise<void> {
-  const { orgId } = await requireAccess("purchase-requisition:update");
+  const { orgId, userId } = await requireAccess("purchase-requisition:update");
+  await assertViewCost(userId, orgId);
   const [pr] = await db.select({ id: purchaseRequisition.id, status: purchaseRequisition.status })
     .from(purchaseRequisition).where(and(eq(purchaseRequisition.id, prId), eq(purchaseRequisition.organizationId, orgId)));
   if (!pr) throw new Error("Purchase requisition not found");
@@ -555,6 +565,7 @@ export async function updatePurchaseRequisitionExpenses(prId: string, expenses: 
 
 export async function updatePurchaseRequisition(input: UpdatePrInput): Promise<PrRow> {
   const { orgId, userId } = await requireAccess("purchase-requisition:update");
+  await assertViewCost(userId, orgId);
   const [existing] = await db
     .select()
     .from(purchaseRequisition)
@@ -866,7 +877,8 @@ export async function getCposForSo(soId: string): Promise<{
  * the catalog cost). The page compares it with each line's estimate (the same: filled in from it).
  */
 export async function getPrPriceSources(prId: string): Promise<Record<string, { unitPrice: string; currency: string; label: string }>> {
-  const { orgId } = await requireAccess("purchase-requisition:read");
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  if (!(await canViewCost(userId, orgId))) return {};
   const items = await db
     .select({ code: purchaseRequisitionItem.productCode })
     .from(purchaseRequisitionItem)
@@ -881,7 +893,8 @@ export async function getPrPriceSources(prId: string): Promise<Record<string, { 
 }
 
 export async function getSoItemsForPr(soId: string) {
-  const { orgId } = await requireAccess("purchase-requisition:read");
+  const { orgId, userId } = await requireAccess("purchase-requisition:read");
+  await assertViewCost(userId, orgId);
   const [so] = await db
     .select({ id: salesOrder.id, soNo: salesOrder.soNo, customerPoLinks: salesOrder.customerPoLinks })
     .from(salesOrder)

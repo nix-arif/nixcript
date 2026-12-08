@@ -29,6 +29,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const order = await findOrder(id); // checks the permission and the company
   if (!order) return new Response("Not Found", { status: 404 });
+  if (!order.canSeeCost) return new Response("Forbidden", { status: 403 });
 
   // a line saved without its sourcing (an older PO from a requisition) takes it from the sales order
   const soItems = order.salesOrderId ? await db.select().from(salesOrderItem).where(eq(salesOrderItem.salesOrderId, order.salesOrderId)) : [];

@@ -32,6 +32,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return new Response("Forbidden", { status: 403 });
   }
   if (!pr) return new Response("Not Found", { status: 404 });
+  if (!pr.canSeeCost) return new Response("Forbidden", { status: 403 });
 
   const supplier = new URL(req.url).searchParams.get("supplier");
   const items = supplier === null ? pr.items : pr.items.filter((i) => supplierKey(i) === supplier);

@@ -66,6 +66,7 @@ import { priceIntercompanyLines, intercompanyPricingNote, sumTotals, stripPricin
 import { getSession, requireAccess } from "@/lib/auth/require-access";
 import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import { todayKL, toBusinessDate } from "@/lib/org/handling-periods";
+import { assertViewCost, canViewCost, permsAllowCost, withoutDocCost, withoutLineCost } from "@/lib/permissions/view-cost";
 // ── R2 supplier-quotation bucket ───────────────────────────────────────────
 const s3 = new S3Client({
   region: "auto",
@@ -123,13 +124,13 @@ export async function getPoSupplierQuotationUrl(poId: string): Promise<{ url: st
   };
   let key: string | null = null;
   try {
-    const { orgId } = await requireAccess("purchase-order:read");
-    key = await find([orgId]);
+    const { orgId, userId } = await requireAccess("purchase-order:read");
+    if (await canViewCost(userId, orgId)) key = await find([orgId]);
   } catch { /* not allowed to read in this company: the centralized permission, below */ }
   if (!key) {
     try {
-      const { orgId } = await requireAccess("purchase-order:read:centralized");
-      key = await find(await getOwnerOrgIds(orgId));
+      const { orgId, userId } = await requireAccess("purchase-order:read:centralized");
+      if (await canViewCost(userId, orgId)) key = await find(await getOwnerOrgIds(orgId));
     } catch { /* no permission */ }
   }
   if (!key) return null;
@@ -444,7 +445,8 @@ export interface CreatePurchaseOrderInput {
 // prices: this supplier's own last price first, else another supplier's (any currency: the form takes
 // only those in the PO's currency), else the catalog cost. { productCode: price }
 export async function getLastPurchasePrices(codes: string[], supplierId: string | null): Promise<Record<string, LastPrice>> {
-  const { orgId } = await requireAccess("purchase-order:create");
+  const { orgId, userId } = await requireAccess("purchase-order:create");
+  if (!(await canViewCost(userId, orgId))) return {};
   const prices = await lastPurchasePrices(await getOwnerOrgIds(orgId), codes.slice(0, 500), { supplierId });
   return Object.fromEntries(prices);
 }
@@ -461,7 +463,7 @@ export type SupplierPoSummary = {
 // A supplier's history with this company, shown beside it on the create page.
 export async function getSupplierPoSummary(supplierId: string): Promise<SupplierPoSummary> {
   const { orgId, userId } = await requireAccess("purchase-order:create");
-  const mayCost = hasAccess(await getUserPermissions(userId, orgId), "purchase-order:view-cost");
+  const mayCost = permsAllowCost(await getUserPermissions(userId, orgId));
   const rows = await db.select({ poNo: purchaseOrder.poNo, status: purchaseOrder.status, currency: purchaseOrder.currency, grandTotal: purchaseOrder.grandTotal, at: purchaseOrder.createdAt })
     .from(purchaseOrder)
     .where(and(eq(purchaseOrder.organizationId, orgId), eq(purchaseOrder.supplierId, supplierId), inArray(purchaseOrder.status, ["submitted", "confirmed", "fulfilled"])))
@@ -509,7 +511,8 @@ export async function getPoLineContext(codes: string[]): Promise<Record<string, 
 
 /** Where a saved supplier PO's prices compare: what was last paid for each product (its supplier's first), this PO left out */
 export async function getPoPriceSources(poId: string): Promise<Record<string, { unitPrice: string; currency: string; label: string }>> {
-  const { orgId } = await requireAccess("purchase-order:read").catch(() => requireAccess("purchase-order:read:centralized"));
+  const { orgId, userId } = await requireAccess("purchase-order:read").catch(() => requireAccess("purchase-order:read:centralized"));
+  if (!(await canViewCost(userId, orgId))) return {};
   const ownerOrgIds = await getOwnerOrgIds(orgId);
   const [po] = await db.select({ supplierId: purchaseOrder.supplierId }).from(purchaseOrder)
     .where(and(eq(purchaseOrder.id, poId), inArray(purchaseOrder.organizationId, ownerOrgIds)));
@@ -581,7 +584,8 @@ export type PrForPoConversion = {
 };
 
 export async function getPrForPoConversion(prId: string): Promise<PrForPoConversion | null> {
-  const { orgId } = await requireAccess("purchase-order:create");
+  const { orgId, userId } = await requireAccess("purchase-order:create");
+  await assertViewCost(userId, orgId);
   const [pr] = await db
     .select()
     .from(purchaseRequisition)
@@ -984,6 +988,8 @@ export async function getSalesOrderItemsForPo(soId: string): Promise<SoItemsForP
 export type PurchaseOrderCustomerPoRow = typeof purchaseOrderCustomerPo.$inferSelect;
 export type GoodsReceiptSummary = { id: string; grNo: string; receivedDate: Date; createdAt: Date; status: string };
 export type PurchaseOrderWithItems = PurchaseOrderRow & {
+  /** false: every cost field is blank (lib/permissions/view-cost.ts) */
+  canSeeCost: boolean;
   items: PurchaseOrderItemEnriched[];
   createdByName: string | null;
   salesOrderNo: string | null;
@@ -1307,7 +1313,7 @@ export type PendingPrRow = {
 
 export async function getPendingPrsForPoConversion(): Promise<PendingPrRow[]> {
   const { orgId, userId } = await requireAccess("purchase-order:read");
-  const mayCost = hasAccess(await getUserPermissions(userId, orgId), "purchase-order:view-cost");
+  const mayCost = permsAllowCost(await getUserPermissions(userId, orgId));
 
   const rows = await db
     .select()
@@ -1414,7 +1420,7 @@ function pendingDetail(
 export async function canSeePoProfit(): Promise<boolean> {
   const { orgId, userId } = await requireAccess("purchase-order:read");
   const perms = await getUserPermissions(userId, orgId);
-  return hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+  return hasAccess(perms, "sales-order:read") && permsAllowCost(perms);
 }
 
 export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
@@ -1452,13 +1458,13 @@ export async function getPurchaseOrders(): Promise<PurchaseOrderListRow[]> {
 
   // the profits are worked out only for someone who may see them: the figures never reach anyone else
   const perms = await getUserPermissions(userId, orgId);
-  const mayProfit = hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost");
+  const mayProfit = hasAccess(perms, "sales-order:read") && permsAllowCost(perms);
   const profits = mayProfit ? await poGrossProfits(rows, hasAccess(perms, "customer-po:read")) : new Map<string, number | null>();
-  const details = await getPoListDetails(rows, hasAccess(perms, "purchase-order:view-cost"));
+  const details = await getPoListDetails(rows, permsAllowCost(perms));
 
   return rows.map((r) => ({
     detail: details.get(r.id)!,
-    ...r,
+    ...(permsAllowCost(perms) ? r : withoutDocCost(r)),
     createdByName: nameOf(r.createdBy),
     customerPoNos: cpoMap.get(r.id) ?? [],
     itemCustomers: itemCustomersByPo.get(r.id) ?? [],
@@ -1497,7 +1503,8 @@ async function intercompanyOrigin(
 }
 
 export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderWithItems | null> {
-  const { orgId } = await requireAccess("purchase-order:read");
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  const mayCost = await canViewCost(userId, orgId);
 
   const [po] = await db
     .select()
@@ -1540,15 +1547,16 @@ export async function getPurchaseOrderDetail(id: string): Promise<PurchaseOrderW
   ]);
 
   return {
-    ...po,
-    items: enrichedItems,
+    ...(mayCost ? po : withoutDocCost(po)),
+    items: mayCost ? enrichedItems : enrichedItems.map(withoutLineCost),
+    canSeeCost: mayCost,
     createdByName: users[0]?.name ?? null,
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
     packingLists: packingListsByPo.get(id) ?? [],
     approvedByName: approver[0]?.name ?? null,
-    inheritedExpenses: (await inheritedExpensesForPos([po])).get(po.id) ?? [],
+    inheritedExpenses: mayCost ? (await inheritedExpensesForPos([po])).get(po.id) ?? [] : [],
     pendingReturnQty: pendingByPo.get(id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(id)?.pendingRepairQty ?? 0,
     intercompany: await intercompanyOrigin(po, items),
@@ -1582,7 +1590,7 @@ export async function canSeeCentralizedPoProfit(): Promise<boolean> {
   const { orgId, userId } = await requireAccess("purchase-order:read:centralized");
   for (const oid of await getOwnerOrgIds(orgId)) {
     const perms = await getUserPermissions(userId, oid);
-    if (hasAccess(perms, "sales-order:read") && hasAccess(perms, "purchase-order:view-cost")) return true;
+    if (hasAccess(perms, "sales-order:read") && permsAllowCost(perms)) return true;
   }
   return false;
 }
@@ -1632,7 +1640,7 @@ export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchas
   // each company's profits are worked out only if the viewer may see them there (selling prices and costs together)
   const profits = new Map<string, number | null>();
   for (const [oid, perms] of orgPermsMap) {
-    if (!hasAccess(perms, "sales-order:read") || !hasAccess(perms, "purchase-order:view-cost")) continue;
+    if (!hasAccess(perms, "sales-order:read") || !permsAllowCost(perms)) continue;
     const mine = await poGrossProfits(rows.filter((r) => r.po.organizationId === oid).map((r) => r.po), hasAccess(perms, "customer-po:read"));
     mine.forEach((v, k) => profits.set(k, v));
   }
@@ -1642,21 +1650,23 @@ export async function getPurchaseOrdersCentralized(): Promise<CentralizedPurchas
     getPackingListsByPo(poIds),
     getItemCustomersByPo(poIds),
   ]);
-  // unit prices only where the viewer may see costs in the PO's own company
-  const detailsByOrg = await Promise.all([...orgPermsMap].map(async ([oid, perms]) =>
-    getPoListDetails(rows.filter((r) => r.po.organizationId === oid).map((r) => r.po), hasAccess(perms, "purchase-order:view-cost"))));
+  // costs only where the viewer may see them: in their own company, or in the PO's
+  const activeMayCost = await canViewCost(userId, orgId);
+  const mayCostIn = (oid: string) => activeMayCost || permsAllowCost(orgPermsMap.get(oid) ?? []);
+  const detailsByOrg = await Promise.all([...orgPermsMap.keys()].map(async (oid) =>
+    getPoListDetails(rows.filter((r) => r.po.organizationId === oid).map((r) => r.po), mayCostIn(oid))));
   const details = new Map<string, PoListDetail>();
   detailsByOrg.forEach((m) => m.forEach((v, k) => details.set(k, v)));
 
   return rows.map(({ po, organizationName }) => ({
     detail: details.get(po.id)!,
-    ...po,
+    ...(mayCostIn(po.organizationId) ? po : withoutDocCost(po)),
     createdByName: nameOf(po.createdBy),
     customerPoNos: cpoMap.get(po.id) ?? [],
     itemCustomers: itemCustomersByPo.get(po.id) ?? [],
     setGroupLabels: setGroupLabelsByPo.get(po.id) ?? [],
     organizationName,
-    canEdit: po.createdBy === userId || hasCentralizedUpdate || hasAccess(orgPermsMap.get(po.organizationId) ?? [], "purchase-order:update"),
+    canEdit: mayCostIn(po.organizationId) && (po.createdBy === userId || hasCentralizedUpdate || hasAccess(orgPermsMap.get(po.organizationId) ?? [], "purchase-order:update")),
     pendingReturnQty: pendingByPo.get(po.id)?.pendingReturnQty ?? 0,
     pendingRepairQty: pendingByPo.get(po.id)?.pendingRepairQty ?? 0,
     receivedPct: receivedPctByPo.get(po.id) ?? 0,
@@ -1709,7 +1719,9 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
   );
 
   const callerPerms = await getUserPermissions(userId, orgId);
-  const canEdit = await canEditPoAcrossOrgs(userId, po.organizationId, po.createdBy, orgId, callerPerms);
+  // the cost permission in the viewer's company or the PO's own
+  const mayCost = permsAllowCost(callerPerms) || (await canViewCost(userId, po.organizationId));
+  const canEdit = mayCost && (await canEditPoAcrossOrgs(userId, po.organizationId, po.createdBy, orgId, callerPerms));
   const pendingByPo = await getPendingReturnRepairByPo([id]);
   const [packingListsByPo, approver] = await Promise.all([
     getPackingListsByPo([id]),
@@ -1717,15 +1729,16 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
   ]);
 
   return {
-    ...po,
-    items: enrichedItems,
+    ...(mayCost ? po : withoutDocCost(po)),
+    items: mayCost ? enrichedItems : enrichedItems.map(withoutLineCost),
+    canSeeCost: mayCost,
     createdByName: users[0]?.name ?? null,
     salesOrderNo: soRows[0]?.soNo ?? null,
     customerPos,
     goodsReceipts: grs,
     packingLists: packingListsByPo.get(id) ?? [],
     approvedByName: approver[0]?.name ?? null,
-    inheritedExpenses: (await inheritedExpensesForPos([po])).get(po.id) ?? [],
+    inheritedExpenses: mayCost ? (await inheritedExpensesForPos([po])).get(po.id) ?? [] : [],
     organizationName,
     canEdit,
     businessType: businessType ?? "trading",
@@ -1736,7 +1749,8 @@ export async function getPurchaseOrderDetailCentralized(id: string): Promise<Cen
 }
 
 export async function getPoForPrint(id: string) {
-  const { orgId } = await requireAccess("purchase-order:read");
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  await assertViewCost(userId, orgId); // the PDF carries the prices
 
   const [po] = await db
     .select()
@@ -1831,6 +1845,7 @@ function revalidatePoLists() {
 
 export async function createPurchaseOrder(input: CreatePurchaseOrderInput): Promise<PurchaseOrderRow> {
   const { orgId, userId } = await requireAccess("purchase-order:create");
+  await assertViewCost(userId, orgId);
 
   if (!input.supplierId) throw new Error("Supplier is required");
 
@@ -2130,6 +2145,7 @@ export async function confirmPurchaseOrder(id: string, manualPoNo?: string): Pro
 
 export async function updatePurchaseOrder(input: UpdatePurchaseOrderInput): Promise<PurchaseOrderRow> {
   const { orgId, userId } = await requireAccess("purchase-order:update");
+  await assertViewCost(userId, orgId);
 
   const [existing] = await db
     .select()
@@ -2160,6 +2176,7 @@ export async function updatePurchaseOrderCentralized(input: UpdatePurchaseOrderI
   if (!existing) throw new Error("Purchase order not found");
 
   const callerPerms = await getUserPermissions(userId, orgId);
+  if (!permsAllowCost(callerPerms)) await assertViewCost(userId, existing.organizationId);
   const canEdit = await canEditPoAcrossOrgs(userId, existing.organizationId, existing.createdBy, orgId, callerPerms);
   if (!canEdit) throw new Error("You don't have permission to do this");
   if (!EDITABLE_STATUSES.has(existing.status)) throw new Error("Only draft purchase orders can be edited");
@@ -2839,7 +2856,7 @@ export async function cancelPurchaseOrder(id: string): Promise<{ ok: true } | { 
 
 export type PurchaseOrderHistory = {
   po: {
-    poNo: string | null; prNo: string | null; status: string; grandTotal: string; currency: string;
+    poNo: string | null; prNo: string | null; status: string; grandTotal: string | null; currency: string;
     supplierName: string | null; createdAt: Date; createdByName: string | null;
     approvedAt: Date | null; approvedByName: string | null; updatedAt: Date;
   };
@@ -2853,19 +2870,19 @@ export type PurchaseOrderHistory = {
 };
 
 export async function getPurchaseOrderHistory(poId: string): Promise<PurchaseOrderHistory | null> {
-  const { orgId } = await requireAccess("purchase-order:read");
-  return purchaseOrderHistoryIn([orgId], poId);
+  const { orgId, userId } = await requireAccess("purchase-order:read");
+  return purchaseOrderHistoryIn([orgId], poId, await canViewCost(userId, orgId));
 }
 
 // Same, for the centralized PO list: any org the caller's owner holds.
 export async function getPurchaseOrderHistoryCentralized(poId: string): Promise<PurchaseOrderHistory | null> {
-  const { orgId } = await requireAccess("purchase-order:read:centralized");
-  return purchaseOrderHistoryIn(await getOwnerOrgIds(orgId), poId);
+  const { orgId, userId } = await requireAccess("purchase-order:read:centralized");
+  return purchaseOrderHistoryIn(await getOwnerOrgIds(orgId), poId, await canViewCost(userId, orgId));
 }
 
 // The PO must belong to one of `allowedOrgIds`; everything else is read from the PO's own org
 // (except the intercompany SO, which lives in the sibling company).
-async function purchaseOrderHistoryIn(allowedOrgIds: string[], poId: string): Promise<PurchaseOrderHistory | null> {
+async function purchaseOrderHistoryIn(allowedOrgIds: string[], poId: string, mayCost: boolean): Promise<PurchaseOrderHistory | null> {
   const [po] = await db.select().from(purchaseOrder).where(and(eq(purchaseOrder.id, poId), inArray(purchaseOrder.organizationId, allowedOrgIds)));
   if (!po) return null;
   const orgId = po.organizationId;
@@ -2906,7 +2923,7 @@ async function purchaseOrderHistoryIn(allowedOrgIds: string[], poId: string): Pr
 
   return {
     po: {
-      poNo: po.poNo, prNo: po.prNo, status: po.status, grandTotal: po.grandTotal, currency: po.currency,
+      poNo: po.poNo, prNo: po.prNo, status: po.status, grandTotal: mayCost ? po.grandTotal : null, currency: po.currency,
       supplierName: po.supplierSnapshot?.name ?? null,
       createdAt: po.createdAt, createdByName: nameOf(po.createdBy),
       approvedAt: po.approvedAt, approvedByName: nameOf(po.approvedBy),

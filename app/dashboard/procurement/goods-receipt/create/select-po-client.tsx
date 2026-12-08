@@ -127,7 +127,7 @@ export function SelectPoClient({ confirmedPos }: Props) {
                         )}
                         <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                           <PackageIcon className="w-3 h-3" />
-                          {fmtCurrency(po.grandTotal, po.currency)}
+                          {po.grandTotal != null && fmtCurrency(po.grandTotal, po.currency)}
                         </span>
                         {deliveryDate && (
                           <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
