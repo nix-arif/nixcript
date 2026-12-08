@@ -12,11 +12,12 @@ import {
   Sheet, SheetContent, SheetHeader, SheetTitle,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { TravelDetailSheet } from "./travel-detail-sheet";
 import type { TravelFormWithDetails } from "@/server/travel-form";
 import { cancelTravelForm } from "@/server/travel-form";
 import { formatTravelItinerary, travelPurposesSummary } from "@/lib/travel/itinerary";
 import {
-  PlusIcon, FileDownIcon, XIcon, RouteIcon, AlertTriangleIcon, PencilIcon,
+  PlusIcon, XIcon, RouteIcon, AlertTriangleIcon, PencilIcon, EyeIcon,
 } from "lucide-react";
 
 function StatusBadge({ status }: { status: string }) {
@@ -41,6 +42,7 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
   const [, startTransition] = useTransition();
   const [cancelTarget, setCancelTarget] = useState<TravelFormWithDetails | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [viewTarget, setViewTarget] = useState<TravelFormWithDetails | null>(null);
 
   const canApply = permissions.includes("travel:apply") || permissions.includes("*");
 
@@ -100,7 +102,9 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
             <TableBody>
               {travelForms.map(f => (
                 <TableRow key={f.id}>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{f.applicationNo}</TableCell>
+                  <TableCell className="font-mono text-xs">
+                    <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" onClick={() => setViewTarget(f)}>{f.applicationNo}</button>
+                  </TableCell>
                   <TableCell className="max-w-2xs">
                     <p className="text-sm font-medium truncate" title={formatTravelItinerary(f.stops)}>{formatTravelItinerary(f.stops)}</p>
                     {(f.stops.length > 1 || (f.status === "APPROVED" && f.claimedAt)) && (
@@ -122,7 +126,10 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
                   <TableCell className="max-w-xs">
                     <p className="text-sm text-muted-foreground truncate" title={travelPurposesSummary(f.stops)}>{travelPurposesSummary(f.stops)}</p>
                   </TableCell>
-                  <TableCell><StatusBadge status={f.status}/></TableCell>
+                  <TableCell>
+                    <StatusBadge status={f.status}/>
+                    {f.status === "REJECTED" && f.reviewComment && <p className="mt-1 max-w-40 truncate text-[10px] text-destructive" title={f.reviewComment}>{f.reviewComment}</p>}
+                  </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
                       {f.status === "DRAFT" && (
@@ -130,11 +137,7 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
                           <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Continue draft"><PencilIcon className="h-3.5 w-3.5"/></Button>
                         </Link>
                       )}
-                      {f.documents.length > 0 && (
-                        <a href={`/api/travel-form/download/${f.documents[0].fileKey}`} target="_blank" rel="noopener noreferrer">
-                          <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="Download document"><FileDownIcon className="h-3.5 w-3.5"/></Button>
-                        </a>
-                      )}
+                      <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="View details" onClick={() => setViewTarget(f)}><EyeIcon className="h-3.5 w-3.5"/></Button>
                       {(f.status === "DRAFT" || f.status === "PENDING" || (f.status === "APPROVED" && !f.claimedAt)) && (
                         <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => setCancelTarget(f)} title={f.status === "DRAFT" ? "Delete draft" : "Cancel"}>
                           <XIcon className="h-3.5 w-3.5"/>
@@ -148,6 +151,8 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
           </Table>
         </div>
       )}
+
+      <TravelDetailSheet form={viewTarget} onClose={() => setViewTarget(null)} badge={viewTarget ? <StatusBadge status={viewTarget.status}/> : null}/>
 
       <Sheet open={!!cancelTarget} onOpenChange={open => !open && setCancelTarget(null)}>
         <SheetContent className="w-full sm:max-w-md max-w-lg! overflow-y-auto px-10">

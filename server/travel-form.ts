@@ -33,6 +33,7 @@ export type TravelFormWithDetails = TravelFormRow & {
   documents: TravelFormDocumentRow[];
   stops: TravelFormStopRow[];
   claimApplicationNo?: string | null;
+  reviewedByName?: string | null;
 };
 
 export type TravelStopInput = {
@@ -172,12 +173,14 @@ export async function getMyTravelForms(): Promise<TravelFormWithDetails[]> {
     loadStops(forms.map((f) => f.id)),
     loadClaimApplicationNos(claimedFormIds),
   ]);
-  const userRow = await db.select({ name: user.name }).from(user).where(eq(user.id, userId)).limit(1);
-  const applicantName = userRow[0]?.name ?? null;
+  const nameIds = [...new Set([userId, ...forms.map((f) => f.reviewedBy).filter((x): x is string => !!x)])];
+  const names = new Map((await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, nameIds))).map((u) => [u.id, u.name]));
+  const applicantName = names.get(userId) ?? null;
 
   return forms.map((f) => ({
     ...f,
     applicantName,
+    reviewedByName: f.reviewedBy ? names.get(f.reviewedBy) ?? null : null,
     documents: docMap[f.id] ?? [],
     stops: stopMap[f.id] ?? [],
     claimApplicationNo: claimNoMap[f.id] ?? null,
@@ -253,7 +256,7 @@ export async function getAllTravelForms(): Promise<TravelFormWithDetails[]> {
 }
 
 /* =========================
-   APPLY / APPROVE / REJECT / CANCEL
+   STOPS (shared by the draft, submit and approval steps below)
 ========================= */
 
 function validateStops(stops: TravelStopInput[]): void {
@@ -299,42 +302,6 @@ async function replaceStops(formId: string, orgId: string, stops: TravelStopInpu
       estimatedCost: s.estimatedCost?.trim() || null,
     })),
   );
-}
-
-export async function applyForTravelForm(data: ApplyTravelFormInput): Promise<string> {
-  const { orgId, userId, userName } = await requireAccess("travel:apply");
-  validateStops(data.stops);
-
-  const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
-  const applicationNo = await generateApplicationNo(orgId);
-  const formId = nanoid();
-
-  await db.insert(travelForm).values({
-    id: formId,
-    organizationId: orgId,
-    applicationNo,
-    userId,
-    startDate,
-    endDate,
-    estimatedCost,
-    notes: data.notes?.trim() || null,
-    status: "PENDING",
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
-
-  await replaceStops(formId, orgId, data.stops);
-
-  const itinerary = formatTravelItinerary(data.stops);
-  const purposes = travelPurposesSummary(data.stops);
-  await notifyUsersWithPermission(orgId, "travel:approve", {
-    type: "travel:submitted",
-    title: `Travel Form: ${itinerary}`,
-    body: `${userName} requested travel authorization from ${startDate} to ${endDate} (${itinerary}) — ${purposes}`,
-    link: `/dashboard/human-resources/travel/approvals`,
-  });
-
-  return formId;
 }
 
 /* =========================
@@ -534,6 +501,12 @@ export async function createTravelFormDocumentRecord(data: {
     .where(and(eq(travelForm.id, data.travelFormId), eq(travelForm.organizationId, orgId)))
     .limit(1);
   if (!form) throw new Error("Travel form not found");
+  // Only your own form, while it's still open, and only a file uploaded for THIS form:
+  // any other key would let the download route hand out someone else's file
+  if (form.userId !== userId) throw new Error("You can only attach files to your own travel forms");
+  if (form.status !== "DRAFT" && form.status !== "PENDING") throw new Error("Files can only be attached while the form is a draft or pending");
+  const prefix = `travel-forms/${orgId}/${form.id}/`;
+  if (!data.fileKey.startsWith(prefix) || data.fileKey.slice(prefix.length).includes("/")) throw new Error("That file doesn't belong to this travel form");
 
   const row = {
     id: nanoid(),

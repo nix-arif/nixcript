@@ -13,7 +13,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  applyForTravelForm, createTravelFormDocumentRecord, saveDraftTravelForm,
+  createTravelFormDocumentRecord, saveDraftTravelForm,
   updateDraftTravelForm, finalizeDraftTravelForm, deleteTravelFormDocument,
 } from "@/server/travel-form";
 import type { TravelStopInput, TravelFormWithDetails, TravelFormDocumentRow } from "@/server/travel-form";
@@ -146,6 +146,24 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
     });
   }
 
+  // Own-vehicle cost is worked out from the route, so a changed route drops it until the new
+  // lookup answers; a cost typed for another mode is the user's own and stays
+  function changeRoute(stop: StopState, patch: Partial<StopState>) {
+    updateStop(stop.id, { ...patch, distanceKm: null, ...(stop.mode === TRAVEL_MODE.OWN_VEHICLE ? { estimatedCost: "" } : {}) });
+  }
+
+  // Only own vehicle is paid by the km; other modes have their cost typed in
+  function changeMode(stop: StopState, mode: string) {
+    if (mode === stop.mode) return;
+    if (mode !== TRAVEL_MODE.OWN_VEHICLE) {
+      updateStop(stop.id, { mode, ...(stop.mode === TRAVEL_MODE.OWN_VEHICLE ? { estimatedCost: "" } : {}) });
+      return;
+    }
+    const km = stop.distanceKm ? parseFloat(stop.distanceKm) : NaN;
+    updateStop(stop.id, { mode, estimatedCost: Number.isFinite(km) ? (km * ratePerKm).toFixed(2) : "" });
+    if (!Number.isFinite(km)) void calculateDistance(stop.id, stop.fromLocation, stop.toLocation);
+  }
+
   function removeStop(id: string) {
     setStops(prev => (prev.length > 1 ? prev.filter(s => s.id !== id) : prev));
   }
@@ -199,8 +217,9 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
       });
       const data = await res.json();
       if (!res.ok) { toast.error(data.error ?? "Could not calculate distance"); return; }
-      setStops(prev => prev.map(s => (s.id === stopId
-        ? { ...s, distanceKm: String(data.distanceKm), estimatedCost: (data.distanceKm * ratePerKm).toFixed(2) }
+      // an answer for a route that has since been edited is ignored
+      setStops(prev => prev.map(s => (s.id === stopId && s.fromLocation.trim() === from.trim() && s.toLocation.trim() === to.trim()
+        ? { ...s, distanceKm: String(data.distanceKm), ...(s.mode === TRAVEL_MODE.OWN_VEHICLE ? { estimatedCost: (data.distanceKm * ratePerKm).toFixed(2) } : {}) }
         : s)));
     } catch {
       toast.error("Distance lookup failed");
@@ -238,8 +257,10 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
     }));
   }
 
-  async function uploadQueuedFiles(formId: string) {
-    for (const qf of queuedFiles) {
+  // Returns the names that failed; those stay queued to try again
+  async function uploadQueuedFiles(formId: string): Promise<string[]> {
+    const failed: QueuedFile[] = [];
+    for (const qf of queuedFiles) try {
       const res = await fetch("/api/travel-form/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -250,14 +271,14 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
           fileSize: qf.file.size,
         }),
       });
-      if (!res.ok) { toast.error(`Failed to get upload URL for ${qf.file.name}`); continue; }
+      if (!res.ok) { failed.push(qf); continue; }
       const { uploadUrl, key } = await res.json();
       const uploadRes = await fetch(uploadUrl, {
         method: "PUT",
         body: qf.file,
         headers: { "Content-Type": qf.file.type || "application/octet-stream" },
       });
-      if (!uploadRes.ok) { toast.error(`Failed to upload ${qf.file.name}`); continue; }
+      if (!uploadRes.ok) { failed.push(qf); continue; }
       await createTravelFormDocumentRecord({
         travelFormId: formId,
         fileName: qf.file.name,
@@ -265,8 +286,11 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
         fileSize: qf.file.size,
         mimeType: qf.file.type || "application/octet-stream",
       });
+    } catch {
+      failed.push(qf);
     }
-    setQueuedFiles([]);
+    setQueuedFiles(failed);
+    return failed.map(f => f.file.name);
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -276,11 +300,23 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
     try {
       const stopInputs = buildStopInputs();
       const payload = { stops: stopInputs, notes: notes.trim() || undefined };
+      // Save as a draft, attach the files, and only then submit: a retry reuses the same draft
       const existingId = draftIdRef.current;
-      const formId = existingId ?? await applyForTravelForm(payload);
-      if (existingId) await finalizeDraftTravelForm(existingId, payload);
+      const formId = existingId ?? await saveDraftTravelForm(payload);
+      draftIdRef.current = formId;
 
-      await uploadQueuedFiles(formId);
+      const failed = await uploadQueuedFiles(formId);
+      if (failed.length > 0) {
+        await updateDraftTravelForm(formId, payload);
+        setSavedAt(new Date());
+        toast.error(`Not submitted: couldn't attach ${failed.join(", ")}. Saved as a draft; try again or remove the file.`);
+        startTransition(() => {
+          if (existingId) router.refresh();
+          else router.replace(`/dashboard/human-resources/travel/apply?draftId=${formId}`);
+        });
+        return;
+      }
+      await finalizeDraftTravelForm(formId, payload);
 
       toast.success("Travel form submitted for approval");
       startTransition(() => router.push("/dashboard/human-resources/travel"));
@@ -304,7 +340,8 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
       if (existingId) await updateDraftTravelForm(existingId, payload);
       draftIdRef.current = formId;
 
-      await uploadQueuedFiles(formId);
+      const failed = await uploadQueuedFiles(formId);
+      if (failed.length > 0) toast.error(`Couldn't attach ${failed.join(", ")}`);
 
       // Stay on the form (no redirect): a new draft switches to its own address
       // so it can be reopened, an existing one just reloads its saved documents.
@@ -368,7 +405,7 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
                           <Label htmlFor={`${formId}-from-${idx}`}>From <span className="text-destructive">*</span></Label>
                           <input
                             id={`${formId}-from-${idx}`} value={stop.fromLocation}
-                            onChange={e => updateStop(stop.id, { fromLocation: e.target.value, distanceKm: null })}
+                            onChange={e => changeRoute(stop, { fromLocation: e.target.value })}
                             onBlur={e => { if (e.target.value.trim() && stop.toLocation.trim()) void calculateDistance(stop.id, e.target.value, stop.toLocation); }}
                             placeholder="e.g. Shah Alam" className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring" required
                           />
@@ -377,7 +414,7 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
                           <Label htmlFor={`${formId}-to-${idx}`}>To <span className="text-destructive">*</span></Label>
                           <input
                             id={`${formId}-to-${idx}`} value={stop.toLocation}
-                            onChange={e => updateStop(stop.id, { toLocation: e.target.value, distanceKm: null })}
+                            onChange={e => changeRoute(stop, { toLocation: e.target.value })}
                             onBlur={e => { if (e.target.value.trim() && stop.fromLocation.trim()) void calculateDistance(stop.id, stop.fromLocation, e.target.value); }}
                             placeholder="e.g. Ipoh" className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring" required
                           />
@@ -394,7 +431,7 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
                         </div>
                         <div className="flex flex-col gap-1.5">
                           <Label htmlFor={`${formId}-mode-${idx}`}>Mode <span className="text-destructive">*</span></Label>
-                          <Select value={stop.mode} onValueChange={v => updateStop(stop.id, { mode: v })}>
+                          <Select value={stop.mode} onValueChange={v => changeMode(stop, v)}>
                             <SelectTrigger id={`${formId}-mode-${idx}`}><SelectValue placeholder="Select mode…"/></SelectTrigger>
                             <SelectContent>
                               {Object.entries(TRAVEL_MODE_LABELS).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
@@ -407,11 +444,19 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
                           Estimated Cost (RM)
                           {stop.calculating && <LoaderIcon className="h-3 w-3 animate-spin text-muted-foreground"/>}
                         </Label>
-                        <input
-                          type="text" id={`${formId}-cost-${idx}`} value={stop.estimatedCost} readOnly
-                          placeholder="Auto-calculated from route" className="w-full border border-input rounded-md px-3 py-2 text-sm bg-muted cursor-not-allowed text-muted-foreground"
-                        />
-                        {stop.distanceKm && (
+                        {stop.mode === TRAVEL_MODE.OWN_VEHICLE ? (
+                          <input
+                            type="text" id={`${formId}-cost-${idx}`} value={stop.estimatedCost} readOnly
+                            placeholder="Auto-calculated from route" className="w-full border border-input rounded-md px-3 py-2 text-sm bg-muted cursor-not-allowed text-muted-foreground"
+                          />
+                        ) : (
+                          <input
+                            type="number" min="0" step="0.01" inputMode="decimal" id={`${formId}-cost-${idx}`} value={stop.estimatedCost}
+                            onChange={e => updateStop(stop.id, { estimatedCost: e.target.value })}
+                            placeholder="Enter the estimated cost (optional)" className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                          />
+                        )}
+                        {stop.mode === TRAVEL_MODE.OWN_VEHICLE && stop.distanceKm && (
                           <p className="text-xs text-muted-foreground flex items-start gap-1">
                             <InfoIcon className="h-3 w-3 mt-0.5 shrink-0"/>
                             {stop.distanceKm} km × RM{ratePerKm.toFixed(2)}/km via OpenStreetMap routing
