@@ -162,6 +162,8 @@ function PresetsTab({
   // Bundles still saving (several at once is fine), with what is being done
   const [pending, setPending] = useState<Map<string, "grant" | "revoke">>(new Map());
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Single permissions (badges) still saving, with the value being saved
+  const [pendingKeys, setPendingKeys] = useState<Map<string, boolean>>(new Map());
 
   const activeKeys = useMemo(
     () => new Set([...overrides].filter(([, v]) => v).map(([k]) => k)),
@@ -188,6 +190,28 @@ function PresetsTab({
     }
   }
 
+  async function handleToggleKey(key: string, allowed: boolean) {
+    setPendingKeys((m) => new Map(m).set(key, allowed));
+    try {
+      const res = await upsertUserPermission(member.userId, organizationId, key, allowed);
+      if (res.success) {
+        onChange([{ key, allowed }]);
+        toast.success(`${key} ${allowed ? "enabled" : "disabled"}`);
+      } else {
+        toast.error(res.message ?? "Failed to update permission");
+      }
+    } catch {
+      toast.error("Failed to update permission");
+    } finally {
+      setPendingKeys((m) => { const n = new Map(m); n.delete(key); return n; });
+    }
+  }
+
+  // Keys covered by a bundle that is still saving: their badges wait for it
+  const bundleBusyKeys = new Set<string>(
+    PERMISSION_BUNDLES.filter((b) => pending.has(b.id)).flatMap((b) => [...b.permissions]),
+  );
+
   return (
     <div className="divide-y divide-border">
       {PERMISSION_BUNDLES.map((bundle) => {
@@ -198,6 +222,7 @@ function PresetsTab({
         const isGranting = pending.get(bundle.id) === "grant";
         const isRevoking = pending.get(bundle.id) === "revoke";
         const busy = isGranting || isRevoking;
+        const keySaving = bundle.permissions.some((k) => pendingKeys.has(k));
 
         return (
           <div key={bundle.id} className="px-5 py-4">
@@ -232,19 +257,26 @@ function PresetsTab({
                 {isExp && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {bundle.permissions.map((key) => {
-                      const on = activeKeys.has(key);
+                      const saving = pendingKeys.has(key);
+                      const on = saving ? pendingKeys.get(key)! : activeKeys.has(key);
                       return (
-                        <span
+                        <button
                           key={key}
+                          type="button"
+                          aria-pressed={on}
+                          title={on ? `Click to disable ${key}` : `Click to enable ${key}`}
+                          disabled={saving || bundleBusyKeys.has(key)}
+                          onClick={() => handleToggleKey(key, !on)}
                           className={cn(
-                            "font-mono text-[10px] px-1.5 py-0.5 rounded border",
+                            "inline-flex items-center gap-1 font-mono text-[10px] px-1.5 py-0.5 rounded border cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-wait",
                             on
-                              ? "bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-400 border-green-200 dark:border-green-800"
-                              : "bg-muted text-muted-foreground border-border/50",
+                              ? "bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-400 border-green-200 dark:border-green-800 hover:border-green-500"
+                              : "bg-muted text-muted-foreground border-border/50 hover:border-foreground/40 hover:text-foreground",
                           )}
                         >
-                          {on ? "✓ " : ""}{key}
-                        </span>
+                          {saving && <Spinner className="size-2.5" />}
+                          {on && !saving ? "✓ " : ""}{key}
+                        </button>
                       );
                     })}
                   </div>
@@ -258,7 +290,7 @@ function PresetsTab({
                 </span>
                 <Switch
                   checked={busy ? isGranting : fullyGranted}
-                  disabled={busy}
+                  disabled={busy || keySaving}
                   onCheckedChange={(v) => handleToggle(bundle.id, bundle.permissions, v)}
                 />
               </div>

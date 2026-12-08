@@ -603,7 +603,7 @@ export type PermissionBundle = {
 };
 
 // Baseline self-service access every regular employee should have —
-// matches the tail already duplicated across every DEPT_ROLE_PERMISSIONS[...].member array.
+// the self-service permissions behind the Basic Employee Access bundle.
 export const BASIC_PERMISSIONS: PermissionKey[] = [
   "member:read",
   "department:read",
@@ -616,6 +616,10 @@ export const BASIC_PERMISSIONS: PermissionKey[] = [
   "leave:apply",
   "travel:read:own",
   "travel:apply",
+  "public-holiday:read",
+  "allowance:read:own",
+  "sponsorship:read:own",
+  "review:read:own",
 ];
 
 export const PERMISSION_BUNDLES: PermissionBundle[] = [
@@ -688,7 +692,7 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
   {
     id: "basic-employee-access",
     label: "Basic Employee Access",
-    description: "Baseline self-service access every employee should have: view own profile/payslip, apply for leave, and submit claims.",
+    description: "Baseline self-service access every employee should have: view own profile, payslip, allowance and reviews, see the company calendar, and apply for leave, claims, travel and sponsorships.",
     permissions: BASIC_PERMISSIONS,
   },
   {
@@ -896,3 +900,11 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
     permissions: ["public-holiday:read", "public-holiday:create", "public-holiday:update", "public-holiday:delete"],
   },
 ];
+
+// Shown everywhere with Basic Employee Access first, then alphabetically by name.
+// (Sorted in place so the array above stays a literal that scripts/audit-roles.ts can read.)
+PERMISSION_BUNDLES.sort(
+  (a, b) =>
+    Number(b.id === "basic-employee-access") - Number(a.id === "basic-employee-access") ||
+    a.label.localeCompare(b.label),
+);
