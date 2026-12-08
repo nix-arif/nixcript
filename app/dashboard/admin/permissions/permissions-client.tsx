@@ -4,7 +4,7 @@ import React, { useEffect, useState, useMemo } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { upsertUserPermission, bulkGrantPermissions, bulkRevokePermissions } from "@/server/permissions";
-import { ALL_PERMISSIONS, PERMISSION_BUNDLES } from "@/lib/permissions/constants";
+import { ALL_PERMISSIONS, PERMISSION_BUNDLES, bundleRevokeKeys, type PermissionBundle } from "@/lib/permissions/constants";
 import { KEY_GROUP, GROUP_DEFS } from "@/lib/permissions/groups";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
@@ -170,16 +170,18 @@ function PresetsTab({
     [overrides],
   );
 
-  async function handleToggle(bundleId: string, keys: readonly string[], grant: boolean) {
+  async function handleToggle(bundle: PermissionBundle, grant: boolean) {
+    const bundleId = bundle.id;
     setPending((m) => new Map(m).set(bundleId, grant ? "grant" : "revoke"));
-    const ks = keys as unknown as string[];
+    const ks: string[] = grant ? bundle.permissions : bundleRevokeKeys(bundle);
+    const kept = bundle.permissions.length - ks.length;
     try {
       const res = grant
         ? await bulkGrantPermissions(member.userId, organizationId, ks)
         : await bulkRevokePermissions(member.userId, organizationId, ks);
       if (res.success) {
         onChange(ks.map((k) => ({ key: k, allowed: grant })));
-        toast.success(grant ? "Bundle granted" : "Bundle revoked");
+        toast.success(grant ? "Bundle granted" : kept ? "Bundle revoked. Basic permissions kept." : "Bundle revoked");
       } else {
         toast.error(grant ? "Failed to grant bundle" : "Failed to revoke bundle");
       }
@@ -291,7 +293,7 @@ function PresetsTab({
                 <Switch
                   checked={busy ? isGranting : fullyGranted}
                   disabled={busy || keySaving}
-                  onCheckedChange={(v) => handleToggle(bundle.id, bundle.permissions, v)}
+                  onCheckedChange={(v) => handleToggle(bundle, v)}
                 />
               </div>
             </div>

@@ -640,12 +640,6 @@ export const BASIC_PERMISSIONS: PermissionKey[] = [
 
 export const PERMISSION_BUNDLES: PermissionBundle[] = [
   {
-    id: "sponsorship-requester",
-    label: "Sponsorship: Requester",
-    description: "Submit sponsorship requests and follow your own.",
-    permissions: ["sponsorship:read:own"],
-  },
-  {
     id: "sponsorship-approver",
     label: "Sponsorship: Checker & Approver",
     description: "Check and approve sponsorship requests, and see all of them.",
@@ -662,12 +656,6 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
     label: "Supplier Claims: Raise & Follow Up",
     description: "Raise claims against suppliers, send them, record the supplier's answer and close them. Also sets each supplier's claim terms.",
     permissions: ["customer-issue:read", "customer-issue:update", "supplier-claim:read", "supplier-claim:manage", "supplier-claim:terms"],
-  },
-  {
-    id: "performance-review-employee",
-    label: "Performance Review: Employee",
-    description: "See and complete your own performance reviews (self-assessment) and read the result once it is signed off.",
-    permissions: ["review:read:own"],
   },
   {
     id: "performance-review-manager",
@@ -874,12 +862,6 @@ export const PERMISSION_BUNDLES: PermissionBundle[] = [
     permissions: ["accounts-receivable:read", "accounts-receivable:create"],
   },
   {
-    id: "claim-staff",
-    label: "Claim Staff",
-    description: "Submit expense claims and view own claim history.",
-    permissions: ["claim:read:own", "claim:apply"],
-  },
-  {
     id: "claim-manager",
     label: "Claim Manager",
     description: "Submit claims and manage claim types. Checker/approver access is granted separately via Admin → Approvals.",
@@ -924,3 +906,11 @@ PERMISSION_BUNDLES.sort(
     Number(b.id === "basic-employee-access") - Number(a.id === "basic-employee-access") ||
     a.label.localeCompare(b.label),
 );
+
+// What switching a bundle off removes. Many bundles include a Basic permission
+// (e.g. Leave Administrator has leave:apply); only switching off Basic itself
+// takes those away.
+export function bundleRevokeKeys(bundle: PermissionBundle): PermissionKey[] {
+  if (bundle.id === "basic-employee-access") return bundle.permissions;
+  return bundle.permissions.filter((k) => !BASIC_PERMISSIONS.includes(k));
+}
