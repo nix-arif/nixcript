@@ -16,7 +16,7 @@ import {
   createTravelFormDocumentRecord, saveDraftTravelForm,
   updateDraftTravelForm, finalizeDraftTravelForm, deleteTravelFormDocument,
 } from "@/server/travel-form";
-import type { TravelStopInput, TravelFormWithDetails, TravelFormDocumentRow } from "@/server/travel-form";
+import type { TravelActionResult, TravelStopInput, TravelFormWithDetails, TravelFormDocumentRow } from "@/server/travel-form";
 import { travelLegLabel, groupTravelJourneys, isReturnLeg, effectiveLegPurpose } from "@/lib/travel/itinerary";
 import { TRAVEL_MODE, TRAVEL_MODE_LABELS } from "@/lib/claim/constants";
 import { ArrowLeftIcon, UploadIcon, XIcon, RouteIcon, LoaderIcon, InfoIcon, PlusIcon, Undo2Icon } from "lucide-react";
@@ -46,6 +46,12 @@ interface StopState {
 interface Props {
   ratePerKm: number;
   draft?: TravelFormWithDetails;
+}
+
+// turns a returned error back into a throw, on this side where the message survives
+function unwrap<T>(res: TravelActionResult<T>): T {
+  if (!res.ok) throw new Error(res.title);
+  return res.data;
 }
 
 let counter = 0;
@@ -122,7 +128,8 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
 
   async function handleRemoveExistingDoc(docId: string) {
     try {
-      await deleteTravelFormDocument(docId);
+      const res = await deleteTravelFormDocument(docId);
+      if (!res.ok) { toast.error(res.title); return; }
       setExistingDocs(prev => prev.filter(d => d.id !== docId));
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to remove document");
@@ -279,13 +286,14 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
         headers: { "Content-Type": qf.file.type || "application/octet-stream" },
       });
       if (!uploadRes.ok) { failed.push(qf); continue; }
-      await createTravelFormDocumentRecord({
+      const saved = await createTravelFormDocumentRecord({
         travelFormId: formId,
         fileName: qf.file.name,
         fileKey: key,
         fileSize: qf.file.size,
         mimeType: qf.file.type || "application/octet-stream",
       });
+      if (!saved.ok) failed.push(qf);
     } catch {
       failed.push(qf);
     }
@@ -302,12 +310,12 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
       const payload = { stops: stopInputs, notes: notes.trim() || undefined };
       // Save as a draft, attach the files, and only then submit: a retry reuses the same draft
       const existingId = draftIdRef.current;
-      const formId = existingId ?? await saveDraftTravelForm(payload);
+      const formId = existingId ?? unwrap(await saveDraftTravelForm(payload));
       draftIdRef.current = formId;
 
       const failed = await uploadQueuedFiles(formId);
       if (failed.length > 0) {
-        await updateDraftTravelForm(formId, payload);
+        unwrap(await updateDraftTravelForm(formId, payload));
         setSavedAt(new Date());
         toast.error(`Not submitted: couldn't attach ${failed.join(", ")}. Saved as a draft; try again or remove the file.`);
         startTransition(() => {
@@ -316,7 +324,7 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
         });
         return;
       }
-      await finalizeDraftTravelForm(formId, payload);
+      unwrap(await finalizeDraftTravelForm(formId, payload));
 
       toast.success("Travel form submitted for approval");
       startTransition(() => router.push("/dashboard/human-resources/travel"));
@@ -336,8 +344,8 @@ export function ApplyTravelClient({ ratePerKm, draft }: Props) {
       const stopInputs = buildStopInputs();
       const payload = { stops: stopInputs, notes: notes.trim() || undefined };
       const existingId = draftIdRef.current;
-      const formId = existingId ?? await saveDraftTravelForm(payload);
-      if (existingId) await updateDraftTravelForm(existingId, payload);
+      const formId = existingId ?? unwrap(await saveDraftTravelForm(payload));
+      if (existingId) unwrap(await updateDraftTravelForm(existingId, payload));
       draftIdRef.current = formId;
 
       const failed = await uploadQueuedFiles(formId);

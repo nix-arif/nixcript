@@ -42,6 +42,13 @@ export function TravelDetailSheet({ form, badge, onClose }: { form: TravelFormWi
                 {form.reviewComment && <p className="whitespace-pre-wrap">{form.reviewComment}</p>}
               </div>
             )}
+            {!form.cancelledAt && form.cancelRequestStatus && (
+              <div className="rounded-md border border-border p-3 flex flex-col gap-1">
+                <Line label="Cancellation">{form.cancelRequestStatus === "PENDING" ? "Waiting for approval" : "Rejected"}</Line>
+                {form.cancelReason && <p>Reason: {form.cancelReason}</p>}
+                {form.cancelReviewComment && <p className="text-destructive">{form.cancelReviewComment}</p>}
+              </div>
+            )}
             {form.cancelledAt && (
               <div className="rounded-md border border-border p-3 flex flex-col gap-1">
                 <Line label="Cancelled">{when(form.cancelledAt)}</Line>

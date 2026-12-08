@@ -198,6 +198,7 @@ export async function getMyApprovedUnclaimedTravelForms(): Promise<TravelFormWit
         eq(travelForm.userId, userId),
         eq(travelForm.status, "APPROVED"),
         sql`${travelForm.claimedAt} is null`,
+        sql`${travelForm.cancelRequestStatus} is distinct from 'PENDING'`,
       ),
     )
     .orderBy(desc(travelForm.startDate));
@@ -305,69 +306,100 @@ async function replaceStops(formId: string, orgId: string, stops: TravelStopInpu
 }
 
 /* =========================
-   DRAFT
+   ACTION RESULTS
 ========================= */
 
-export async function saveDraftTravelForm(data: ApplyTravelFormInput): Promise<string> {
-  const { orgId, userId } = await requireAccess("travel:apply");
+export type TravelActionResult<T = null> = { ok: true; data: T } | { ok: false; title: string };
 
-  const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
-  const applicationNo = await generateApplicationNo(orgId);
-  const formId = nanoid();
+// Errors are returned, not thrown: a thrown server-action message is hidden in production
+async function actionResult<T>(run: () => Promise<T>): Promise<TravelActionResult<T>> {
+  try {
+    return { ok: true, data: await run() };
+  } catch (e) {
+    return { ok: false, title: e instanceof Error ? e.message : "Something went wrong" };
+  }
+}
 
-  await db.insert(travelForm).values({
-    id: formId,
-    organizationId: orgId,
-    applicationNo,
-    userId,
-    startDate,
-    endDate,
-    estimatedCost,
-    notes: data.notes?.trim() || null,
-    status: "DRAFT",
-    createdAt: new Date(),
-    updatedAt: new Date(),
+async function findForm(orgId: string, id: string): Promise<TravelFormRow> {
+  const [form] = await db.select().from(travelForm).where(and(eq(travelForm.id, id), eq(travelForm.organizationId, orgId))).limit(1);
+  if (!form) throw new Error("Travel form not found");
+  return form;
+}
+
+async function findOwnDraft(orgId: string, userId: string, id: string): Promise<TravelFormRow> {
+  const form = await findForm(orgId, id);
+  if (form.userId !== userId) throw new Error("Draft not found");
+  if (form.status !== "DRAFT") throw new Error("This travel form is no longer a draft");
+  return form;
+}
+
+/* =========================
+   DRAFT / SUBMIT
+========================= */
+
+export async function saveDraftTravelForm(data: ApplyTravelFormInput): Promise<TravelActionResult<string>> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:apply");
+    const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
+    const applicationNo = await generateApplicationNo(orgId);
+    const formId = nanoid();
+
+    await db.insert(travelForm).values({
+      id: formId,
+      organizationId: orgId,
+      applicationNo,
+      userId,
+      startDate,
+      endDate,
+      estimatedCost,
+      notes: data.notes?.trim() || null,
+      status: "DRAFT",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await replaceStops(formId, orgId, data.stops);
+    return formId;
   });
-
-  await replaceStops(formId, orgId, data.stops);
-  return formId;
 }
 
-export async function updateDraftTravelForm(draftId: string, data: ApplyTravelFormInput): Promise<void> {
-  const { orgId, userId } = await requireAccess("travel:apply");
-  const [form] = await db.select().from(travelForm).where(and(eq(travelForm.id, draftId), eq(travelForm.organizationId, orgId))).limit(1);
-  if (!form || form.userId !== userId) throw new Error("Draft not found");
-  if (form.status !== "DRAFT") throw new Error("Only drafts can be updated this way");
+export async function updateDraftTravelForm(draftId: string, data: ApplyTravelFormInput): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:apply");
+    await findOwnDraft(orgId, userId, draftId);
 
-  const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
-  await replaceStops(draftId, orgId, data.stops);
-  await db
-    .update(travelForm)
-    .set({ startDate, endDate, estimatedCost, notes: data.notes?.trim() || null, updatedAt: new Date() })
-    .where(eq(travelForm.id, draftId));
+    const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
+    await replaceStops(draftId, orgId, data.stops);
+    await db
+      .update(travelForm)
+      .set({ startDate, endDate, estimatedCost, notes: data.notes?.trim() || null, updatedAt: new Date() })
+      .where(eq(travelForm.id, draftId));
+    return null;
+  });
 }
 
-export async function finalizeDraftTravelForm(draftId: string, data: ApplyTravelFormInput): Promise<void> {
-  const { orgId, userId, userName } = await requireAccess("travel:apply");
-  const [form] = await db.select().from(travelForm).where(and(eq(travelForm.id, draftId), eq(travelForm.organizationId, orgId))).limit(1);
-  if (!form || form.userId !== userId) throw new Error("Draft not found");
-  if (form.status !== "DRAFT") throw new Error("Only drafts can be submitted this way");
-  validateStops(data.stops);
+export async function finalizeDraftTravelForm(draftId: string, data: ApplyTravelFormInput): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId, userName } = await requireAccess("travel:apply");
+    await findOwnDraft(orgId, userId, draftId);
+    validateStops(data.stops);
 
-  const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
-  await replaceStops(draftId, orgId, data.stops);
-  await db
-    .update(travelForm)
-    .set({ startDate, endDate, estimatedCost, notes: data.notes?.trim() || null, status: "PENDING", updatedAt: new Date() })
-    .where(eq(travelForm.id, draftId));
+    const { startDate, endDate, estimatedCost } = computeTripSpan(data.stops);
+    await replaceStops(draftId, orgId, data.stops);
+    await db
+      .update(travelForm)
+      .set({ startDate, endDate, estimatedCost, notes: data.notes?.trim() || null, status: "PENDING", updatedAt: new Date() })
+      .where(eq(travelForm.id, draftId));
 
-  const itinerary = formatTravelItinerary(data.stops);
-  const purposes = travelPurposesSummary(data.stops);
-  await notifyUsersWithPermission(orgId, "travel:approve", {
-    type: "travel:submitted",
-    title: `Travel Form: ${itinerary}`,
-    body: `${userName} requested travel authorization from ${startDate} to ${endDate} (${itinerary}) — ${purposes}`,
-    link: `/dashboard/human-resources/travel/approvals`,
+    const itinerary = formatTravelItinerary(data.stops);
+    const purposes = travelPurposesSummary(data.stops);
+    await notifyUsersWithPermission(orgId, "travel:approve", {
+      type: "travel:submitted",
+      title: `Travel Form: ${itinerary}`,
+      body: `${userName} requested travel authorization from ${startDate} to ${endDate} (${itinerary}) — ${purposes}`,
+      link: `/dashboard/human-resources/travel/approvals`,
+    });
+    return null;
   });
 }
 
@@ -383,104 +415,187 @@ export async function getTravelFormForEdit(id: string): Promise<TravelFormWithDe
   return { ...form, applicantName: null, documents: docs, stops: stopMap[id] ?? [] };
 }
 
-export async function approveTravelForm(id: string, comment?: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("travel:approve");
-  const [form] = await db
-    .select()
-    .from(travelForm)
-    .where(and(eq(travelForm.id, id), eq(travelForm.organizationId, orgId)))
-    .limit(1);
-  if (!form) throw new Error("Travel form not found");
-  if (form.status !== "PENDING") throw new Error("Only pending travel forms can be approved");
-  await assertSelfActionAllowed(orgId, "travel:approve", form.userId, userId, "approve");
+/* =========================
+   APPROVE / REJECT / CANCEL
+========================= */
 
-  await db
-    .update(travelForm)
-    .set({
-      status: "APPROVED",
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      reviewComment: comment?.trim() || null,
-      updatedAt: new Date(),
-    })
-    .where(eq(travelForm.id, id));
+export async function approveTravelForm(id: string, comment?: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:approve");
+    const form = await findForm(orgId, id);
+    if (form.status !== "PENDING") throw new Error("Only pending travel forms can be approved");
+    await assertSelfActionAllowed(orgId, "travel:approve", form.userId, userId, "approve");
 
-  const stops = (await loadStops([id]))[id] ?? [];
-  const itinerary = formatTravelItinerary(stops);
-  await notifyUser(orgId, form.userId, {
-    type: "travel:approved",
-    title: `Travel Form Approved: ${form.applicationNo}`,
-    body: `Your travel ${itinerary} (${form.startDate} to ${form.endDate}) has been approved.${comment ? ` Comment: ${comment}` : ""}`,
-    link: `/dashboard/human-resources/travel`,
+    await db
+      .update(travelForm)
+      .set({ status: "APPROVED", reviewedBy: userId, reviewedAt: new Date(), reviewComment: comment?.trim() || null, updatedAt: new Date() })
+      .where(eq(travelForm.id, id));
+
+    const stops = (await loadStops([id]))[id] ?? [];
+    await notifyUser(orgId, form.userId, {
+      type: "travel:approved",
+      title: `Travel Form Approved: ${form.applicationNo}`,
+      body: `Your travel ${formatTravelItinerary(stops)} (${form.startDate} to ${form.endDate}) has been approved.${comment ? ` Comment: ${comment}` : ""}`,
+      link: `/dashboard/human-resources/travel`,
+    });
+    return null;
   });
 }
 
-export async function rejectTravelForm(id: string, reason: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("travel:approve");
-  if (!reason.trim()) throw new Error("Rejection reason is required");
-  const [form] = await db
-    .select()
-    .from(travelForm)
-    .where(and(eq(travelForm.id, id), eq(travelForm.organizationId, orgId)))
-    .limit(1);
-  if (!form) throw new Error("Travel form not found");
-  if (form.status !== "PENDING") throw new Error("Only pending travel forms can be rejected");
-  await assertSelfActionAllowed(orgId, "travel:approve", form.userId, userId, "reject");
+export async function rejectTravelForm(id: string, reason: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:approve");
+    if (!reason.trim()) throw new Error("Rejection reason is required");
+    const form = await findForm(orgId, id);
+    if (form.status !== "PENDING") throw new Error("Only pending travel forms can be rejected");
+    await assertSelfActionAllowed(orgId, "travel:approve", form.userId, userId, "reject");
 
-  await db
-    .update(travelForm)
-    .set({
-      status: "REJECTED",
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      reviewComment: reason.trim(),
-      updatedAt: new Date(),
-    })
-    .where(eq(travelForm.id, id));
+    await db
+      .update(travelForm)
+      .set({ status: "REJECTED", reviewedBy: userId, reviewedAt: new Date(), reviewComment: reason.trim(), updatedAt: new Date() })
+      .where(eq(travelForm.id, id));
 
-  const stops = (await loadStops([id]))[id] ?? [];
-  const itinerary = formatTravelItinerary(stops);
-  await notifyUser(orgId, form.userId, {
-    type: "travel:rejected",
-    title: `Travel Form Rejected: ${form.applicationNo}`,
-    body: `Your travel ${itinerary} was rejected. Reason: ${reason}`,
-    link: `/dashboard/human-resources/travel`,
+    const stops = (await loadStops([id]))[id] ?? [];
+    await notifyUser(orgId, form.userId, {
+      type: "travel:rejected",
+      title: `Travel Form Rejected: ${form.applicationNo}`,
+      body: `Your travel ${formatTravelItinerary(stops)} was rejected. Reason: ${reason}`,
+      link: `/dashboard/human-resources/travel`,
+    });
+    return null;
   });
 }
 
-export async function cancelTravelForm(id: string, reason?: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("travel:apply");
-  const [form] = await db
-    .select()
-    .from(travelForm)
-    .where(and(eq(travelForm.id, id), eq(travelForm.organizationId, orgId)))
+// Deletes your own draft, or withdraws a pending form. An approved trip is not cancelled
+// here: that goes through requestTravelCancellation and an approver.
+export async function cancelTravelForm(id: string, reason?: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:apply");
+    const form = await findForm(orgId, id);
+    const own = form.userId === userId;
+
+    if (form.status === "DRAFT") {
+      if (!own) throw new Error("You can only delete your own drafts");
+      // never submitted for approval — delete outright rather than keeping a "cancelled" record
+      const docs = await db.select({ fileKey: travelFormDocument.fileKey }).from(travelFormDocument).where(eq(travelFormDocument.travelFormId, id));
+      await db.delete(travelForm).where(eq(travelForm.id, id)); // cascades stops + documents
+      await Promise.allSettled(docs.map((d) => deleteTravelFormDocFromR2(d.fileKey)));
+      return null;
+    }
+
+    if (!own && !hasAccess(await getUserPermissions(userId, orgId), "travel:approve")) throw new Error("You can only cancel your own travel forms");
+    if (form.status !== "PENDING")
+      throw new Error(form.status === "APPROVED" ? "This trip is already approved — request its cancellation instead" : "Only pending travel forms can be cancelled");
+
+    await db
+      .update(travelForm)
+      .set({ status: "CANCELLED", cancelledBy: userId, cancelledAt: new Date(), cancelReason: reason?.trim() || null, updatedAt: new Date() })
+      .where(eq(travelForm.id, id));
+    return null;
+  });
+}
+
+/* =========================
+   CANCELLING AN APPROVED TRIP (request → approver)
+========================= */
+
+// A trip on an expense claim that is still alive can't be cancelled
+async function assertNotClaimed(form: TravelFormRow): Promise<void> {
+  const live = await db
+    .select({ no: claimApplication.applicationNo })
+    .from(claimLineItem)
+    .innerJoin(claimApplication, eq(claimApplication.id, claimLineItem.applicationId))
+    .where(and(eq(claimLineItem.travelFormId, form.id), sql`${claimApplication.status} not in ('CANCELLED', 'REJECTED')`))
     .limit(1);
-  if (!form) throw new Error("Travel form not found");
-  const perms = await getUserPermissions(userId, orgId);
-  const canApprove = hasAccess(perms, "travel:approve");
-  if (form.userId !== userId && !canApprove) throw new Error("You can only cancel your own travel forms");
-  if (form.status === "CANCELLED") throw new Error("Travel form is already cancelled");
-  if (form.claimedAt) throw new Error("This travel form is already linked to a claim and cannot be cancelled");
+  if (form.claimedAt || live.length > 0)
+    throw new Error(`This travel form is already on a claim${live[0] ? ` (${live[0].no})` : ""} and cannot be cancelled`);
+}
 
-  if (form.status === "DRAFT") {
-    // A draft was never submitted for approval — delete it outright rather
-    // than leaving a "cancelled" record behind, same as claim drafts.
-    const docs = await db.select({ fileKey: travelFormDocument.fileKey }).from(travelFormDocument).where(eq(travelFormDocument.travelFormId, id));
-    await db.delete(travelForm).where(eq(travelForm.id, id)); // cascades stops + documents
-    await Promise.allSettled(docs.map((d) => deleteTravelFormDocFromR2(d.fileKey)));
-    return;
-  }
+export async function requestTravelCancellation(id: string, reason: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId, userName } = await requireAccess("travel:apply");
+    if (reason.trim().length < 5) throw new Error("Give the reason for cancelling this trip");
+    const form = await findForm(orgId, id);
+    if (form.userId !== userId) throw new Error("You can only cancel your own travel forms");
+    if (form.status !== "APPROVED") throw new Error("Only an approved trip needs a cancellation request");
+    if (form.cancelRequestStatus === "PENDING") throw new Error("A cancellation request is already waiting for approval");
+    await assertNotClaimed(form);
 
-  await db
-    .update(travelForm)
-    .set({
-      status: "CANCELLED",
-      cancelledBy: userId,
-      cancelledAt: new Date(),
-      cancelReason: reason?.trim() || null,
-      updatedAt: new Date(),
-    })
-    .where(eq(travelForm.id, id));
+    await db
+      .update(travelForm)
+      .set({
+        cancelRequestStatus: "PENDING", cancelRequestedAt: new Date(), cancelReason: reason.trim(),
+        cancelReviewedBy: null, cancelReviewedAt: null, cancelReviewComment: null, updatedAt: new Date(),
+      })
+      .where(eq(travelForm.id, id));
+
+    await notifyUsersWithPermission(orgId, "travel:approve", {
+      type: "travel:cancel-requested",
+      title: `Travel cancellation request: ${form.applicationNo}`,
+      body: `${userName} asks to cancel ${form.applicationNo} (${form.startDate} to ${form.endDate}). Reason: ${reason.trim()}`,
+      link: `/dashboard/human-resources/travel/approvals`,
+    });
+    return null;
+  });
+}
+
+export async function withdrawTravelCancellation(id: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:apply");
+    const form = await findForm(orgId, id);
+    if (form.userId !== userId) throw new Error("You can only withdraw your own request");
+    if (form.cancelRequestStatus !== "PENDING") throw new Error("There is no cancellation request to withdraw");
+    await db
+      .update(travelForm)
+      .set({ cancelRequestStatus: null, cancelRequestedAt: null, cancelReason: null, updatedAt: new Date() })
+      .where(and(eq(travelForm.id, id), eq(travelForm.cancelRequestStatus, "PENDING")));
+    return null;
+  });
+}
+
+export async function decideTravelCancellation(id: string, approve: boolean, comment?: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:approve");
+    if (!approve && !comment?.trim()) throw new Error("Rejection reason is required");
+    const form = await findForm(orgId, id);
+    if (form.status !== "APPROVED" || form.cancelRequestStatus !== "PENDING") throw new Error("This cancellation request is no longer pending");
+    await assertSelfActionAllowed(orgId, "travel:approve", form.userId, userId, approve ? "approve" : "reject");
+    if (approve) await assertNotClaimed(form);
+    const now = new Date();
+
+    const done = await db
+      .update(travelForm)
+      .set({
+        ...(approve ? { status: "CANCELLED", cancelledBy: form.userId, cancelledAt: now } : {}),
+        cancelRequestStatus: approve ? "APPROVED" : "REJECTED",
+        cancelReviewedBy: userId, cancelReviewedAt: now, cancelReviewComment: comment?.trim() || null, updatedAt: now,
+      })
+      .where(and(eq(travelForm.id, id), eq(travelForm.cancelRequestStatus, "PENDING"), approve ? sql`${travelForm.claimedAt} is null` : undefined))
+      .returning({ id: travelForm.id });
+    if (done.length === 0) throw new Error("This cancellation request is no longer pending");
+
+    await notifyUser(orgId, form.userId, {
+      type: approve ? "travel:cancelled" : "travel:cancel-rejected",
+      title: `Travel cancellation ${approve ? "approved" : "rejected"}: ${form.applicationNo}`,
+      body: approve
+        ? `${form.applicationNo} (${form.startDate} to ${form.endDate}) is now cancelled.${comment?.trim() ? ` Comment: ${comment.trim()}` : ""}`
+        : `${form.applicationNo} stays approved. Reason: ${comment!.trim()}`,
+      link: `/dashboard/human-resources/travel`,
+    });
+    return null;
+  });
+}
+
+export async function getPendingTravelCancellations(): Promise<TravelFormWithDetails[]> {
+  const { orgId } = await requireAccess("travel:approve");
+  const forms = await db
+    .select({ form: travelForm, applicantName: user.name })
+    .from(travelForm)
+    .leftJoin(user, eq(travelForm.userId, user.id))
+    .where(and(eq(travelForm.organizationId, orgId), eq(travelForm.status, "APPROVED"), eq(travelForm.cancelRequestStatus, "PENDING")))
+    .orderBy(asc(travelForm.startDate));
+  const stopMap = await loadStops(forms.map((f) => f.form.id));
+  return forms.map(({ form, applicantName }) => ({ ...form, applicantName: applicantName ?? null, documents: [], stops: stopMap[form.id] ?? [] }));
 }
 
 /* =========================
@@ -493,47 +608,48 @@ export async function createTravelFormDocumentRecord(data: {
   fileKey: string;
   fileSize: number;
   mimeType: string;
-}): Promise<TravelFormDocumentRow> {
-  const { orgId, userId } = await requireAccess("travel:apply");
-  const [form] = await db
-    .select()
-    .from(travelForm)
-    .where(and(eq(travelForm.id, data.travelFormId), eq(travelForm.organizationId, orgId)))
-    .limit(1);
-  if (!form) throw new Error("Travel form not found");
-  // Only your own form, while it's still open, and only a file uploaded for THIS form:
-  // any other key would let the download route hand out someone else's file
-  if (form.userId !== userId) throw new Error("You can only attach files to your own travel forms");
-  if (form.status !== "DRAFT" && form.status !== "PENDING") throw new Error("Files can only be attached while the form is a draft or pending");
-  const prefix = `travel-forms/${orgId}/${form.id}/`;
-  if (!data.fileKey.startsWith(prefix) || data.fileKey.slice(prefix.length).includes("/")) throw new Error("That file doesn't belong to this travel form");
+}): Promise<TravelActionResult<TravelFormDocumentRow>> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:apply");
+    const form = await findForm(orgId, data.travelFormId);
+    // Only your own form, while it's still open, and only a file uploaded for THIS form:
+    // any other key would let the download route hand out someone else's file
+    if (form.userId !== userId) throw new Error("You can only attach files to your own travel forms");
+    if (form.status !== "DRAFT" && form.status !== "PENDING") throw new Error("Files can only be attached while the form is a draft or pending");
+    const prefix = `travel-forms/${orgId}/${form.id}/`;
+    if (!data.fileKey.startsWith(prefix) || data.fileKey.slice(prefix.length).includes("/")) throw new Error("That file doesn't belong to this travel form");
 
-  const row = {
-    id: nanoid(),
-    travelFormId: data.travelFormId,
-    organizationId: orgId,
-    fileName: data.fileName,
-    fileKey: data.fileKey,
-    fileSize: data.fileSize,
-    mimeType: data.mimeType,
-    uploadedBy: userId,
-    uploadedAt: new Date(),
-  };
-  await db.insert(travelFormDocument).values(row);
-  return row;
+    const row = {
+      id: nanoid(),
+      travelFormId: data.travelFormId,
+      organizationId: orgId,
+      fileName: data.fileName,
+      fileKey: data.fileKey,
+      fileSize: data.fileSize,
+      mimeType: data.mimeType,
+      uploadedBy: userId,
+      uploadedAt: new Date(),
+    };
+    await db.insert(travelFormDocument).values(row);
+    return row;
+  });
 }
 
-export async function deleteTravelFormDocument(id: string): Promise<string> {
-  const { orgId, userId } = await requireAccess("travel:apply");
-  const [doc] = await db
-    .select()
-    .from(travelFormDocument)
-    .where(and(eq(travelFormDocument.id, id), eq(travelFormDocument.organizationId, orgId)))
-    .limit(1);
-  if (!doc) throw new Error("Document not found");
-  const perms = await getUserPermissions(userId, orgId);
-  if (doc.uploadedBy !== userId && !hasAccess(perms, "travel:approve"))
-    throw new Error("You don't have permission to do this");
-  await db.delete(travelFormDocument).where(eq(travelFormDocument.id, id));
-  return doc.fileKey;
+// Only the owner, only before a decision: what an approver saw stays on the form
+export async function deleteTravelFormDocument(id: string): Promise<TravelActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("travel:apply");
+    const [doc] = await db
+      .select()
+      .from(travelFormDocument)
+      .where(and(eq(travelFormDocument.id, id), eq(travelFormDocument.organizationId, orgId)))
+      .limit(1);
+    if (!doc) throw new Error("Document not found");
+    const form = await findForm(orgId, doc.travelFormId);
+    if (form.userId !== userId) throw new Error("You can only remove files from your own travel forms");
+    if (form.status !== "DRAFT" && form.status !== "PENDING") throw new Error("Files can't be removed once the form has been decided");
+    await db.delete(travelFormDocument).where(eq(travelFormDocument.id, id));
+    await deleteTravelFormDocFromR2(doc.fileKey).catch((e) => console.error("[travel] file left in storage:", doc.fileKey, e));
+    return null;
+  });
 }

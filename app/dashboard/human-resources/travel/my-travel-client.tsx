@@ -12,9 +12,11 @@ import {
   Sheet, SheetContent, SheetHeader, SheetTitle,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { TravelDetailSheet } from "./travel-detail-sheet";
 import type { TravelFormWithDetails } from "@/server/travel-form";
-import { cancelTravelForm } from "@/server/travel-form";
+import { cancelTravelForm, requestTravelCancellation, withdrawTravelCancellation } from "@/server/travel-form";
 import { formatTravelItinerary, travelPurposesSummary } from "@/lib/travel/itinerary";
 import {
   PlusIcon, XIcon, RouteIcon, AlertTriangleIcon, PencilIcon, EyeIcon,
@@ -44,6 +46,17 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
   const [cancelling, setCancelling] = useState(false);
   const [viewTarget, setViewTarget] = useState<TravelFormWithDetails | null>(null);
 
+  // an approved trip: cancelling it is a request an approver decides
+  const [cancelReason, setCancelReason] = useState("");
+  const isApprovedCancel = cancelTarget?.status === "APPROVED";
+
+  async function handleWithdraw(id: string) {
+    const res = await withdrawTravelCancellation(id);
+    if (!res.ok) { toast.error(res.title); return; }
+    toast.success("Cancellation request withdrawn");
+    startTransition(() => router.refresh());
+  }
+
   const canApply = permissions.includes("travel:apply") || permissions.includes("*");
 
   async function handleCancel() {
@@ -51,8 +64,10 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
     const isDraft = cancelTarget.status === "DRAFT";
     setCancelling(true);
     try {
-      await cancelTravelForm(cancelTarget.id);
-      toast.success(isDraft ? "Draft deleted" : "Travel form cancelled");
+      const approved = cancelTarget.status === "APPROVED";
+      const res = approved ? await requestTravelCancellation(cancelTarget.id, cancelReason) : await cancelTravelForm(cancelTarget.id);
+      if (!res.ok) throw new Error(res.title);
+      toast.success(approved ? "Cancellation sent for approval" : isDraft ? "Draft deleted" : "Travel form cancelled");
       setCancelTarget(null);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
@@ -128,6 +143,8 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={f.status}/>
+                    {f.status === "APPROVED" && f.cancelRequestStatus === "PENDING" && <p className="mt-1 text-[10px] font-medium text-amber-600" title={f.cancelReason ?? undefined}>Cancellation pending</p>}
+                    {f.status === "APPROVED" && f.cancelRequestStatus === "REJECTED" && <p className="mt-1 text-[10px] text-destructive" title={f.cancelReviewComment ?? undefined}>Cancellation rejected</p>}
                     {f.status === "REJECTED" && f.reviewComment && <p className="mt-1 max-w-40 truncate text-[10px] text-destructive" title={f.reviewComment}>{f.reviewComment}</p>}
                   </TableCell>
                   <TableCell className="text-right">
@@ -138,8 +155,11 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
                         </Link>
                       )}
                       <Button variant="ghost" size="sm" className="h-7 w-7 p-0" title="View details" onClick={() => setViewTarget(f)}><EyeIcon className="h-3.5 w-3.5"/></Button>
-                      {(f.status === "DRAFT" || f.status === "PENDING" || (f.status === "APPROVED" && !f.claimedAt)) && (
-                        <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => setCancelTarget(f)} title={f.status === "DRAFT" ? "Delete draft" : "Cancel"}>
+                      {canApply && f.status === "APPROVED" && f.cancelRequestStatus === "PENDING" && (
+                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => handleWithdraw(f.id)}>Withdraw</Button>
+                      )}
+                      {(f.status === "DRAFT" || f.status === "PENDING" || (f.status === "APPROVED" && !f.claimedAt && f.cancelRequestStatus !== "PENDING")) && (
+                        <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => { setCancelReason(""); setCancelTarget(f); }} title={f.status === "DRAFT" ? "Delete draft" : "Cancel"}>
                           <XIcon className="h-3.5 w-3.5"/>
                         </Button>
                       )}
@@ -157,7 +177,7 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
       <Sheet open={!!cancelTarget} onOpenChange={open => !open && setCancelTarget(null)}>
         <SheetContent className="w-full sm:max-w-md max-w-lg! overflow-y-auto px-10">
           <SheetHeader className="mb-5">
-            <SheetTitle>{cancelTarget?.status === "DRAFT" ? "Delete Draft" : "Cancel Travel Form"}</SheetTitle>
+            <SheetTitle>{cancelTarget?.status === "DRAFT" ? "Delete Draft" : isApprovedCancel ? "Request Cancellation" : "Cancel Travel Form"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4">
             <div className="rounded-md bg-destructive/10 border border-destructive/30 p-4 flex items-start gap-3">
@@ -165,12 +185,18 @@ export function MyTravelClient({ travelForms, permissions }: Props) {
               <p className="text-sm text-destructive leading-relaxed">
                 {cancelTarget?.status === "DRAFT"
                   ? <>Are you sure you want to delete this draft ({cancelTarget ? formatTravelItinerary(cancelTarget.stops) : ""})? This action cannot be undone.</>
-                  : <>Are you sure you want to cancel <strong>{cancelTarget?.applicationNo}</strong> ({cancelTarget ? formatTravelItinerary(cancelTarget.stops) : ""})? This action cannot be undone.</>}
+                  : <>Are you sure you want to cancel <strong>{cancelTarget?.applicationNo}</strong> ({cancelTarget ? formatTravelItinerary(cancelTarget.stops) : ""})? {isApprovedCancel ? "It is already approved, so an approver must agree. Until then it stays approved." : "This action cannot be undone."}</>}
               </p>
             </div>
+            {isApprovedCancel && (
+              <div className="space-y-1.5">
+                <Label htmlFor="travelCancelReason">Why do you need to cancel? <span className="text-destructive">*</span></Label>
+                <Textarea id="travelCancelReason" rows={3} value={cancelReason} onChange={e => setCancelReason(e.target.value)}/>
+              </div>
+            )}
             <div className="flex gap-2 pt-2">
-              <Button variant="destructive" onClick={handleCancel} disabled={cancelling} className="flex-1">
-                {cancelling ? "Working…" : cancelTarget?.status === "DRAFT" ? "Yes, Delete" : "Yes, Cancel"}
+              <Button variant="destructive" onClick={handleCancel} disabled={cancelling || (isApprovedCancel && cancelReason.trim().length < 5)} className="flex-1">
+                {cancelling ? "Working…" : cancelTarget?.status === "DRAFT" ? "Yes, Delete" : isApprovedCancel ? "Send for approval" : "Yes, Cancel"}
               </Button>
               <Button variant="outline" onClick={() => setCancelTarget(null)} disabled={cancelling}>Keep</Button>
             </div>

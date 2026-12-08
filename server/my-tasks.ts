@@ -62,6 +62,8 @@ export async function getMyApprovalTasks(): Promise<MyTask[]> {
     run: async () => tally(claimApplication, claimApplication.createdAt, and(eq(claimApplication.organizationId, orgId), eq(claimApplication.status, "REJECTION_REVIEW"), await notMine("claim:check", claimApplication.userId))) });
   add("claim:approve", { key: "claim-approve", title: "Checked claims to approve", role: "Approver", href: "/dashboard/human-resources/claim/approvals",
     run: async () => tally(claimApplication, claimApplication.createdAt, and(eq(claimApplication.organizationId, orgId), eq(claimApplication.status, "CHECKED"), await notMine("claim:approve", claimApplication.userId))) });
+  add("travel:approve", { key: "travel-cancel", title: "Travel cancellations to approve", role: "Approver", href: "/dashboard/human-resources/travel/approvals",
+    run: async () => tally(travelForm, travelForm.cancelRequestedAt, and(eq(travelForm.organizationId, orgId), eq(travelForm.status, "APPROVED"), eq(travelForm.cancelRequestStatus, "PENDING"), await notMine("travel:approve", travelForm.userId))) });
   add("travel:approve", { key: "travel", title: "Travel forms to approve", role: "Approver", href: "/dashboard/human-resources/travel/approvals",
     run: async () => tally(travelForm, travelForm.createdAt, and(eq(travelForm.organizationId, orgId), eq(travelForm.status, "PENDING"), await notMine("travel:approve", travelForm.userId))) });
   add("sales-order:approve", { key: "so", title: "Sales orders to approve", role: "Approver", href: "/dashboard/sales/order",

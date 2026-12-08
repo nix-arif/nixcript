@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { TravelCancellationRequests } from "./cancellation-requests";
 import type { TravelFormWithDetails } from "@/server/travel-form";
 import { approveTravelForm, rejectTravelForm } from "@/server/travel-form";
 import { formatTravelItinerary, travelPurposesSummary, groupTravelJourneys } from "@/lib/travel/itinerary";
@@ -23,10 +24,11 @@ import {
 
 interface Props {
   travelForms: TravelFormWithDetails[];
+  cancellations: TravelFormWithDetails[];
   permissions: string[];
 }
 
-export function TravelApprovalsClient({ travelForms, permissions: _permissions }: Props) {
+export function TravelApprovalsClient({ travelForms, cancellations, permissions: _permissions }: Props) {
   const router = useRouter();
   const [, startTransition] = useTransition();
 
@@ -42,7 +44,8 @@ export function TravelApprovalsClient({ travelForms, permissions: _permissions }
     if (!approveTarget) return;
     setApproving(true);
     try {
-      await approveTravelForm(approveTarget.id, approveComment.trim() || undefined);
+      const res = await approveTravelForm(approveTarget.id, approveComment.trim() || undefined);
+      if (!res.ok) throw new Error(res.title);
       toast.success(`Travel form approved for ${approveTarget.applicantName ?? "applicant"}`);
       setApproveTarget(null);
       setApproveComment("");
@@ -59,7 +62,8 @@ export function TravelApprovalsClient({ travelForms, permissions: _permissions }
     if (!rejectReason.trim()) { toast.error("Please provide a rejection reason"); return; }
     setRejecting(true);
     try {
-      await rejectTravelForm(rejectTarget.id, rejectReason.trim());
+      const res = await rejectTravelForm(rejectTarget.id, rejectReason.trim());
+      if (!res.ok) throw new Error(res.title);
       toast.success(`Travel form rejected for ${rejectTarget.applicantName ?? "applicant"}`);
       setRejectTarget(null);
       setRejectReason("");
@@ -154,6 +158,8 @@ export function TravelApprovalsClient({ travelForms, permissions: _permissions }
           </Table>
         </div>
       )}
+
+      <TravelCancellationRequests requests={cancellations} />
 
       {/* Approve Sheet */}
       <Sheet open={!!approveTarget} onOpenChange={open => !open && setApproveTarget(null)}>
