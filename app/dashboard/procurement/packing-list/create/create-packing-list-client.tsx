@@ -199,7 +199,6 @@ export function CreatePackingListClient({ suppliers, initialSupplierId, initialP
       qtyExpected: qtys[item.purchaseOrderItemId],
       ...(item.covered ? { packAgain: true } : {}),
       uom: item.uom ?? undefined,
-      unitPrice: item.unitPrice ?? undefined,
       currency: item.currency ?? undefined,
       sourcingType: item.sourcingType ?? undefined,
       designBrandName: item.designBrandName ?? undefined,

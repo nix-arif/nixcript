@@ -220,6 +220,7 @@ export async function getGoodsReceiptDetail(id: string): Promise<GoodsReceiptWit
 
   const enrichedItems: GoodsReceiptItemEnriched[] = items.map((i) => ({
     ...i,
+    unitPrice: null, // what we pay stays on the server: no receipt screen shows it
     returnResolvedByName: resolverNameOf(i.returnResolvedBy),
     repairResolvedByName: resolverNameOf(i.repairResolvedBy),
     returnResolutionPackingListNo: resolutionPlNoOf(i.returnResolutionPackingListId),
@@ -281,6 +282,7 @@ export async function getGoodsReceiptDetailCentralized(id: string): Promise<Cent
 
   const enrichedItems: GoodsReceiptItemEnriched[] = items.map((i) => ({
     ...i,
+    unitPrice: null, // what we pay stays on the server: no receipt screen shows it
     returnResolvedByName: resolverNameOf(i.returnResolvedBy),
     repairResolvedByName: resolverNameOf(i.repairResolvedBy),
     returnResolutionPackingListNo: resolutionPlNoOf(i.returnResolutionPackingListId),

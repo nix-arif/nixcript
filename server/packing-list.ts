@@ -251,7 +251,6 @@ export interface PackingListItemInput {
   description?: string;
   qtyExpected: string;
   uom?: string;
-  unitPrice?: string;
   currency?: string;
   sourcingType?: string;
   designBrandName?: string;
@@ -438,8 +437,12 @@ export async function getSuppliersWithConfirmedPos(): Promise<PackableSupplier[]
 
 export async function getPackableItemsForSupplier(supplierId: string): Promise<PackableItem[]> {
   const { orgId } = await requireAccess("purchase-order:read");
-  return computePackableItems(orgId, supplierId);
+  return withoutPrices(await computePackableItems(orgId, supplierId));
 }
+
+// What we pay the supplier stays on the server: no packing list screen shows it, so it is never sent to the
+// browser. (The line's price is still stored, taken from the supplier PO.)
+const withoutPrices = <T extends { unitPrice: string | null }>(lines: T[]): T[] => lines.map((l) => ({ ...l, unitPrice: null }));
 
 // What can still be packed for a supplier within one org — shared by the
 // create page and by change requests on an open packing list (which may
@@ -1091,7 +1094,7 @@ export async function getPackingListDetail(id: string): Promise<PackingListWithI
 
   return {
     ...pl,
-    items: enrichedItems,
+    items: withoutPrices(enrichedItems),
     revisions: await getRevisionsForPackingList(pl.id),
     createdByName: userRows[0]?.name ?? null,
     goodsReceipts: grs.map((g) => ({ ...g, poNo: poNoMap[g.purchaseOrderId] ?? null })),
@@ -1552,7 +1555,7 @@ export async function getPackingListDetailCentralized(id: string): Promise<Centr
 
   return {
     ...pl,
-    items: enrichedItems,
+    items: withoutPrices(enrichedItems),
     revisions: await getRevisionsForPackingList(pl.id),
     createdByName: userRows[0]?.name ?? null,
     goodsReceipts: grs.map((g) => ({ ...g, poNo: poNoMap[g.purchaseOrderId] ?? null })),
@@ -1684,8 +1687,9 @@ export async function createPackingList(input: CreatePackingListInput): Promise<
       description: item.description ?? null,
       qtyExpected: item.qtyExpected,
       uom: item.uom ?? null,
-      unitPrice: item.unitPrice ?? "0",
-      currency: item.currency ?? "MYR",
+      // the supplier PO's own price, not one sent by the page
+      unitPrice: poItemMap[item.purchaseOrderItemId].unitPrice ?? "0",
+      currency: poItemMap[item.purchaseOrderItemId].currency ?? item.currency ?? "MYR",
       sourcingType: item.sourcingType ?? null,
       designBrandName: item.designBrandName ?? null,
       designBrandCode: item.designBrandCode ?? null,
@@ -3034,7 +3038,7 @@ export async function getAddableLinesForPackingList(packingListId: string): Prom
     .where(and(eq(packingListItem.packingListId, pl.id), isNull(packingListItem.removedAt)));
   const taken = new Set(onList.map((r) => r.id));
   const packable = await computePackableItems(pl.organizationId, pl.supplierId);
-  return packable.filter((i) => i.qtyRemaining > 0 && !taken.has(i.purchaseOrderItemId));
+  return withoutPrices(packable.filter((i) => i.qtyRemaining > 0 && !taken.has(i.purchaseOrderItemId)));
 }
 
 // "Complete items" tab: lines of this supplier's SPOs whose number matches
@@ -3053,11 +3057,11 @@ export async function getCompleteLinesForPackingList(packingListId: string, spoQ
     .where(and(eq(packingListItem.packingListId, pl.id), isNull(packingListItem.removedAt)));
   const taken = new Set(onList.map((r) => r.id));
   const all = await computePackableItems(pl.organizationId, pl.supplierId, { includeComplete: true });
-  return all.filter((i) =>
+  return withoutPrices(all.filter((i) =>
     i.qtyRemaining <= 1e-9 &&
     !taken.has(i.purchaseOrderItemId) &&
     [i.poNo, i.prNo].some((no) => no?.toLowerCase().includes(q)),
-  );
+  ));
 }
 
 // Checks a requested change against the packing list as it is now. Used when
