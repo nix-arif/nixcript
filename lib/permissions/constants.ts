@@ -64,7 +64,7 @@ export const ALL_PERMISSIONS = [
   { key: "purchase-order:read:centralized",   label: "View All Supplier POs Across Owner's Organizations" },
   { key: "purchase-order:update:centralized", label: "Edit Supplier POs Across Owner's Organizations" },
   // the price paid to suppliers, where a page would otherwise show only quantities (Pending from Supplier)
-  { key: "purchase-order:view-cost", label: "View Supplier Cost Prices (requisitions and supplier POs; needed to create or edit them)" },
+  { key: "purchase-order:view-cost", label: "View Supplier Cost Prices (already included when someone creates, edits or approves requisitions or supplier POs)" },
 
   // Goods Receipt
   { key: "goods-receipt:create", label: "Record Goods Receipt" },
@@ -909,13 +909,15 @@ PERMISSION_BUNDLES.sort(
 
 // What switching a bundle off removes. Many bundles include a Basic permission
 // (e.g. Leave Administrator has leave:apply); only switching off Basic itself
-// takes those away. View-cost also stays while the member still creates or edits
-// requisitions or supplier POs some other way: they can't do either without it.
-export function bundleRevokeKeys(bundle: PermissionBundle, activeKeys: ReadonlySet<string>): PermissionKey[] {
+// takes those away.
+export function bundleRevokeKeys(bundle: PermissionBundle): PermissionKey[] {
   if (bundle.id === "basic-employee-access") return bundle.permissions;
-  const keys = bundle.permissions.filter((k) => !BASIC_PERMISSIONS.includes(k));
-  const stillBuys = [...activeKeys].some(
-    (k) => /^purchase-(order|requisition):(create|update)$/.test(k) && !(keys as string[]).includes(k),
-  );
-  return stillBuys ? keys.filter((k) => k !== "purchase-order:view-cost") : keys;
+  return bundle.permissions.filter((k) => !BASIC_PERMISSIONS.includes(k));
 }
+
+// Whoever creates, edits or approves requisitions or supplier POs sees their cost:
+// none of those can be done blind. purchase-order:view-cost is for people who only view.
+export const COST_IMPLIED_BY = [
+  "purchase-order:create", "purchase-order:update", "purchase-order:update:centralized", "purchase-order:approve",
+  "purchase-requisition:create", "purchase-requisition:update", "purchase-requisition:approve",
+];

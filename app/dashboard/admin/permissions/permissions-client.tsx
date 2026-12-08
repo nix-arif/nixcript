@@ -4,11 +4,11 @@ import React, { useEffect, useState, useMemo } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/page-header";
 import { upsertUserPermission, bulkGrantPermissions, bulkRevokePermissions } from "@/server/permissions";
-import { ALL_PERMISSIONS, PERMISSION_BUNDLES, bundleRevokeKeys, type PermissionBundle } from "@/lib/permissions/constants";
+import { ALL_PERMISSIONS, PERMISSION_BUNDLES, bundleRevokeKeys, COST_IMPLIED_BY, type PermissionBundle } from "@/lib/permissions/constants";
 import { KEY_GROUP, GROUP_DEFS } from "@/lib/permissions/groups";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
-import { SearchIcon, ChevronDownIcon, CheckIcon, ShieldIcon } from "lucide-react";
+import { SearchIcon, ChevronDownIcon, CheckIcon, ShieldIcon, LockIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // ── All managed permissions ────────────────────────────────────────────────────
@@ -27,6 +27,13 @@ const PERM_GROUPS: PermGroup[] = GROUP_DEFS.map((g) => ({
   ...g,
   perms: ALL_MANAGED.filter((p) => KEY_GROUP[p.key] === g.id),
 }));
+
+// ── Cost is included with buying ──────────────────────────────────────────────
+
+const VIEW_COST = "purchase-order:view-cost";
+const COST_LOCKED_NOTE = "Included with create, edit or approve on requisitions and supplier POs";
+/** true while another permission already gives this member cost, so its switch can't be turned off */
+const costLocked = (overrides: OverrideMap) => COST_IMPLIED_BY.some((k) => overrides.get(k));
 
 // ── Avatar helpers ────────────────────────────────────────────────────────────
 
@@ -165,15 +172,17 @@ function PresetsTab({
   // Single permissions (badges) still saving, with the value being saved
   const [pendingKeys, setPendingKeys] = useState<Map<string, boolean>>(new Map());
 
-  const activeKeys = useMemo(
-    () => new Set([...overrides].filter(([, v]) => v).map(([k]) => k)),
-    [overrides],
-  );
+  const locked = costLocked(overrides);
+  const activeKeys = useMemo(() => {
+    const keys = new Set([...overrides].filter(([, v]) => v).map(([k]) => k));
+    if (locked) keys.add(VIEW_COST);
+    return keys;
+  }, [overrides, locked]);
 
   async function handleToggle(bundle: PermissionBundle, grant: boolean) {
     const bundleId = bundle.id;
     setPending((m) => new Map(m).set(bundleId, grant ? "grant" : "revoke"));
-    const ks: string[] = grant ? bundle.permissions : bundleRevokeKeys(bundle, activeKeys);
+    const ks: string[] = grant ? bundle.permissions : bundleRevokeKeys(bundle);
     const kept = bundle.permissions.length - ks.length;
     try {
       const res = grant
@@ -181,7 +190,7 @@ function PresetsTab({
         : await bulkRevokePermissions(member.userId, organizationId, ks);
       if (res.success) {
         onChange(ks.map((k) => ({ key: k, allowed: grant })));
-        toast.success(grant ? "Bundle granted" : kept ? `Bundle revoked. ${kept} still-needed permission${kept > 1 ? "s" : ""} kept.` : "Bundle revoked");
+        toast.success(grant ? "Bundle granted" : kept ? "Bundle revoked. Basic permissions kept." : "Bundle revoked");
       } else {
         toast.error(grant ? "Failed to grant bundle" : "Failed to revoke bundle");
       }
@@ -260,24 +269,26 @@ function PresetsTab({
                   <div className="mt-2 flex flex-wrap gap-1">
                     {bundle.permissions.map((key) => {
                       const saving = pendingKeys.has(key);
-                      const on = saving ? pendingKeys.get(key)! : activeKeys.has(key);
+                      const included = key === VIEW_COST && locked;
+                      const on = included || (saving ? pendingKeys.get(key)! : activeKeys.has(key));
                       return (
                         <button
                           key={key}
                           type="button"
                           aria-pressed={on}
-                          title={on ? `Click to disable ${key}` : `Click to enable ${key}`}
-                          disabled={saving || bundleBusyKeys.has(key)}
+                          title={included ? COST_LOCKED_NOTE : on ? `Click to disable ${key}` : `Click to enable ${key}`}
+                          disabled={included || saving || bundleBusyKeys.has(key)}
                           onClick={() => handleToggleKey(key, !on)}
                           className={cn(
                             "inline-flex items-center gap-1 font-mono text-[10px] px-1.5 py-0.5 rounded border cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-wait",
+                            included && "disabled:cursor-not-allowed",
                             on
                               ? "bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-400 border-green-200 dark:border-green-800 hover:border-green-500"
                               : "bg-muted text-muted-foreground border-border/50 hover:border-foreground/40 hover:text-foreground",
                           )}
                         >
                           {saving && <Spinner className="size-2.5" />}
-                          {on && !saving ? "✓ " : ""}{key}
+                          {included ? <LockIcon className="size-2.5" /> : on && !saving ? "✓ " : ""}{key}
                         </button>
                       );
                     })}
@@ -376,7 +387,7 @@ function PermissionsTab({
 
       {visibleGroups.map((group) => {
         const isCollapsed = collapsed.has(group.id);
-        const onCount = group.perms.filter((p) => overrides.get(p.key)).length;
+        const onCount = group.perms.filter((p) => overrides.get(p.key) || (p.key === VIEW_COST && costLocked(overrides))).length;
 
         return (
           <div key={group.id} className="border-b border-border last:border-0">
@@ -408,7 +419,8 @@ function PermissionsTab({
                 {group.perms.map((p, pi) => {
                   const busy = toggling.has(p.key);
                   // while saving, show the value being saved so the switch responds at once
-                  const allowed = busy ? toggling.get(p.key)! : overrides.get(p.key) ?? false;
+                  const included = p.key === VIEW_COST && costLocked(overrides);
+                  const allowed = included || (busy ? toggling.get(p.key)! : overrides.get(p.key) ?? false);
 
                   return (
                     <div
@@ -422,13 +434,18 @@ function PermissionsTab({
                       <div className="flex items-center gap-2 shrink-0">
                         <Switch
                           checked={allowed}
-                          disabled={busy}
+                          disabled={included || busy}
                           onCheckedChange={() => handleToggle(p.key, allowed)}
                         />
                         <span className="w-4 flex items-center justify-center">{busy && <Spinner className="size-3.5 text-muted-foreground" />}</span>
                       </div>
                       <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
                         <span className="text-sm">{p.label}</span>
+                        {included && (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title={COST_LOCKED_NOTE}>
+                            <LockIcon className="size-2.5" /> included with create / edit / approve
+                          </span>
+                        )}
                       </div>
                       <span className="text-[10px] font-mono text-muted-foreground bg-muted border border-border/60 rounded px-1.5 py-0.5 shrink-0">
                         {p.key}

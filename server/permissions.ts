@@ -12,6 +12,7 @@ import { ALL_PERMISSIONS } from "@/lib/permissions/constants";
 import { getCachedSession } from "@/lib/auth/cached-session";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
+import { permsAllowCost } from "@/lib/permissions/view-cost";
 
 // Resolves the caller's own session + active org and checks the given
 // permission — never trusts a client-supplied organizationId for the
@@ -43,7 +44,7 @@ function assertOrgMatches(claimedOrgId: string, actualOrgId: string) {
 // so it doesn't need this guard.
 function assertCanGrant(callerPerms: string[], keysToGrant: string[]) {
   if (callerPerms.includes("*")) return;
-  const missing = keysToGrant.filter((k) => !callerPerms.includes(k));
+  const missing = keysToGrant.filter((k) => !callerPerms.includes(k) && !(k === "purchase-order:view-cost" && permsAllowCost(callerPerms)));
   if (missing.length > 0) {
     throw new Error(`You cannot grant permissions you don't have yourself: ${missing.join(", ")}`);
   }

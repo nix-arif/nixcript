@@ -3,9 +3,9 @@
 
 import { getUserPermissions } from "./get-user-permissions";
 import { hasAccess } from "./has-access";
+import { COST_IMPLIED_BY } from "./constants";
 
-// an approver can't approve what they can't see
-const COST_KEYS = ["purchase-order:view-cost", "purchase-order:approve", "purchase-requisition:approve"];
+const COST_KEYS = ["purchase-order:view-cost", ...COST_IMPLIED_BY];
 
 export const permsAllowCost = (perms: string[]) => COST_KEYS.some((k) => hasAccess(perms, k));
 
