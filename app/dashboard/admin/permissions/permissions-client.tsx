@@ -173,7 +173,7 @@ function PresetsTab({
   async function handleToggle(bundle: PermissionBundle, grant: boolean) {
     const bundleId = bundle.id;
     setPending((m) => new Map(m).set(bundleId, grant ? "grant" : "revoke"));
-    const ks: string[] = grant ? bundle.permissions : bundleRevokeKeys(bundle);
+    const ks: string[] = grant ? bundle.permissions : bundleRevokeKeys(bundle, activeKeys);
     const kept = bundle.permissions.length - ks.length;
     try {
       const res = grant
@@ -181,7 +181,7 @@ function PresetsTab({
         : await bulkRevokePermissions(member.userId, organizationId, ks);
       if (res.success) {
         onChange(ks.map((k) => ({ key: k, allowed: grant })));
-        toast.success(grant ? "Bundle granted" : kept ? "Bundle revoked. Basic permissions kept." : "Bundle revoked");
+        toast.success(grant ? "Bundle granted" : kept ? `Bundle revoked. ${kept} still-needed permission${kept > 1 ? "s" : ""} kept.` : "Bundle revoked");
       } else {
         toast.error(grant ? "Failed to grant bundle" : "Failed to revoke bundle");
       }

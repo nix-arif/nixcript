@@ -909,8 +909,13 @@ PERMISSION_BUNDLES.sort(
 
 // What switching a bundle off removes. Many bundles include a Basic permission
 // (e.g. Leave Administrator has leave:apply); only switching off Basic itself
-// takes those away.
-export function bundleRevokeKeys(bundle: PermissionBundle): PermissionKey[] {
+// takes those away. View-cost also stays while the member still creates or edits
+// requisitions or supplier POs some other way: they can't do either without it.
+export function bundleRevokeKeys(bundle: PermissionBundle, activeKeys: ReadonlySet<string>): PermissionKey[] {
   if (bundle.id === "basic-employee-access") return bundle.permissions;
-  return bundle.permissions.filter((k) => !BASIC_PERMISSIONS.includes(k));
+  const keys = bundle.permissions.filter((k) => !BASIC_PERMISSIONS.includes(k));
+  const stillBuys = [...activeKeys].some(
+    (k) => /^purchase-(order|requisition):(create|update)$/.test(k) && !(keys as string[]).includes(k),
+  );
+  return stillBuys ? keys.filter((k) => k !== "purchase-order:view-cost") : keys;
 }
