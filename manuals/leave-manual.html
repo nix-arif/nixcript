@@ -191,6 +191,7 @@ tbody tr:hover{background:var(--surface-2)}
     <section class="sec" id="overview">
       <div class="sec-hd"><span class="sec-n">01</span><h2>Overview</h2></div>
       <p>The Leave module lets you apply for, track, and manage leave applications — from annual leave to medical and emergency leave. Applications are submitted directly for Approver review; there is no draft or checker step.</p>
+      <p>Once leave is approved, cancelling it also needs an Approver (see <a href="#cancel">Cancelling Leave</a>).</p>
       <p>Leave balances are calculated per calendar year based on your length of service. The system counts working days only (Monday to Friday) and prevents overlapping applications.</p>
       <div class="info">Every application gets a unique number: <strong>LV-YYYY-XXXX</strong> (e.g. LV-2026-0001). Use this number when following up with HR.</div>
     </section>
@@ -318,7 +319,7 @@ tbody tr:hover{background:var(--surface-2)}
       <div class="formula">
         <span>Available</span> = Entitled + Carry Forward + Earned Credits + Opening Balance − Opening Used Days − Used − Pending
       </div>
-      <p style="font-size:13px;color:var(--muted)">Days in <strong>Pending</strong> status are reserved from your balance until the application is approved or cancelled. Weekends are not counted in any balance.</p>
+      <p style="font-size:13px;color:var(--muted)">Days in <strong>Pending</strong> status are reserved from your balance until the application is approved, rejected or cancelled. Weekends are not counted in any balance.</p>
       <div class="info" id="opening"><strong>What are “opening” days?</strong> They are set by HR on the Leave Balances page for people whose leave started before the system did, and they only appear if HR set them.
         <ul style="margin:8px 0 0 18px;display:flex;flex-direction:column;gap:4px;font-size:13px">
           <li><strong>Opening balance</strong> <em>adds</em> days — leave a member already had left over from before the system (e.g. 5 unused days brought in when the company migrated).</li>
@@ -397,7 +398,7 @@ tbody tr:hover{background:var(--surface-2)}
         </ul>
       </div>
 
-      <div class="warn">You cannot submit an application if the dates overlap with an existing <span class="badge b-pe">Pending</span> or <span class="badge b-ap">Approved</span> application. Cancel the existing application first if needed.</div>
+      <div class="warn">You cannot submit an application if the dates overlap with an existing <span class="badge b-pe">Pending</span> or <span class="badge b-ap">Approved</span> application. Cancel the existing application first if needed (approved leave needs the cancellation to be approved before the dates are free).</div>
     </section>
 
     <section class="sec" id="flow">
@@ -425,7 +426,7 @@ tbody tr:hover{background:var(--surface-2)}
             </tr>
             <tr>
               <td><span class="badge b-ap">Approved</span></td>
-              <td style="color:var(--muted);max-width:240px">Approver approved. Leave is confirmed.</td>
+              <td style="color:var(--muted);max-width:240px">Approver approved. Leave is confirmed. It stays Approved while a cancellation request is waiting (<em>Cancellation pending</em>) or after one is rejected.</td>
               <td style="font-size:12px;color:var(--muted)">Pending → Used</td>
               <td>—</td>
             </tr>
@@ -437,7 +438,7 @@ tbody tr:hover{background:var(--surface-2)}
             </tr>
             <tr>
               <td><span class="badge b-ca">Cancelled</span></td>
-              <td style="color:var(--muted);max-width:240px">Withdrawn by applicant (or Approver). Cannot be reopened.</td>
+              <td style="color:var(--muted);max-width:240px">A pending application withdrawn, or an approved leave whose cancellation was approved. Cannot be reopened.</td>
               <td style="font-size:12px;color:var(--muted)">Pending or Used days returned</td>
               <td>—</td>
             </tr>
@@ -459,7 +460,8 @@ tbody tr:hover{background:var(--surface-2)}
             <div class="rc-act">Check leave balances</div>
             <div class="rc-act">Submit leave applications</div>
             <div class="rc-act">Upload supporting documents</div>
-            <div class="rc-act">Cancel own Pending or Approved applications</div>
+            <div class="rc-act">Cancel own Pending applications</div>
+            <div class="rc-act">Request cancellation of own Approved leave, and withdraw that request</div>
             <div class="rc-act">View own application history</div>
           </div>
         </div>
@@ -471,8 +473,8 @@ tbody tr:hover{background:var(--surface-2)}
             <div class="rc-act">Approve → <span class="badge b-ap">Approved</span> (with optional comment)</div>
             <div class="rc-act">Reject with reason → <span class="badge b-rj">Rejected</span></div>
             <div class="rc-act">See the applicant's balance for that leave type before deciding — total available, used, pending, and what remains before and after this request (red if it would go below zero)</div>
-            <div class="rc-act">Cancel any application on behalf of applicant</div>
-            <div class="rc-act"><strong>Cannot approve their own application</strong></div>
+            <div class="rc-act">Approve or reject requests to cancel approved leave</div>
+            <div class="rc-act"><strong>Cannot decide their own application or cancellation request</strong> (unless the company allows self-approval in Admin → Approvals)</div>
           </div>
         </div>
         <div class="rc">
@@ -498,32 +500,43 @@ tbody tr:hover{background:var(--surface-2)}
     </section>
 
     <section class="sec" id="cancel">
-      <div class="sec-hd"><span class="sec-n">07</span><h2>Cancelling a Leave Application</h2></div>
-      <p>You can cancel an application in either <span class="badge b-pe">Pending</span> or <span class="badge b-ap">Approved</span> status. The balance is restored automatically.</p>
+      <div class="sec-hd"><span class="sec-n">07</span><h2>Cancelling Leave</h2></div>
+      <p>How you cancel depends on whether the leave has been approved yet.</p>
       <div class="act-grid">
         <div class="ac">
-          <h3>Cancel a Pending Application</h3>
-          <p>The application has not yet been reviewed.</p>
+          <h3>Pending — cancel it yourself</h3>
+          <p>The application has not been reviewed, so no approval is needed.</p>
           <ol>
-            <li>Open the application from <strong>My Leave</strong></li>
-            <li>Click <strong>Cancel Application</strong></li>
-            <li>Confirm the cancellation</li>
-            <li>Status changes to <span class="badge b-ca">Cancelled</span> — pending days are returned to your balance</li>
+            <li>Go to <strong>Human Resources → My Leave</strong></li>
+            <li>Click the <strong>✕</strong> on the application</li>
+            <li>Click <strong>Yes, Cancel Leave</strong></li>
+            <li>Status changes to <span class="badge b-ca">Cancelled</span> and the pending days are returned</li>
           </ol>
         </div>
         <div class="ac">
-          <h3>Cancel an Approved Application</h3>
-          <p>The leave has been approved but you no longer need it.</p>
+          <h3>Approved — request cancellation</h3>
+          <p>An Approver must agree.</p>
           <ol>
-            <li>Open the application from <strong>My Leave</strong></li>
-            <li>Click <strong>Cancel Application</strong></li>
-            <li>Confirm the cancellation</li>
-            <li>Status changes to <span class="badge b-ca">Cancelled</span> — used days are returned to your balance</li>
+            <li>Go to <strong>Human Resources → My Leave</strong></li>
+            <li>Click <strong>Cancel leave</strong> on the application</li>
+            <li>Type why (at least 5 characters) and click <strong>Send for approval</strong></li>
+            <li>The leave stays <span class="badge b-ap">Approved</span>, marked <strong>Cancellation pending</strong>. The days stay used until a decision</li>
           </ol>
-          <p style="margin-top:10px;font-size:12.5px">Notify your manager separately if cancelling approved leave affects work coverage.</p>
+          <p style="margin-top:10px;font-size:12.5px">Changed your mind? Click <strong>Withdraw</strong> while it is still waiting.</p>
         </div>
       </div>
-      <div class="warn">Cancelled applications cannot be reopened. Submit a new application if you still need the leave.</div>
+
+      <h3>For Approvers</h3>
+      <p>Requests appear on <strong>Leave Approvals</strong> under <strong>Leave Cancellation Requests</strong>, with the member's reason. A note shows if the leave has already started or its dates have passed, so check whether the member was actually away.</p>
+      <table style="max-width:640px">
+        <thead><tr><th>Decision</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Approve</strong> (comment optional)</td><td>The leave becomes <span class="badge b-ca">Cancelled</span> and the days go back to the balance.</td></tr>
+          <tr><td><strong>Reject</strong> (reason required)</td><td>The leave stays <span class="badge b-ap">Approved</span>, marked <strong>Cancellation rejected</strong>. The member can ask again.</td></tr>
+        </tbody>
+      </table>
+      <p>Approvers are notified of a new request, and the member is notified of the decision.</p>
+      <div class="warn">Cancelled applications cannot be reopened. Submit a new application if you still need the leave. To change the dates of approved leave, have the cancellation approved first, then apply again.</div>
     </section>
 
     <section class="sec" id="record">
@@ -536,7 +549,7 @@ tbody tr:hover{background:var(--surface-2)}
         <div class="step"><div class="step-n">3</div><div class="step-b"><h3>Save</h3><p>It is <span class="badge b-ap">Approved</span> at once and deducted from the member's balance. It shows <strong>“Recorded by HR”</strong> with who recorded it. If the member does not have enough balance, the system stops with “Insufficient balance” — record the days the balance covers, and the rest as <strong>Unpaid Leave</strong>.</p></div></div>
         <div class="step"><div class="step-n">4</div><div class="step-b"><h3>The member is told</h3><p>They get a notification and a card on their dashboard — <em>“Leave recorded for you”</em> — until they click <strong>OK, noted</strong>. The approver sees whether and when they acknowledged.</p></div></div>
       </div>
-      <div class="warn">If the member says the recorded leave is wrong, cancel it (approver) and record it again correctly — the balance is restored on cancel.</div>
+      <div class="warn">If the member says the recorded leave is wrong, the member requests its cancellation from My Leave (see 07) and an approver approves it. Then record it again correctly.</div>
 
       <div id="happened" style="display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);margin-top:18px">
         <h3>08a — Leave That Already Happened</h3>
@@ -568,7 +581,7 @@ tbody tr:hover{background:var(--surface-2)}
     <section class="sec" id="dashboard">
       <div class="sec-hd"><span class="sec-n">09</span><h2>Leave on the Dashboard</h2></div>
       <div class="act-grid">
-        <div class="ac"><h3>Waiting for you</h3><p>Approvers see <em>“Leave to approve”</em> (and leave credits) with how many and how long the oldest has waited. Your own applications are not counted — you can't approve them.</p></div>
+        <div class="ac"><h3>Waiting for you</h3><p>Approvers see <em>“Leave applications to approve”</em> (also leave cancellations and leave credits) with how many and how long the oldest has waited. Your own applications are not counted — you can't approve them.</p></div>
         <div class="ac"><h3>Team on leave</h3><p>Everyone in the companies under the same owner sees who is on approved leave <strong>today</strong> and <strong>this week</strong> (half days marked AM/PM). Only approved leave is shown, without reasons.</p></div>
         <div class="ac"><h3>Leave recorded for you</h3><p>When HR recorded leave for you (08), it stays on your dashboard until you click <strong>OK, noted</strong>.</p></div>
       </div>
@@ -622,6 +635,7 @@ tbody tr:hover{background:var(--surface-2)}
           <tr><td style="font-weight:600;width:220px;padding:10px 14px">Day counting</td><td style="color:var(--muted);padding:10px 14px">Working days only (Mon–Fri). Weekends excluded.</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Half-day value</td><td style="color:var(--muted);padding:10px 14px">0.5 days deducted from balance.</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Overlap rule</td><td style="color:var(--muted);padding:10px 14px">No two active applications may share a date.</td></tr>
+          <tr><td style="font-weight:600;padding:10px 14px">Cancelling</td><td style="color:var(--muted);padding:10px 14px">Pending: cancel it yourself. Approved: send a cancellation request for an Approver to decide.</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Self-approval</td><td style="color:var(--muted);padding:10px 14px">Approvers cannot approve their own leave.</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Recorded leave</td><td style="color:var(--muted);padding:10px 14px">Needs <code>leave:record</code> (not approver). Approved on recording, reason required, member acknowledges on the dashboard. Blocked if the balance is too low — record the rest as Unpaid Leave.</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Emergency Leave</td><td style="color:var(--muted);padding:10px 14px">A label, not a separate balance: leave starting within the emergency threshold (2 days by default), or already passed, is tagged EL and drawn from Annual Leave.</td></tr>
@@ -696,7 +710,8 @@ tbody tr:hover{background:var(--surface-2)}
         <h3>Scenario 6 — HR recorded the wrong dates</h3>
         <p style="font-size:13px;color:var(--muted)">HR recorded User C’s MC as 20–22/10, but the MC actually covers 21–23/10.</p>
         <ul style="margin-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px">
-          <li>An approver <strong>cancels</strong> the wrong record — User C’s balance is restored.</li>
+          <li>User C opens My Leave, clicks <strong>Cancel leave</strong> on the wrong record and gives the reason.</li>
+          <li>An approver <strong>approves the cancellation</strong> — User C’s balance is restored.</li>
           <li>HR records it again with the correct dates and the same proof. The member acknowledges the new record.</li>
         </ul>
       </div>
@@ -706,6 +721,16 @@ tbody tr:hover{background:var(--surface-2)}
         <ul style="margin-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px">
           <li>On Leave Approvals, the <strong>Balance</strong> column shows “X left → Y”, and the approve dialog lists total available, used, pending, and remaining before and after this request.</li>
           <li>If the request is more than User F has left, the result is shown in red with “Exceeds balance” as a warning. Balances are shown for the current year only.</li>
+        </ul>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;padding:18px 20px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);margin-bottom:14px">
+        <h3>Scenario 8 — Approved leave is no longer needed</h3>
+        <p style="font-size:13px;color:var(--muted)">User G has approved Annual Leave next week, but the trip is called off.</p>
+        <ul style="margin-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px">
+          <li>User G clicks <strong>Cancel leave</strong> in My Leave, writes “trip called off” and sends it.</li>
+          <li>The leave stays Approved, marked <strong>Cancellation pending</strong>.</li>
+          <li>An approver approves it under <strong>Leave Cancellation Requests</strong>. It becomes <span class="badge b-ca">Cancelled</span> and the days return to User G’s balance.</li>
+          <li>If only part of the leave is no longer needed, cancel it all this way, then apply again for the days still wanted.</li>
         </ul>
       </div>
     </section>
@@ -735,8 +760,10 @@ tbody tr:hover{background:var(--surface-2)}
     '    APV -->|Approve| APPROVED([APPROVED])',
     '    APV -->|Reject with reason| REJECTED([REJECTED])',
     '    PENDING -->|Cancel| CANCELLED([CANCELLED])',
-    '    APPROVED -->|Cancel| CANCELLED',
-    '    HR[Recorded for a member\\nby an approver] -->|reason required| APPROVED',
+    '    APPROVED -->|Request cancellation| CREQ{Approver\\nDecision}',
+    '    CREQ -->|Approve| CANCELLED',
+    '    CREQ -->|Reject| APPROVED',
+    '    HR[Recorded for a member\\nby HR] -->|reason required| APPROVED',
     '    APPROVED --> DONE([Done])',
     '    REJECTED --> DONE',
     '    CANCELLED --> DONE'
