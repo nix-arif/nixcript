@@ -32,6 +32,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { MyLeaveBalance, LeaveApplicationWithDetails, LeaveTypeRow, LeaveCreditRequestWithDetails } from "@/server/leave";
 import {
   cancelLeave, applyForLeave, createLeaveDocumentRecord,
+  requestLeaveCancellation, withdrawLeaveCancellation,
   applyForReplacementCredit, cancelReplacementCredit,
 } from "@/server/leave";
 import {
@@ -298,6 +299,9 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
   // ── Cancel state ──────────────────────────────────────────────────────────
   const [cancelTarget, setCancelTarget] = useState<LeaveApplicationWithDetails | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  // approved leave: cancelling it is a request an approver decides
+  const [cancelReason, setCancelReason] = useState("");
+  const isApprovedCancel = cancelTarget?.status === "APPROVED";
 
   // ── Apply Leave sheet state ───────────────────────────────────────────────
   const [applyOpen, setApplyOpen] = useState(false);
@@ -396,12 +400,25 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
+  async function handleWithdrawCancellation(id: string) {
+    const res = await withdrawLeaveCancellation(id);
+    if (!res.ok) { toast.error(res.title); return; }
+    toast.success("Cancellation request withdrawn");
+    startTransition(() => router.refresh());
+  }
+
   async function handleCancel() {
     if (!cancelTarget) return;
     setCancelling(true);
     try {
-      await cancelLeave(cancelTarget.id);
-      toast.success("Leave application cancelled");
+      if (cancelTarget.status === "APPROVED") {
+        const res = await requestLeaveCancellation(cancelTarget.id, cancelReason);
+        if (!res.ok) throw new Error(res.title);
+        toast.success("Cancellation sent for approval");
+      } else {
+        await cancelLeave(cancelTarget.id);
+        toast.success("Leave application cancelled");
+      }
       setCancelTarget(null);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
@@ -592,7 +609,7 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                   <TableHead className="w-50">Period</TableHead>
                   <TableHead className="w-15 text-right">Days</TableHead>
                   <TableHead className="w-27.5">Status</TableHead>
-                  <TableHead className="w-20 text-right">Actions</TableHead>
+                  <TableHead className="w-32 text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -620,6 +637,12 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={app.status} />
+                      {app.status === "APPROVED" && app.cancelRequestStatus === "PENDING" && (
+                        <span className="block mt-1 text-[10px] font-medium text-amber-600" title={app.cancelReason ?? undefined}>Cancellation pending</span>
+                      )}
+                      {app.status === "APPROVED" && app.cancelRequestStatus === "REJECTED" && (
+                        <span className="block mt-1 text-[10px] text-destructive" title={app.cancelReviewComment ?? undefined}>Cancellation rejected</span>
+                      )}
                       {app.recordedBy && <span className="block mt-1 text-[10px] text-muted-foreground" title={app.reason ?? undefined}>Recorded by HR</span>}
                     </TableCell>
                     <TableCell className="text-right">
@@ -649,6 +672,21 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                             title="Cancel application"
                           >
                             <XIcon className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {app.status === "APPROVED" && app.cancelRequestStatus !== "PENDING" && canApply && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => { setCancelReason(""); setCancelTarget(app); }}
+                          >
+                            Cancel leave
+                          </Button>
+                        )}
+                        {app.status === "APPROVED" && app.cancelRequestStatus === "PENDING" && canApply && (
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => handleWithdrawCancellation(app.id)}>
+                            Withdraw
                           </Button>
                         )}
                       </div>
@@ -733,7 +771,7 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
       <Sheet open={!!cancelTarget} onOpenChange={(open) => !open && setCancelTarget(null)}>
         <SheetContent className="w-full sm:max-w-md max-w-lg! overflow-y-auto px-10">
           <SheetHeader className="mb-5">
-            <SheetTitle>Cancel Leave Application</SheetTitle>
+            <SheetTitle>{isApprovedCancel ? "Request Leave Cancellation" : "Cancel Leave Application"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4">
             <div className="rounded-md bg-destructive/10 border border-destructive/30 p-4 flex items-start gap-3">
@@ -744,12 +782,19 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                   {cancelTarget?.leaveTypeName} ({cancelTarget?.applicationNo})
                 </strong>{" "}
                 from <strong>{cancelTarget?.startDate}</strong> to{" "}
-                <strong>{cancelTarget?.endDate}</strong>? This action cannot be undone.
+                <strong>{cancelTarget?.endDate}</strong>?{" "}
+                {isApprovedCancel ? "It is already approved, so an approver must agree. Until then it stays approved." : "This action cannot be undone."}
               </p>
             </div>
+            {isApprovedCancel && (
+              <div className="space-y-1.5">
+                <Label htmlFor="cancelReason">Why do you need to cancel? <span className="text-destructive">*</span></Label>
+                <Textarea id="cancelReason" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+              </div>
+            )}
             <div className="flex gap-2 pt-2">
-              <Button variant="destructive" onClick={handleCancel} disabled={cancelling} className="flex-1">
-                {cancelling ? "Cancelling…" : "Yes, Cancel Leave"}
+              <Button variant="destructive" onClick={handleCancel} disabled={cancelling || (isApprovedCancel && cancelReason.trim().length < 5)} className="flex-1">
+                {cancelling ? "Sending…" : isApprovedCancel ? "Send for approval" : "Yes, Cancel Leave"}
               </Button>
               <Button variant="outline" onClick={() => setCancelTarget(null)} disabled={cancelling}>
                 Keep

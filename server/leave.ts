@@ -1657,34 +1657,18 @@ export async function rejectLeave(appId: string, reason: string): Promise<void> 
   });
 }
 
+// Withdraws a PENDING application. Approved leave is not cancelled here: that goes
+// through requestLeaveCancellation and an approver.
 export async function cancelLeave(appId: string, reason?: string): Promise<void> {
   const { orgId, userId } = await requireAccess("leave:apply");
-  const app = await db
-    .select()
-    .from(leaveApplication)
-    .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
-    .limit(1);
-  if (!app[0]) throw new Error("Application not found");
+  const app = await findApplication(orgId, appId);
   const perms = await getUserPermissions(userId, orgId);
-  const canApprove = hasAccess(perms, "leave:approve");
-  if (app[0].userId !== userId && !canApprove)
+  if (app.userId !== userId && !hasAccess(perms, "leave:approve"))
     throw new Error("You can only cancel your own applications");
-  if (app[0].status === "CANCELLED") throw new Error("Application is already cancelled");
+  if (app.status !== "PENDING")
+    throw new Error(app.status === "APPROVED" ? "This leave is already approved — request its cancellation instead" : "Only pending applications can be cancelled");
 
-  const totalDays = parseFloat(app[0].totalDays);
-  const year = new Date(app[0].startDate).getFullYear();
-  const ent = await db
-    .select()
-    .from(leaveEntitlement)
-    .where(
-      and(
-        eq(leaveEntitlement.organizationId, orgId),
-        eq(leaveEntitlement.userId, app[0].userId),
-        eq(leaveEntitlement.leaveTypeId, app[0].leaveTypeId),
-        eq(leaveEntitlement.year, year),
-      ),
-    )
-    .limit(1);
+  const ent = await findEntitlementOf(app);
 
   // neon-http driver has no transaction support — update sequentially.
   await db
@@ -1698,18 +1682,167 @@ export async function cancelLeave(appId: string, reason?: string): Promise<void>
     })
     .where(eq(leaveApplication.id, appId));
 
-  if (ent[0]) {
-    const update: Record<string, string | Date> = { updatedAt: new Date() };
-    if (app[0].status === "PENDING") {
-      update.pendingDays = Math.max(0, parseFloat(ent[0].pendingDays) - totalDays).toFixed(2);
-    } else if (app[0].status === "APPROVED") {
-      update.usedDays = Math.max(0, parseFloat(ent[0].usedDays) - totalDays).toFixed(2);
-    }
+  if (ent) {
     await db
       .update(leaveEntitlement)
-      .set(update)
-      .where(eq(leaveEntitlement.id, ent[0].id));
+      .set({ pendingDays: Math.max(0, parseFloat(ent.pendingDays) - parseFloat(app.totalDays)).toFixed(2), updatedAt: new Date() })
+      .where(eq(leaveEntitlement.id, ent.id));
   }
+}
+
+async function findApplication(orgId: string, appId: string): Promise<LeaveApplicationRow> {
+  const [app] = await db
+    .select()
+    .from(leaveApplication)
+    .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
+    .limit(1);
+  if (!app) throw new Error("Application not found");
+  return app;
+}
+
+async function findEntitlementOf(app: LeaveApplicationRow): Promise<LeaveEntitlementRow | undefined> {
+  const [ent] = await db
+    .select()
+    .from(leaveEntitlement)
+    .where(
+      and(
+        eq(leaveEntitlement.organizationId, app.organizationId),
+        eq(leaveEntitlement.userId, app.userId),
+        eq(leaveEntitlement.leaveTypeId, app.leaveTypeId),
+        eq(leaveEntitlement.year, new Date(app.startDate).getFullYear()),
+      ),
+    )
+    .limit(1);
+  return ent;
+}
+
+/* =========================
+   CANCELLING APPROVED LEAVE (request → approver)
+========================= */
+
+export type LeaveActionResult = { ok: true } | { ok: false; title: string };
+
+// Errors are returned, not thrown: a thrown server-action message is hidden in production
+async function actionResult(run: () => Promise<void>): Promise<LeaveActionResult> {
+  try {
+    await run();
+    revalidatePath("/dashboard/human-resources/leave");
+    revalidatePath("/dashboard/human-resources/leave/approvals");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, title: e instanceof Error ? e.message : "Something went wrong" };
+  }
+}
+
+const spanOf = (a: LeaveApplicationRow) => `${a.startDate}${a.startDate !== a.endDate ? ` to ${a.endDate}` : ""}`;
+
+export async function requestLeaveCancellation(appId: string, reason: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId, userName } = await requireAccess("leave:apply");
+    if (reason.trim().length < 5) throw new Error("Give the reason for cancelling this leave");
+    const app = await findApplication(orgId, appId);
+    if (app.userId !== userId) throw new Error("You can only cancel your own leave");
+    if (app.status !== "APPROVED") throw new Error("Only approved leave needs a cancellation request");
+    if (app.cancelRequestStatus === "PENDING") throw new Error("A cancellation request is already waiting for approval");
+
+    await db
+      .update(leaveApplication)
+      .set({
+        cancelRequestStatus: "PENDING", cancelRequestedAt: new Date(), cancelReason: reason.trim(),
+        cancelReviewedBy: null, cancelReviewedAt: null, cancelReviewComment: null, updatedAt: new Date(),
+      })
+      .where(eq(leaveApplication.id, appId));
+
+    await notifyUsersWithPermission(orgId, "leave:approve", {
+      type: "leave:cancel-requested",
+      title: `Leave cancellation request: ${app.leaveTypeName}`,
+      body: `${userName} asks to cancel ${app.leaveTypeName} (${app.applicationNo}) ${spanOf(app)}. Reason: ${reason.trim()}`,
+      link: `/dashboard/human-resources/leave/approvals`,
+    });
+  });
+}
+
+export async function withdrawLeaveCancellation(appId: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:apply");
+    const app = await findApplication(orgId, appId);
+    if (app.userId !== userId) throw new Error("You can only withdraw your own request");
+    if (app.cancelRequestStatus !== "PENDING") throw new Error("There is no cancellation request to withdraw");
+    await db
+      .update(leaveApplication)
+      .set({ cancelRequestStatus: null, cancelRequestedAt: null, cancelReason: null, updatedAt: new Date() })
+      .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.cancelRequestStatus, "PENDING")));
+  });
+}
+
+export async function approveLeaveCancellation(appId: string, comment?: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:approve");
+    const app = await findApplication(orgId, appId);
+    if (app.status !== "APPROVED" || app.cancelRequestStatus !== "PENDING") throw new Error("This cancellation request is no longer pending");
+    await assertSelfActionAllowed(orgId, "leave:approve", app.userId, userId, "approve");
+    const ent = await findEntitlementOf(app);
+    const now = new Date();
+
+    // Only the call that flips the request gives the days back
+    const done = await db
+      .update(leaveApplication)
+      .set({
+        status: "CANCELLED", cancelRequestStatus: "APPROVED", cancelledBy: app.userId, cancelledAt: now,
+        cancelReviewedBy: userId, cancelReviewedAt: now, cancelReviewComment: comment?.trim() || null, updatedAt: now,
+      })
+      .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.cancelRequestStatus, "PENDING")))
+      .returning({ id: leaveApplication.id });
+    if (done.length === 0) throw new Error("This cancellation request is no longer pending");
+
+    if (ent) {
+      await db
+        .update(leaveEntitlement)
+        .set({ usedDays: Math.max(0, parseFloat(ent.usedDays) - parseFloat(app.totalDays)).toFixed(2), updatedAt: now })
+        .where(eq(leaveEntitlement.id, ent.id));
+    }
+
+    await notifyUser(orgId, app.userId, {
+      type: "leave:cancelled",
+      title: `Leave cancelled: ${app.leaveTypeName}`,
+      body: `Your cancellation of ${app.leaveTypeName} ${spanOf(app)} was approved; the days are back in your balance.${comment?.trim() ? ` Comment: ${comment.trim()}` : ""}`,
+      link: `/dashboard/human-resources/leave`,
+    });
+  });
+}
+
+export async function rejectLeaveCancellation(appId: string, reason: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:approve");
+    if (!reason.trim()) throw new Error("Rejection reason is required");
+    const app = await findApplication(orgId, appId);
+    if (app.cancelRequestStatus !== "PENDING") throw new Error("This cancellation request is no longer pending");
+    await assertSelfActionAllowed(orgId, "leave:approve", app.userId, userId, "reject");
+    await db
+      .update(leaveApplication)
+      .set({ cancelRequestStatus: "REJECTED", cancelReviewedBy: userId, cancelReviewedAt: new Date(), cancelReviewComment: reason.trim(), updatedAt: new Date() })
+      .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.cancelRequestStatus, "PENDING")));
+
+    await notifyUser(orgId, app.userId, {
+      type: "leave:cancel-rejected",
+      title: `Leave cancellation rejected: ${app.leaveTypeName}`,
+      body: `Your ${app.leaveTypeName} ${spanOf(app)} stays approved. Reason: ${reason.trim()}`,
+      link: `/dashboard/human-resources/leave`,
+    });
+  });
+}
+
+export type LeaveCancellationRequest = LeaveApplicationRow & { applicantName: string | null };
+
+export async function getPendingLeaveCancellations(): Promise<LeaveCancellationRequest[]> {
+  const { orgId } = await requireAccess("leave:approve");
+  const rows = await db
+    .select({ app: leaveApplication, applicantName: user.name })
+    .from(leaveApplication)
+    .leftJoin(user, eq(leaveApplication.userId, user.id))
+    .where(and(eq(leaveApplication.organizationId, orgId), eq(leaveApplication.status, "APPROVED"), eq(leaveApplication.cancelRequestStatus, "PENDING")))
+    .orderBy(asc(leaveApplication.startDate));
+  return rows.map((r) => ({ ...r.app, applicantName: r.applicantName ?? null }));
 }
 
 /* =========================

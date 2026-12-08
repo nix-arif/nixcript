@@ -4659,6 +4659,13 @@ export const leaveApplication = pgTable(
     cancelledBy: text("cancelled_by").references(() => user.id),
     cancelledAt: timestamp("cancelled_at"),
     cancelReason: text("cancel_reason"),
+    // Cancelling APPROVED leave needs an approver: the leave stays APPROVED (days still counted)
+    // while the request is "PENDING"; then "APPROVED" (status becomes CANCELLED) or "REJECTED".
+    cancelRequestStatus: text("cancel_request_status"),
+    cancelRequestedAt: timestamp("cancel_requested_at"),
+    cancelReviewedBy: text("cancel_reviewed_by").references(() => user.id),
+    cancelReviewedAt: timestamp("cancel_reviewed_at"),
+    cancelReviewComment: text("cancel_review_comment"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   },

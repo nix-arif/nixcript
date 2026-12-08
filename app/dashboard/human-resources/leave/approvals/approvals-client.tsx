@@ -21,7 +21,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { LeaveApplicationWithDetails, LeaveCreditRequestWithDetails } from "@/server/leave";
+import { CancellationRequests } from "./cancellation-requests";
+import type { LeaveApplicationWithDetails, LeaveCancellationRequest, LeaveCreditRequestWithDetails } from "@/server/leave";
 import {
   approveLeave, rejectLeave,
   approveReplacementCredit, rejectReplacementCredit,
@@ -56,10 +57,11 @@ function calcHoursWorked(timeFrom: string, timeUntil: string): number {
 interface Props {
   applications: LeaveApplicationWithDetails[];
   creditRequests: LeaveCreditRequestWithDetails[];
+  cancellations: LeaveCancellationRequest[];
   permissions: string[];
 }
 
-export function ApprovalsClient({ applications, creditRequests, permissions }: Props) {
+export function ApprovalsClient({ applications, creditRequests, cancellations, permissions }: Props) {
   const router = useRouter();
   const [, startTransition] = useTransition();
 
@@ -314,6 +316,8 @@ export function ApprovalsClient({ applications, creditRequests, permissions }: P
           </Table>
         </div>
       )}
+
+      <CancellationRequests requests={cancellations} />
 
       {/* Replacement Credit Requests */}
       <div className="flex flex-col gap-3">

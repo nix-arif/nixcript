@@ -52,6 +52,8 @@ export async function getMyApprovalTasks(): Promise<MyTask[]> {
 
   add("leave:approve", { key: "leave", title: "Leave applications to approve", role: "Approver", href: "/dashboard/human-resources/leave/approvals",
     run: async () => tally(leaveApplication, leaveApplication.createdAt, and(eq(leaveApplication.organizationId, orgId), eq(leaveApplication.status, "PENDING"), await notMine("leave:approve", leaveApplication.userId))) });
+  add("leave:approve", { key: "leave-cancel", title: "Leave cancellations to approve", role: "Approver", href: "/dashboard/human-resources/leave/approvals",
+    run: async () => tally(leaveApplication, leaveApplication.cancelRequestedAt, and(eq(leaveApplication.organizationId, orgId), eq(leaveApplication.status, "APPROVED"), eq(leaveApplication.cancelRequestStatus, "PENDING"), await notMine("leave:approve", leaveApplication.userId))) });
   add("leave:approve", { key: "leave-credit", title: "Replacement leave credits to approve", role: "Approver", href: "/dashboard/human-resources/leave/approvals",
     run: async () => tally(leaveCreditRequest, leaveCreditRequest.createdAt, and(eq(leaveCreditRequest.organizationId, orgId), eq(leaveCreditRequest.status, "PENDING"), await notMine("leave:approve", leaveCreditRequest.userId))) });
   add("claim:check", { key: "claim-check", title: "Claims to check", role: "Checker", href: "/dashboard/human-resources/claim/checker",
