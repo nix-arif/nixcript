@@ -319,6 +319,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply", "claim:approve",
       "leave:read:own", "leave:apply", "leave:read:all", "leave:summary",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "quotation:read", "quotation:create", "quotation:update",
@@ -341,6 +342,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -362,6 +364,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "quotation:read", "quotation:create", "quotation:update",
@@ -379,6 +382,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -402,6 +406,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "invoice:read", "invoice:create",
@@ -417,6 +422,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -432,6 +438,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "travel:read:own", "travel:apply", "travel:approve", "travel:manage", "travel:read:all",
       "allowance:read:own", "allowance:read:all", "allowance:manage",
       "public-holiday:read", "public-holiday:create", "public-holiday:update", "public-holiday:delete",
+      "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "member:read",
@@ -442,6 +449,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
       "allowance:read:own",
+      "public-holiday:read", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -461,6 +469,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "product:read",
@@ -475,6 +484,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -501,6 +511,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "delivery-order:read", "delivery-order:create", "delivery-order:update", "delivery-order:internal-copy",
@@ -523,6 +534,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -539,6 +551,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "customer:read",
@@ -551,6 +564,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 
@@ -569,6 +583,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
     member: [
       "quotation:read",
@@ -582,6 +597,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
       "claim:read:own", "claim:apply",
       "leave:read:own", "leave:apply",
       "travel:read:own", "travel:apply",
+      "public-holiday:read", "allowance:read:own", "sponsorship:read:own", "review:read:own",
     ],
   },
 };
