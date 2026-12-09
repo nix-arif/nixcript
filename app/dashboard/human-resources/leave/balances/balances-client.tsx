@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import type { MyLeaveBalance, LeaveTypeRow, NoticePeriodPolicyRow } from "@/server/leave";
+import { errorText, must } from "../action-error";
 import { getMemberLeaveBalances, setOpeningBalance, setOpeningUsedDays } from "@/server/leave";
 import type { OrgMember } from "@/server/members";
 import { computeLastWorkingDay, computeLastWorkingDayAfterLeaveDeduction } from "@/lib/notice-period";
@@ -71,7 +72,7 @@ export function LeaveBalancesClient({ members, leaveTypes, noticePolicies }: Pro
       setDraftValues(Object.fromEntries(rows.map((r) => [r.leaveTypeId, r.openingBalance])));
       setDraftUsedValues(Object.fromEntries(rows.map((r) => [r.leaveTypeId, r.openingUsedDays])));
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to load balances");
+      toast.error(errorText(err, "Couldn't load balances"));
     } finally {
       setLoading(false);
     }
@@ -96,11 +97,11 @@ export function LeaveBalancesClient({ members, leaveTypes, noticePolicies }: Pro
     setSavingTypeId(leaveTypeId);
     try {
       const year = new Date().getFullYear();
-      await setOpeningBalance(selectedUserId, leaveTypeId, year, days);
+      await must(setOpeningBalance(selectedUserId, leaveTypeId, year, days));
       toast.success("Opening balance saved");
       await refreshBalances();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to save opening balance");
+      toast.error(errorText(err, "Couldn't save opening balance"));
     } finally {
       setSavingTypeId(null);
     }
@@ -117,11 +118,11 @@ export function LeaveBalancesClient({ members, leaveTypes, noticePolicies }: Pro
     setSavingUsedTypeId(leaveTypeId);
     try {
       const year = new Date().getFullYear();
-      await setOpeningUsedDays(selectedUserId, leaveTypeId, year, days);
+      await must(setOpeningUsedDays(selectedUserId, leaveTypeId, year, days));
       toast.success("Opening days taken saved");
       await refreshBalances();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to save opening days taken");
+      toast.error(errorText(err, "Couldn't save opening days taken"));
     } finally {
       setSavingUsedTypeId(null);
     }

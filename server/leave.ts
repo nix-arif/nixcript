@@ -19,6 +19,7 @@ import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { assertSelfActionAllowed } from "@/lib/approvals/guard";
 import { lapsedDays, unusedGrants, type Taking } from "@/lib/leave/balance";
+import { UserError, userMessage } from "@/lib/user-error";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { nanoid } from "nanoid";
 import { eq, and, desc, asc, inArray, sql, ne, isNull, isNotNull, gte, lte } from "drizzle-orm";
@@ -106,16 +107,16 @@ export type ApplyLeaveInput = {
 
 async function getSession() {
   const session = await getCachedSession();
-  if (!session) throw new Error("You must be signed in to continue");
+  if (!session) throw new UserError("You must be signed in to continue");
   const orgId = session.session.activeOrganizationId;
-  if (!orgId) throw new Error("No active organization");
+  if (!orgId) throw new UserError("No active organization");
   return { session, orgId, userId: session.user.id, userName: session.user.name };
 }
 
 async function requireAccess(permission: string) {
   const { session, orgId, userId, userName } = await getSession();
   const perms = await getUserPermissions(userId, orgId);
-  if (!hasAccess(perms, permission)) throw new Error("You don't have permission to do this");
+  if (!hasAccess(perms, permission)) throw new UserError("You don't have permission to do this");
   return { session, orgId, userId, userName };
 }
 
@@ -492,35 +493,39 @@ export async function createLeaveType(data: {
   creditExpiryDays?: number;
   description?: string;
   sortOrder?: number;
-}): Promise<LeaveTypeRow> {
-  const { orgId } = await requireAccess("leave:manage");
-  const row = {
-    id: nanoid(),
-    organizationId: orgId,
-    name: data.name.trim(),
-    code: data.code.trim().toUpperCase(),
-    isPaid: data.isPaid,
-    isActive: true,
-    requiresDocument: data.requiresDocument,
-    allowHalfDay: data.allowHalfDay,
-    maxDaysPerApplication: data.maxDaysPerApplication ?? null,
-    carryForwardEnabled: data.carryForwardEnabled,
-    maxCarryForward: data.maxCarryForward ?? null,
-    carryForwardExpiryMonths: data.carryForwardExpiryMonths ?? null,
-    emergencyThresholdDays: data.emergencyThresholdDays ?? null,
-    allowDuringProbation: data.allowDuringProbation ?? true,
-    blockedDuringNotice: data.blockedDuringNotice ?? false,
-    isCreditBased: data.isCreditBased ?? false,
-    entitlementRules: data.entitlementRules,
-    creditHourRules: data.creditHourRules ?? [],
-    creditExpiryDays: data.creditExpiryDays ?? null,
-    sortOrder: data.sortOrder ?? 0,
-    description: data.description?.trim() ?? null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  await db.insert(leaveType).values(row);
-  return row;
+}): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    const row = {
+      id: nanoid(),
+      organizationId: orgId,
+      name: data.name.trim(),
+      code: data.code.trim().toUpperCase(),
+      isPaid: data.isPaid,
+      isActive: true,
+      requiresDocument: data.requiresDocument,
+      allowHalfDay: data.allowHalfDay,
+      maxDaysPerApplication: data.maxDaysPerApplication ?? null,
+      carryForwardEnabled: data.carryForwardEnabled,
+      maxCarryForward: data.maxCarryForward ?? null,
+      carryForwardExpiryMonths: data.carryForwardExpiryMonths ?? null,
+      emergencyThresholdDays: data.emergencyThresholdDays ?? null,
+      allowDuringProbation: data.allowDuringProbation ?? true,
+      blockedDuringNotice: data.blockedDuringNotice ?? false,
+      isCreditBased: data.isCreditBased ?? false,
+      entitlementRules: data.entitlementRules,
+      creditHourRules: data.creditHourRules ?? [],
+      creditExpiryDays: data.creditExpiryDays ?? null,
+      sortOrder: data.sortOrder ?? 0,
+      description: data.description?.trim() ?? null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const [taken] = await db.select({ id: leaveType.id }).from(leaveType)
+      .where(and(eq(leaveType.organizationId, orgId), eq(leaveType.code, row.code))).limit(1);
+    if (taken) throw new UserError(`A leave type with the code ${row.code} already exists`);
+    await db.insert(leaveType).values(row);
+  });
 }
 
 export async function updateLeaveType(
@@ -545,196 +550,205 @@ export async function updateLeaveType(
     isActive: boolean;
     sortOrder: number;
   }>,
-): Promise<void> {
-  const { orgId } = await requireAccess("leave:manage");
-  await db
-    .update(leaveType)
-    .set({ ...data, updatedAt: new Date() })
-    .where(and(eq(leaveType.id, id), eq(leaveType.organizationId, orgId)));
+): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    await db
+      .update(leaveType)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(leaveType.id, id), eq(leaveType.organizationId, orgId)));
+  });
 }
 
-export async function deleteLeaveType(id: string): Promise<void> {
-  const { orgId } = await requireAccess("leave:manage");
-  const used = await db
-    .select({ id: leaveApplication.id })
-    .from(leaveApplication)
-    .where(and(eq(leaveApplication.leaveTypeId, id), eq(leaveApplication.organizationId, orgId)))
-    .limit(1);
-  if (used.length > 0)
-    throw new Error("Leave type is used in applications. Deactivate it instead.");
-  await db
-    .delete(leaveType)
-    .where(and(eq(leaveType.id, id), eq(leaveType.organizationId, orgId)));
+export async function deleteLeaveType(id: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    const used = await db
+      .select({ id: leaveApplication.id })
+      .from(leaveApplication)
+      .where(and(eq(leaveApplication.leaveTypeId, id), eq(leaveApplication.organizationId, orgId)))
+      .limit(1);
+    if (used.length > 0)
+      throw new UserError("Leave type is used in applications. Deactivate it instead.");
+    const [credited] = await db.select({ id: leaveCreditRequest.id }).from(leaveCreditRequest)
+      .where(and(eq(leaveCreditRequest.leaveTypeId, id), eq(leaveCreditRequest.organizationId, orgId))).limit(1);
+    if (credited) throw new UserError("Leave type is used in replacement credit requests. Deactivate it instead.");
+    await db
+      .delete(leaveType)
+      .where(and(eq(leaveType.id, id), eq(leaveType.organizationId, orgId)));
+  });
 }
 
-export async function seedDefaultLeaveTypes(): Promise<void> {
-  const { orgId } = await requireAccess("leave:manage");
-  const existing = await db
-    .select({ id: leaveType.id })
-    .from(leaveType)
-    .where(eq(leaveType.organizationId, orgId))
-    .limit(1);
-  if (existing.length > 0)
-    throw new Error("Leave types already exist. Delete existing ones to re-seed.");
+export async function seedDefaultLeaveTypes(): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    const existing = await db
+      .select({ id: leaveType.id })
+      .from(leaveType)
+      .where(eq(leaveType.organizationId, orgId))
+      .limit(1);
+    if (existing.length > 0)
+      throw new UserError("Leave types already exist. Delete existing ones to re-seed.");
 
-  const defaults = [
-    {
-      name: "Annual Leave",
-      code: "AL",
-      isPaid: true,
-      requiresDocument: false,
-      allowHalfDay: true,
-      carryForwardEnabled: true,
-      maxCarryForward: 8,
-      // Applications giving 2 days' notice or less (i.e. applied for the
-      // leave's own start date within 2 days) are auto-labeled Emergency
-      // Leave — still drawn from this same Annual Leave balance, not a
-      // separate pool. Adjust per org via Leave Types settings.
-      emergencyThresholdDays: 2,
-      // Common Malaysian SME practice: new hires accrue Annual Leave from
-      // day one, but can't actually apply for it until confirmed permanent;
-      // it's also the type most commonly restricted during a resignation
-      // notice period. Other types below are left unaffected (defaults).
-      allowDuringProbation: false,
-      blockedDuringNotice: true,
-      sortOrder: 1,
-      description: "Paid annual leave per Employment Act 1955",
-      entitlementRules: [
-        { minYears: 0, maxYears: 2, days: 8 },
-        { minYears: 2, maxYears: 5, days: 12 },
-        { minYears: 5, maxYears: null, days: 16 },
-      ],
-    },
-    {
-      name: "Medical/Sick Leave",
-      code: "ML",
-      isPaid: true,
-      requiresDocument: true,
-      allowHalfDay: false,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      sortOrder: 2,
-      description: "Sick leave per Employment Act 1955. MC required.",
-      entitlementRules: [
-        { minYears: 0, maxYears: 2, days: 14 },
-        { minYears: 2, maxYears: 5, days: 18 },
-        { minYears: 5, maxYears: null, days: 22 },
-      ],
-    },
-    {
-      name: "Hospitalisation Leave",
-      code: "HL",
-      isPaid: true,
-      requiresDocument: true,
-      allowHalfDay: false,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      sortOrder: 3,
-      description: "Hospitalisation leave — total including ML capped at 60 days.",
-      entitlementRules: [{ minYears: 0, maxYears: null, days: 60 }],
-    },
-    {
-      name: "Maternity Leave",
-      code: "MAT",
-      isPaid: true,
-      requiresDocument: true,
-      allowHalfDay: false,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      sortOrder: 4,
-      description: "98 days paid maternity leave per Employment Act 1955 (2022 amendment).",
-      entitlementRules: [{ minYears: 0, maxYears: null, days: 98 }],
-    },
-    {
-      name: "Paternity Leave",
-      code: "PAT",
-      isPaid: true,
-      requiresDocument: true,
-      allowHalfDay: false,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      sortOrder: 5,
-      description: "7 days paid paternity leave per Employment Act 1955 (2022 amendment).",
-      entitlementRules: [{ minYears: 0, maxYears: null, days: 7 }],
-    },
-    {
-      name: "Bereavement Leave",
-      code: "BER",
-      isPaid: true,
-      requiresDocument: false,
-      allowHalfDay: false,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      maxDaysPerApplication: 3,
-      sortOrder: 6,
-      description: "3 days paid compassionate/bereavement leave per incident.",
-      entitlementRules: [{ minYears: 0, maxYears: null, days: 3 }],
-    },
-    {
-      name: "Replacement Leave",
-      code: "REPL",
-      isPaid: true,
-      requiresDocument: false,
-      allowHalfDay: true,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      // No application-level cap — a credit request can span a date range,
-      // and each date's own contribution is already bounded by the hour
-      // tiers below.
-      isCreditBased: true,
-      sortOrder: 7,
-      description: "A day off in exchange for working an off-day or public holiday. Request credit via 'Request Replacement Credit'; once approved, apply for it here like any other leave.",
-      // Starts at 0 — balance only grows as leaveCreditRequest rows get
-      // approved (leaveEntitlement.earnedDays), not from a tenure tier.
-      entitlementRules: [{ minYears: 0, maxYears: null, days: 0 }],
-      // Starter thresholds matching common practice: under 4h worked earns
-      // nothing, 4-8h counts as half a day, a full 8h+ shift earns a full day.
-      creditHourRules: [
-        { minHours: 0, maxHours: 4, days: 0 },
-        { minHours: 4, maxHours: 8, days: 0.5 },
-        { minHours: 8, maxHours: null, days: 1 },
-      ],
-    },
-    {
-      name: "Unpaid Leave",
-      code: "UPL",
-      isPaid: false,
-      requiresDocument: false,
-      allowHalfDay: false,
-      carryForwardEnabled: false,
-      maxCarryForward: null,
-      sortOrder: 8,
-      description: "Unpaid leave at employer discretion.",
-      entitlementRules: [{ minYears: 0, maxYears: null, days: 999 }],
-    },
-  ];
+    const defaults = [
+      {
+        name: "Annual Leave",
+        code: "AL",
+        isPaid: true,
+        requiresDocument: false,
+        allowHalfDay: true,
+        carryForwardEnabled: true,
+        maxCarryForward: 8,
+        // Applications giving 2 days' notice or less (i.e. applied for the
+        // leave's own start date within 2 days) are auto-labeled Emergency
+        // Leave — still drawn from this same Annual Leave balance, not a
+        // separate pool. Adjust per org via Leave Types settings.
+        emergencyThresholdDays: 2,
+        // Common Malaysian SME practice: new hires accrue Annual Leave from
+        // day one, but can't actually apply for it until confirmed permanent;
+        // it's also the type most commonly restricted during a resignation
+        // notice period. Other types below are left unaffected (defaults).
+        allowDuringProbation: false,
+        blockedDuringNotice: true,
+        sortOrder: 1,
+        description: "Paid annual leave per Employment Act 1955",
+        entitlementRules: [
+          { minYears: 0, maxYears: 2, days: 8 },
+          { minYears: 2, maxYears: 5, days: 12 },
+          { minYears: 5, maxYears: null, days: 16 },
+        ],
+      },
+      {
+        name: "Medical/Sick Leave",
+        code: "ML",
+        isPaid: true,
+        requiresDocument: true,
+        allowHalfDay: false,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        sortOrder: 2,
+        description: "Sick leave per Employment Act 1955. MC required.",
+        entitlementRules: [
+          { minYears: 0, maxYears: 2, days: 14 },
+          { minYears: 2, maxYears: 5, days: 18 },
+          { minYears: 5, maxYears: null, days: 22 },
+        ],
+      },
+      {
+        name: "Hospitalisation Leave",
+        code: "HL",
+        isPaid: true,
+        requiresDocument: true,
+        allowHalfDay: false,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        sortOrder: 3,
+        description: "Hospitalisation leave — total including ML capped at 60 days.",
+        entitlementRules: [{ minYears: 0, maxYears: null, days: 60 }],
+      },
+      {
+        name: "Maternity Leave",
+        code: "MAT",
+        isPaid: true,
+        requiresDocument: true,
+        allowHalfDay: false,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        sortOrder: 4,
+        description: "98 days paid maternity leave per Employment Act 1955 (2022 amendment).",
+        entitlementRules: [{ minYears: 0, maxYears: null, days: 98 }],
+      },
+      {
+        name: "Paternity Leave",
+        code: "PAT",
+        isPaid: true,
+        requiresDocument: true,
+        allowHalfDay: false,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        sortOrder: 5,
+        description: "7 days paid paternity leave per Employment Act 1955 (2022 amendment).",
+        entitlementRules: [{ minYears: 0, maxYears: null, days: 7 }],
+      },
+      {
+        name: "Bereavement Leave",
+        code: "BER",
+        isPaid: true,
+        requiresDocument: false,
+        allowHalfDay: false,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        maxDaysPerApplication: 3,
+        sortOrder: 6,
+        description: "3 days paid compassionate/bereavement leave per incident.",
+        entitlementRules: [{ minYears: 0, maxYears: null, days: 3 }],
+      },
+      {
+        name: "Replacement Leave",
+        code: "REPL",
+        isPaid: true,
+        requiresDocument: false,
+        allowHalfDay: true,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        // No application-level cap — a credit request can span a date range,
+        // and each date's own contribution is already bounded by the hour
+        // tiers below.
+        isCreditBased: true,
+        sortOrder: 7,
+        description: "A day off in exchange for working an off-day or public holiday. Request credit via 'Request Replacement Credit'; once approved, apply for it here like any other leave.",
+        // Starts at 0 — balance only grows as leaveCreditRequest rows get
+        // approved (leaveEntitlement.earnedDays), not from a tenure tier.
+        entitlementRules: [{ minYears: 0, maxYears: null, days: 0 }],
+        // Starter thresholds matching common practice: under 4h worked earns
+        // nothing, 4-8h counts as half a day, a full 8h+ shift earns a full day.
+        creditHourRules: [
+          { minHours: 0, maxHours: 4, days: 0 },
+          { minHours: 4, maxHours: 8, days: 0.5 },
+          { minHours: 8, maxHours: null, days: 1 },
+        ],
+      },
+      {
+        name: "Unpaid Leave",
+        code: "UPL",
+        isPaid: false,
+        requiresDocument: false,
+        allowHalfDay: false,
+        carryForwardEnabled: false,
+        maxCarryForward: null,
+        sortOrder: 8,
+        description: "Unpaid leave at employer discretion.",
+        entitlementRules: [{ minYears: 0, maxYears: null, days: 999 }],
+      },
+    ];
 
-  const rows = defaults.map((d) => ({
-    id: nanoid(),
-    organizationId: orgId,
-    name: d.name,
-    code: d.code,
-    isPaid: d.isPaid,
-    isActive: true,
-    requiresDocument: d.requiresDocument,
-    allowHalfDay: d.allowHalfDay,
-    maxDaysPerApplication: (d as { maxDaysPerApplication?: number }).maxDaysPerApplication ?? null,
-    carryForwardEnabled: d.carryForwardEnabled,
-    maxCarryForward: d.maxCarryForward ?? null,
-    carryForwardExpiryMonths: (d as { carryForwardExpiryMonths?: number }).carryForwardExpiryMonths ?? null,
-    emergencyThresholdDays: (d as { emergencyThresholdDays?: number }).emergencyThresholdDays ?? null,
-    allowDuringProbation: (d as { allowDuringProbation?: boolean }).allowDuringProbation ?? true,
-    blockedDuringNotice: (d as { blockedDuringNotice?: boolean }).blockedDuringNotice ?? false,
-    isCreditBased: (d as { isCreditBased?: boolean }).isCreditBased ?? false,
-    entitlementRules: d.entitlementRules,
-    creditHourRules: (d as { creditHourRules?: Array<{ minHours: number; maxHours: number | null; days: number }> }).creditHourRules ?? [],
-    creditExpiryDays: (d as { creditExpiryDays?: number }).creditExpiryDays ?? null,
-    sortOrder: d.sortOrder,
-    description: d.description,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  }));
-  await db.insert(leaveType).values(rows);
+    const rows = defaults.map((d) => ({
+      id: nanoid(),
+      organizationId: orgId,
+      name: d.name,
+      code: d.code,
+      isPaid: d.isPaid,
+      isActive: true,
+      requiresDocument: d.requiresDocument,
+      allowHalfDay: d.allowHalfDay,
+      maxDaysPerApplication: (d as { maxDaysPerApplication?: number }).maxDaysPerApplication ?? null,
+      carryForwardEnabled: d.carryForwardEnabled,
+      maxCarryForward: d.maxCarryForward ?? null,
+      carryForwardExpiryMonths: (d as { carryForwardExpiryMonths?: number }).carryForwardExpiryMonths ?? null,
+      emergencyThresholdDays: (d as { emergencyThresholdDays?: number }).emergencyThresholdDays ?? null,
+      allowDuringProbation: (d as { allowDuringProbation?: boolean }).allowDuringProbation ?? true,
+      blockedDuringNotice: (d as { blockedDuringNotice?: boolean }).blockedDuringNotice ?? false,
+      isCreditBased: (d as { isCreditBased?: boolean }).isCreditBased ?? false,
+      entitlementRules: d.entitlementRules,
+      creditHourRules: (d as { creditHourRules?: Array<{ minHours: number; maxHours: number | null; days: number }> }).creditHourRules ?? [],
+      creditExpiryDays: (d as { creditExpiryDays?: number }).creditExpiryDays ?? null,
+      sortOrder: d.sortOrder,
+      description: d.description,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+    await db.insert(leaveType).values(rows);
+  });
 }
 
 /* =========================
@@ -962,27 +976,29 @@ export async function setOpeningBalance(
   leaveTypeId: string,
   year: number,
   days: number,
-): Promise<void> {
-  const { orgId, userId: actorId } = await requireAccess("leave:manage");
-  if (!Number.isFinite(days) || days < 0) throw new Error("Opening balance must be a non-negative number");
+): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId: actorId } = await requireAccess("leave:manage");
+    if (!Number.isFinite(days) || days < 0) throw new UserError("Opening balance must be a non-negative number");
 
-  const [type] = await db
-    .select()
-    .from(leaveType)
-    .where(and(eq(leaveType.id, leaveTypeId), eq(leaveType.organizationId, orgId)))
-    .limit(1);
-  if (!type) throw new Error("Leave type not found");
+    const [type] = await db
+      .select()
+      .from(leaveType)
+      .where(and(eq(leaveType.id, leaveTypeId), eq(leaveType.organizationId, orgId)))
+      .limit(1);
+    if (!type) throw new UserError("Leave type not found");
 
-  const ent = await ensureEntitlement(orgId, userId, type, year);
-  await db
-    .update(leaveEntitlement)
-    .set({
-      openingBalance: days.toFixed(1),
-      openingBalanceSetBy: actorId,
-      openingBalanceSetAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveEntitlement.id, ent.id));
+    const ent = await ensureEntitlement(orgId, userId, type, year);
+    await db
+      .update(leaveEntitlement)
+      .set({
+        openingBalance: days.toFixed(1),
+        openingBalanceSetBy: actorId,
+        openingBalanceSetAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveEntitlement.id, ent.id));
+  });
 }
 
 // Days already taken before this system was adopted (e.g. tracked manually
@@ -993,47 +1009,51 @@ export async function setOpeningUsedDays(
   leaveTypeId: string,
   year: number,
   days: number,
-): Promise<void> {
-  const { orgId, userId: actorId } = await requireAccess("leave:manage");
-  if (!Number.isFinite(days) || days < 0) throw new Error("Opening used days must be a non-negative number");
+): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId: actorId } = await requireAccess("leave:manage");
+    if (!Number.isFinite(days) || days < 0) throw new UserError("Opening used days must be a non-negative number");
 
-  const [type] = await db
-    .select()
-    .from(leaveType)
-    .where(and(eq(leaveType.id, leaveTypeId), eq(leaveType.organizationId, orgId)))
-    .limit(1);
-  if (!type) throw new Error("Leave type not found");
+    const [type] = await db
+      .select()
+      .from(leaveType)
+      .where(and(eq(leaveType.id, leaveTypeId), eq(leaveType.organizationId, orgId)))
+      .limit(1);
+    if (!type) throw new UserError("Leave type not found");
 
-  const ent = await ensureEntitlement(orgId, userId, type, year);
-  await db
-    .update(leaveEntitlement)
-    .set({
-      openingUsedDays: days.toFixed(1),
-      openingUsedDaysSetBy: actorId,
-      openingUsedDaysSetAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveEntitlement.id, ent.id));
+    const ent = await ensureEntitlement(orgId, userId, type, year);
+    await db
+      .update(leaveEntitlement)
+      .set({
+        openingUsedDays: days.toFixed(1),
+        openingUsedDaysSetBy: actorId,
+        openingUsedDaysSetAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveEntitlement.id, ent.id));
+  });
 }
 
 // HR-only — never exposed on the member's own profile page. Drives service-
 // years and join-year proration in ensureEntitlement(); pass null to clear
 // back to the createdAt fallback.
-export async function setMemberHireDate(userId: string, hireDate: string | null): Promise<void> {
-  const { orgId } = await requireAccess("leave:manage");
-  if (hireDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(hireDate)) {
-    throw new Error("Invalid hire date");
-  }
-  await db
-    .update(member)
-    .set({ hireDate })
-    .where(
-      and(
-        eq(member.organizationId, orgId),
-        eq(member.userId, userId),
-        isNull(member.deletedAt),
-      ),
-    );
+export async function setMemberHireDate(userId: string, hireDate: string | null): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    if (hireDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(hireDate)) {
+      throw new UserError("Invalid hire date");
+    }
+    await db
+      .update(member)
+      .set({ hireDate })
+      .where(
+        and(
+          eq(member.organizationId, orgId),
+          eq(member.userId, userId),
+          isNull(member.deletedAt),
+        ),
+      );
+  });
 }
 
 // HR-only — pairs with profile.employmentStatus ("resigned"), which HR sets
@@ -1045,21 +1065,23 @@ export async function setMemberNoticeDate(
   userId: string,
   noticeDate: string | null,
   leaveBlockedOnNotice: boolean,
-): Promise<void> {
-  const { orgId } = await requireAccess("leave:manage");
-  if (noticeDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(noticeDate)) {
-    throw new Error("Invalid notice date");
-  }
-  await db
-    .update(member)
-    .set({ noticeDate, leaveBlockedOnNotice })
-    .where(
-      and(
-        eq(member.organizationId, orgId),
-        eq(member.userId, userId),
-        isNull(member.deletedAt),
-      ),
-    );
+): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    if (noticeDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(noticeDate)) {
+      throw new UserError("Invalid notice date");
+    }
+    await db
+      .update(member)
+      .set({ noticeDate, leaveBlockedOnNotice })
+      .where(
+        and(
+          eq(member.organizationId, orgId),
+          eq(member.userId, userId),
+          isNull(member.deletedAt),
+        ),
+      );
+  });
 }
 
 /* =========================
@@ -1087,37 +1109,39 @@ export async function setNoticePeriodPolicy(
   employmentStatus: "probation" | "permanent",
   departmentRole: "member" | "manager",
   noticePeriodDays: number,
-): Promise<void> {
-  const { orgId } = await requireAccess("leave:manage");
-  if (!Number.isFinite(noticePeriodDays) || noticePeriodDays < 0) {
-    throw new Error("Enter a valid, non-negative number of days");
-  }
-  const [existing] = await db
-    .select({ id: noticePeriodPolicy.id })
-    .from(noticePeriodPolicy)
-    .where(
-      and(
-        eq(noticePeriodPolicy.organizationId, orgId),
-        eq(noticePeriodPolicy.employmentStatus, employmentStatus),
-        eq(noticePeriodPolicy.departmentRole, departmentRole),
-      ),
-    )
-    .limit(1);
+): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId } = await requireAccess("leave:manage");
+    if (!Number.isFinite(noticePeriodDays) || noticePeriodDays < 0) {
+      throw new UserError("Enter a valid, non-negative number of days");
+    }
+    const [existing] = await db
+      .select({ id: noticePeriodPolicy.id })
+      .from(noticePeriodPolicy)
+      .where(
+        and(
+          eq(noticePeriodPolicy.organizationId, orgId),
+          eq(noticePeriodPolicy.employmentStatus, employmentStatus),
+          eq(noticePeriodPolicy.departmentRole, departmentRole),
+        ),
+      )
+      .limit(1);
 
-  if (existing) {
-    await db
-      .update(noticePeriodPolicy)
-      .set({ noticePeriodDays, updatedAt: new Date() })
-      .where(eq(noticePeriodPolicy.id, existing.id));
-  } else {
-    await db.insert(noticePeriodPolicy).values({
-      id: nanoid(),
-      organizationId: orgId,
-      employmentStatus,
-      departmentRole,
-      noticePeriodDays,
-    });
-  }
+    if (existing) {
+      await db
+        .update(noticePeriodPolicy)
+        .set({ noticePeriodDays, updatedAt: new Date() })
+        .where(eq(noticePeriodPolicy.id, existing.id));
+    } else {
+      await db.insert(noticePeriodPolicy).values({
+        id: nanoid(),
+        organizationId: orgId,
+        employmentStatus,
+        departmentRole,
+        noticePeriodDays,
+      });
+    }
+  });
 }
 
 /* =========================
@@ -1379,7 +1403,7 @@ export async function applyForLeave(data: ApplyLeaveInput): Promise<LeaveSubmitR
     const id = await createLeaveApplication({ orgId, applicantId: userId, applicantName: userName, data });
     return { ok: true, id };
   } catch (e) {
-    return { ok: false, title: e instanceof Error ? e.message : "Couldn't submit the leave application" };
+    return { ok: false, title: userMessage(e) };
   }
 }
 
@@ -1440,7 +1464,7 @@ async function createLeaveApplication(p: {
     .from(leaveType)
     .where(and(eq(leaveType.id, data.leaveTypeId), eq(leaveType.organizationId, orgId)))
     .limit(1);
-  if (!type[0] || !type[0].isActive) throw new Error("Leave type not found or inactive");
+  if (!type[0] || !type[0].isActive) throw new UserError("Leave type not found or inactive");
   const lt = type[0];
 
   if (!lt.allowDuringProbation) {
@@ -1450,7 +1474,7 @@ async function createLeaveApplication(p: {
       .where(eq(profile.userId, userId))
       .limit(1);
     if (profileRow?.employmentStatus === "probation") {
-      throw new Error(`${lt.name} cannot be ${own ? "applied for" : "recorded"} while ${own ? "still" : `${who} is`} on probation`);
+      throw new UserError(`${lt.name} cannot be ${own ? "applied for" : "recorded"} while ${own ? "still" : `${who} is`} on probation`);
     }
   }
 
@@ -1461,19 +1485,19 @@ async function createLeaveApplication(p: {
       .where(and(eq(member.organizationId, orgId), eq(member.userId, userId), isNull(member.deletedAt)))
       .limit(1);
     if (memberRow?.noticeDate && memberRow.leaveBlockedOnNotice) {
-      throw new Error(`${lt.name} cannot be ${own ? "applied for during your" : `recorded during ${who}'s`} notice period`);
+      throw new UserError(`${lt.name} cannot be ${own ? "applied for during your" : `recorded during ${who}'s`} notice period`);
     }
   }
 
   if (data.isHalfDay && !lt.allowHalfDay)
-    throw new Error("This leave type does not allow half-day applications");
+    throw new UserError("This leave type does not allow half-day applications");
 
   const holidays = await holidayDatesBetween(orgId, data.startDate, data.endDate);
   const totalDays = calculateWorkingDays(data.startDate, data.endDate, data.isHalfDay, holidays);
-  if (totalDays <= 0) throw new Error("Selected dates have no working days (weekends and public holidays aren't counted)");
+  if (totalDays <= 0) throw new UserError("Selected dates have no working days (weekends and public holidays aren't counted)");
 
   if (lt.maxDaysPerApplication && totalDays > lt.maxDaysPerApplication) {
-    throw new Error(
+    throw new UserError(
       `Maximum ${lt.maxDaysPerApplication} days allowed per application for ${lt.name}`,
     );
   }
@@ -1493,14 +1517,14 @@ async function createLeaveApplication(p: {
     )
     .limit(1);
   if (overlapping.length > 0)
-    throw new Error(own ? "You have an existing leave application overlapping these dates" : `${who} already has leave overlapping these dates`);
+    throw new UserError(own ? "You have an existing leave application overlapping these dates" : `${who} already has leave overlapping these dates`);
 
   const { ent, available } = await availableFor(orgId, userId, lt, data.startDate);
   const used = parseFloat(ent.usedDays);
   const pending = parseFloat(ent.pendingDays);
 
   if (totalDays > available) {
-    throw new Error(
+    throw new UserError(
       `Insufficient ${lt.name} balance. Available: ${available.toFixed(1)} days, Requested: ${totalDays} days${own ? "" : " — record the rest as Unpaid Leave"}`,
     );
   }
@@ -1579,17 +1603,17 @@ export async function recordLeaveForMember(input: ApplyLeaveInput & { userId: st
   try {
     return { ok: true, id: await recordLeaveForMemberOrThrow(input) };
   } catch (e) {
-    return { ok: false, title: e instanceof Error ? e.message : "Couldn't record the leave" };
+    return { ok: false, title: userMessage(e) };
   }
 }
 
 async function recordLeaveForMemberOrThrow(input: ApplyLeaveInput & { userId: string }): Promise<string> {
   const { orgId, userId: actorId, userName } = await requireAccess("leave:record");
-  if (input.userId === actorId) throw new Error("You can't record leave for yourself — apply for it in My Leave");
-  if (!input.reason?.trim() || input.reason.trim().length < 5) throw new Error("Give the reason for recording this leave (e.g. MC sent by email, member did not apply)");
+  if (input.userId === actorId) throw new UserError("You can't record leave for yourself — apply for it in My Leave");
+  if (!input.reason?.trim() || input.reason.trim().length < 5) throw new UserError("Give the reason for recording this leave (e.g. MC sent by email, member did not apply)");
   const [m] = await db.select({ name: user.name }).from(member).innerJoin(user, eq(user.id, member.userId))
     .where(and(eq(member.organizationId, orgId), eq(member.userId, input.userId), isNull(member.deletedAt))).limit(1);
-  if (!m) throw new Error("That person isn't a member of this company");
+  if (!m) throw new UserError("That person isn't a member of this company");
   return createLeaveApplication({
     orgId, applicantId: input.userId, applicantName: m.name ?? "The member", data: input,
     recordedBy: { userId: actorId, name: userName ?? "HR" },
@@ -1611,154 +1635,160 @@ export async function getRecordLeaveOptions(memberId?: string) {
   return { members: members.map((x) => ({ id: x.id, name: x.name ?? x.id })), types, balances };
 }
 
-export async function approveLeave(appId: string, comment?: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("leave:approve");
-  const app = await db
-    .select()
-    .from(leaveApplication)
-    .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
-    .limit(1);
-  if (!app[0]) throw new Error("Application not found");
-  if (app[0].status !== "PENDING") throw new Error("Only pending applications can be approved");
-  await assertSelfActionAllowed(orgId, "leave:approve", app[0].userId, userId, "approve");
+export async function approveLeave(appId: string, comment?: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:approve");
+    const app = await db
+      .select()
+      .from(leaveApplication)
+      .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
+      .limit(1);
+    if (!app[0]) throw new UserError("Application not found");
+    if (app[0].status !== "PENDING") throw new UserError("Only pending applications can be approved");
+    await assertSelfActionAllowed(orgId, "leave:approve", app[0].userId, userId, "approve");
 
-  const totalDays = parseFloat(app[0].totalDays);
-  const year = new Date(app[0].startDate).getFullYear();
+    const totalDays = parseFloat(app[0].totalDays);
+    const year = new Date(app[0].startDate).getFullYear();
 
-  const ent = await db
-    .select()
-    .from(leaveEntitlement)
-    .where(
-      and(
-        eq(leaveEntitlement.organizationId, orgId),
-        eq(leaveEntitlement.userId, app[0].userId),
-        eq(leaveEntitlement.leaveTypeId, app[0].leaveTypeId),
-        eq(leaveEntitlement.year, year),
-      ),
-    )
-    .limit(1);
-  if (!ent[0]) throw new Error("Entitlement record not found");
+    const ent = await db
+      .select()
+      .from(leaveEntitlement)
+      .where(
+        and(
+          eq(leaveEntitlement.organizationId, orgId),
+          eq(leaveEntitlement.userId, app[0].userId),
+          eq(leaveEntitlement.leaveTypeId, app[0].leaveTypeId),
+          eq(leaveEntitlement.year, year),
+        ),
+      )
+      .limit(1);
+    if (!ent[0]) throw new UserError("Entitlement record not found");
 
-  // neon-http driver has no transaction support — update sequentially.
-  await db
-    .update(leaveApplication)
-    .set({
-      status: "APPROVED",
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      reviewComment: comment?.trim() ?? null,
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveApplication.id, appId));
+    // neon-http driver has no transaction support — update sequentially.
+    await db
+      .update(leaveApplication)
+      .set({
+        status: "APPROVED",
+        reviewedBy: userId,
+        reviewedAt: new Date(),
+        reviewComment: comment?.trim() ?? null,
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveApplication.id, appId));
 
-  const newUsed = parseFloat(ent[0].usedDays) + totalDays;
-  const newPending = Math.max(0, parseFloat(ent[0].pendingDays) - totalDays);
-  await db
-    .update(leaveEntitlement)
-    .set({
-      usedDays: newUsed.toFixed(2),
-      pendingDays: newPending.toFixed(2),
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveEntitlement.id, ent[0].id));
-
-  await notifyUser(orgId, app[0].userId, {
-    type: "leave:approved",
-    title: `Leave Approved: ${app[0].leaveTypeName}`,
-    body: `Your ${app[0].leaveTypeName} from ${app[0].startDate} to ${app[0].endDate} has been approved.${comment ? ` Comment: ${comment}` : ""}`,
-    link: `/dashboard/human-resources/leave`,
-  });
-}
-
-export async function rejectLeave(appId: string, reason: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("leave:approve");
-  if (!reason.trim()) throw new Error("Rejection reason is required");
-  const app = await db
-    .select()
-    .from(leaveApplication)
-    .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
-    .limit(1);
-  if (!app[0]) throw new Error("Application not found");
-  if (app[0].status !== "PENDING") throw new Error("Only pending applications can be rejected");
-  await assertSelfActionAllowed(orgId, "leave:approve", app[0].userId, userId, "reject");
-
-  const totalDays = parseFloat(app[0].totalDays);
-  const year = new Date(app[0].startDate).getFullYear();
-  const ent = await db
-    .select()
-    .from(leaveEntitlement)
-    .where(
-      and(
-        eq(leaveEntitlement.organizationId, orgId),
-        eq(leaveEntitlement.userId, app[0].userId),
-        eq(leaveEntitlement.leaveTypeId, app[0].leaveTypeId),
-        eq(leaveEntitlement.year, year),
-      ),
-    )
-    .limit(1);
-
-  // neon-http driver has no transaction support — update sequentially.
-  await db
-    .update(leaveApplication)
-    .set({
-      status: "REJECTED",
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      reviewComment: reason.trim(),
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveApplication.id, appId));
-
-  if (ent[0]) {
+    const newUsed = parseFloat(ent[0].usedDays) + totalDays;
     const newPending = Math.max(0, parseFloat(ent[0].pendingDays) - totalDays);
     await db
       .update(leaveEntitlement)
       .set({
+        usedDays: newUsed.toFixed(2),
         pendingDays: newPending.toFixed(2),
         updatedAt: new Date(),
       })
       .where(eq(leaveEntitlement.id, ent[0].id));
-  }
 
-  await notifyUser(orgId, app[0].userId, {
-    type: "leave:rejected",
-    title: `Leave Rejected: ${app[0].leaveTypeName}`,
-    body: `Your ${app[0].leaveTypeName} from ${app[0].startDate} to ${app[0].endDate} was rejected. Reason: ${reason}`,
-    link: `/dashboard/human-resources/leave`,
+    await notifyUser(orgId, app[0].userId, {
+      type: "leave:approved",
+      title: `Leave Approved: ${app[0].leaveTypeName}`,
+      body: `Your ${app[0].leaveTypeName} from ${app[0].startDate} to ${app[0].endDate} has been approved.${comment ? ` Comment: ${comment}` : ""}`,
+      link: `/dashboard/human-resources/leave`,
+    });
+  });
+}
+
+export async function rejectLeave(appId: string, reason: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:approve");
+    if (!reason.trim()) throw new UserError("Rejection reason is required");
+    const app = await db
+      .select()
+      .from(leaveApplication)
+      .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
+      .limit(1);
+    if (!app[0]) throw new UserError("Application not found");
+    if (app[0].status !== "PENDING") throw new UserError("Only pending applications can be rejected");
+    await assertSelfActionAllowed(orgId, "leave:approve", app[0].userId, userId, "reject");
+
+    const totalDays = parseFloat(app[0].totalDays);
+    const year = new Date(app[0].startDate).getFullYear();
+    const ent = await db
+      .select()
+      .from(leaveEntitlement)
+      .where(
+        and(
+          eq(leaveEntitlement.organizationId, orgId),
+          eq(leaveEntitlement.userId, app[0].userId),
+          eq(leaveEntitlement.leaveTypeId, app[0].leaveTypeId),
+          eq(leaveEntitlement.year, year),
+        ),
+      )
+      .limit(1);
+
+    // neon-http driver has no transaction support — update sequentially.
+    await db
+      .update(leaveApplication)
+      .set({
+        status: "REJECTED",
+        reviewedBy: userId,
+        reviewedAt: new Date(),
+        reviewComment: reason.trim(),
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveApplication.id, appId));
+
+    if (ent[0]) {
+      const newPending = Math.max(0, parseFloat(ent[0].pendingDays) - totalDays);
+      await db
+        .update(leaveEntitlement)
+        .set({
+          pendingDays: newPending.toFixed(2),
+          updatedAt: new Date(),
+        })
+        .where(eq(leaveEntitlement.id, ent[0].id));
+    }
+
+    await notifyUser(orgId, app[0].userId, {
+      type: "leave:rejected",
+      title: `Leave Rejected: ${app[0].leaveTypeName}`,
+      body: `Your ${app[0].leaveTypeName} from ${app[0].startDate} to ${app[0].endDate} was rejected. Reason: ${reason}`,
+      link: `/dashboard/human-resources/leave`,
+    });
   });
 }
 
 // Withdraws a PENDING application. Approved leave is not cancelled here: that goes
 // through requestLeaveCancellation and an approver.
-export async function cancelLeave(appId: string, reason?: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("leave:apply");
-  const app = await findApplication(orgId, appId);
-  const perms = await getUserPermissions(userId, orgId);
-  if (app.userId !== userId && !hasAccess(perms, "leave:approve"))
-    throw new Error("You can only cancel your own applications");
-  if (app.status !== "PENDING")
-    throw new Error(app.status === "APPROVED" ? "This leave is already approved — request its cancellation instead" : "Only pending applications can be cancelled");
+export async function cancelLeave(appId: string, reason?: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:apply");
+    const app = await findApplication(orgId, appId);
+    const perms = await getUserPermissions(userId, orgId);
+    if (app.userId !== userId && !hasAccess(perms, "leave:approve"))
+      throw new UserError("You can only cancel your own applications");
+    if (app.status !== "PENDING")
+      throw new UserError(app.status === "APPROVED" ? "This leave is already approved — request its cancellation instead" : "Only pending applications can be cancelled");
 
-  const ent = await findEntitlementOf(app);
+    const ent = await findEntitlementOf(app);
 
-  // neon-http driver has no transaction support — update sequentially.
-  await db
-    .update(leaveApplication)
-    .set({
-      status: "CANCELLED",
-      cancelledBy: userId,
-      cancelledAt: new Date(),
-      cancelReason: reason?.trim() ?? null,
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveApplication.id, appId));
-
-  if (ent) {
+    // neon-http driver has no transaction support — update sequentially.
     await db
-      .update(leaveEntitlement)
-      .set({ pendingDays: Math.max(0, parseFloat(ent.pendingDays) - parseFloat(app.totalDays)).toFixed(2), updatedAt: new Date() })
-      .where(eq(leaveEntitlement.id, ent.id));
-  }
+      .update(leaveApplication)
+      .set({
+        status: "CANCELLED",
+        cancelledBy: userId,
+        cancelledAt: new Date(),
+        cancelReason: reason?.trim() ?? null,
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveApplication.id, appId));
+
+    if (ent) {
+      await db
+        .update(leaveEntitlement)
+        .set({ pendingDays: Math.max(0, parseFloat(ent.pendingDays) - parseFloat(app.totalDays)).toFixed(2), updatedAt: new Date() })
+        .where(eq(leaveEntitlement.id, ent.id));
+    }
+  });
 }
 
 async function findApplication(orgId: string, appId: string): Promise<LeaveApplicationRow> {
@@ -1767,7 +1797,7 @@ async function findApplication(orgId: string, appId: string): Promise<LeaveAppli
     .from(leaveApplication)
     .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.organizationId, orgId)))
     .limit(1);
-  if (!app) throw new Error("Application not found");
+  if (!app) throw new UserError("Application not found");
   return app;
 }
 
@@ -1801,7 +1831,7 @@ async function actionResult(run: () => Promise<void>): Promise<LeaveActionResult
     revalidatePath("/dashboard/human-resources/leave/approvals");
     return { ok: true };
   } catch (e) {
-    return { ok: false, title: e instanceof Error ? e.message : "Something went wrong" };
+    return { ok: false, title: userMessage(e) };
   }
 }
 
@@ -1810,11 +1840,11 @@ const spanOf = (a: LeaveApplicationRow) => `${a.startDate}${a.startDate !== a.en
 export async function requestLeaveCancellation(appId: string, reason: string): Promise<LeaveActionResult> {
   return actionResult(async () => {
     const { orgId, userId, userName } = await requireAccess("leave:apply");
-    if (reason.trim().length < 5) throw new Error("Give the reason for cancelling this leave");
+    if (reason.trim().length < 5) throw new UserError("Give the reason for cancelling this leave");
     const app = await findApplication(orgId, appId);
-    if (app.userId !== userId) throw new Error("You can only cancel your own leave");
-    if (app.status !== "APPROVED") throw new Error("Only approved leave needs a cancellation request");
-    if (app.cancelRequestStatus === "PENDING") throw new Error("A cancellation request is already waiting for approval");
+    if (app.userId !== userId) throw new UserError("You can only cancel your own leave");
+    if (app.status !== "APPROVED") throw new UserError("Only approved leave needs a cancellation request");
+    if (app.cancelRequestStatus === "PENDING") throw new UserError("A cancellation request is already waiting for approval");
 
     await db
       .update(leaveApplication)
@@ -1837,8 +1867,8 @@ export async function withdrawLeaveCancellation(appId: string): Promise<LeaveAct
   return actionResult(async () => {
     const { orgId, userId } = await requireAccess("leave:apply");
     const app = await findApplication(orgId, appId);
-    if (app.userId !== userId) throw new Error("You can only withdraw your own request");
-    if (app.cancelRequestStatus !== "PENDING") throw new Error("There is no cancellation request to withdraw");
+    if (app.userId !== userId) throw new UserError("You can only withdraw your own request");
+    if (app.cancelRequestStatus !== "PENDING") throw new UserError("There is no cancellation request to withdraw");
     await db
       .update(leaveApplication)
       .set({ cancelRequestStatus: null, cancelRequestedAt: null, cancelReason: null, updatedAt: new Date() })
@@ -1850,7 +1880,7 @@ export async function approveLeaveCancellation(appId: string, comment?: string):
   return actionResult(async () => {
     const { orgId, userId } = await requireAccess("leave:approve");
     const app = await findApplication(orgId, appId);
-    if (app.status !== "APPROVED" || app.cancelRequestStatus !== "PENDING") throw new Error("This cancellation request is no longer pending");
+    if (app.status !== "APPROVED" || app.cancelRequestStatus !== "PENDING") throw new UserError("This cancellation request is no longer pending");
     await assertSelfActionAllowed(orgId, "leave:approve", app.userId, userId, "approve");
     const ent = await findEntitlementOf(app);
     const now = new Date();
@@ -1864,7 +1894,7 @@ export async function approveLeaveCancellation(appId: string, comment?: string):
       })
       .where(and(eq(leaveApplication.id, appId), eq(leaveApplication.cancelRequestStatus, "PENDING")))
       .returning({ id: leaveApplication.id });
-    if (done.length === 0) throw new Error("This cancellation request is no longer pending");
+    if (done.length === 0) throw new UserError("This cancellation request is no longer pending");
 
     if (ent) {
       await db
@@ -1885,9 +1915,9 @@ export async function approveLeaveCancellation(appId: string, comment?: string):
 export async function rejectLeaveCancellation(appId: string, reason: string): Promise<LeaveActionResult> {
   return actionResult(async () => {
     const { orgId, userId } = await requireAccess("leave:approve");
-    if (!reason.trim()) throw new Error("Rejection reason is required");
+    if (!reason.trim()) throw new UserError("Rejection reason is required");
     const app = await findApplication(orgId, appId);
-    if (app.cancelRequestStatus !== "PENDING") throw new Error("This cancellation request is no longer pending");
+    if (app.cancelRequestStatus !== "PENDING") throw new UserError("This cancellation request is no longer pending");
     await assertSelfActionAllowed(orgId, "leave:approve", app.userId, userId, "reject");
     await db
       .update(leaveApplication)
@@ -1959,185 +1989,189 @@ export type ApplyReplacementCreditInput = {
   lines: ReplacementCreditLine[];
 };
 
-export async function applyForReplacementCredit(data: ApplyReplacementCreditInput): Promise<string> {
-  const { orgId, userId, userName } = await requireAccess("leave:apply");
+export async function applyForReplacementCredit(data: ApplyReplacementCreditInput): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId, userName } = await requireAccess("leave:apply");
 
-  const [lt] = await db
-    .select()
-    .from(leaveType)
-    .where(and(eq(leaveType.id, data.leaveTypeId), eq(leaveType.organizationId, orgId)))
-    .limit(1);
-  if (!lt || !lt.isActive) throw new Error("Leave type not found or inactive");
-  if (!lt.isCreditBased) throw new Error(`${lt.name} does not accept replacement-credit requests`);
+    const [lt] = await db
+      .select()
+      .from(leaveType)
+      .where(and(eq(leaveType.id, data.leaveTypeId), eq(leaveType.organizationId, orgId)))
+      .limit(1);
+    if (!lt || !lt.isActive) throw new UserError("Leave type not found or inactive");
+    if (!lt.isCreditBased) throw new UserError(`${lt.name} does not accept replacement-credit requests`);
 
-  if (!data.dateFrom || !data.dateUntil) throw new Error("The dates you worked are required");
-  if (new Date(data.dateFrom + "T00:00:00") > new Date(data.dateUntil + "T00:00:00"))
-    throw new Error("The 'from' date must be on or before the 'until' date");
-  if (new Date(data.dateUntil + "T00:00:00") > new Date())
-    throw new Error("The worked dates can't be in the future");
+    if (!data.dateFrom || !data.dateUntil) throw new UserError("The dates you worked are required");
+    if (new Date(data.dateFrom + "T00:00:00") > new Date(data.dateUntil + "T00:00:00"))
+      throw new UserError("The 'from' date must be on or before the 'until' date");
+    if (new Date(data.dateUntil + "T00:00:00") > new Date())
+      throw new UserError("The worked dates can't be in the future");
 
-  // Server derives the expected date set itself rather than trusting the
-  // client's line count — same principle applyForLeave follows for
-  // totalDays from startDate/endDate.
-  const expectedDates = calcDateRange(data.dateFrom, data.dateUntil);
-  const lineDates = data.lines.map((l) => l.date);
-  const lineSet = new Set(lineDates);
-  if (
-    lineDates.length !== expectedDates.length ||
-    lineSet.size !== lineDates.length ||
-    !expectedDates.every((d) => lineSet.has(d))
-  ) {
-    throw new Error("Every date from the worked range must have exactly one entry");
-  }
+    // Server derives the expected date set itself rather than trusting the
+    // client's line count — same principle applyForLeave follows for
+    // totalDays from startDate/endDate.
+    const expectedDates = calcDateRange(data.dateFrom, data.dateUntil);
+    const lineDates = data.lines.map((l) => l.date);
+    const lineSet = new Set(lineDates);
+    if (
+      lineDates.length !== expectedDates.length ||
+      lineSet.size !== lineDates.length ||
+      !expectedDates.every((d) => lineSet.has(d))
+    ) {
+      throw new UserError("Every date from the worked range must have exactly one entry");
+    }
 
-  for (const line of data.lines) {
-    if (!line.timeFrom || !line.timeUntil) throw new Error(`Time in/out is required for ${line.date}`);
-    if (line.timeUntil <= line.timeFrom) throw new Error(`Time until must be after time from for ${line.date}`);
-    if (!line.reason?.trim()) throw new Error(`A reason is required for ${line.date}`);
-  }
+    for (const line of data.lines) {
+      if (!line.timeFrom || !line.timeUntil) throw new UserError(`Time in/out is required for ${line.date}`);
+      if (line.timeUntil <= line.timeFrom) throw new UserError(`Time until must be after time from for ${line.date}`);
+      if (!line.reason?.trim()) throw new UserError(`A reason is required for ${line.date}`);
+    }
 
-  // Each date's day-credit is computed here, server-side, from the hours
-  // worked against the type's creditHourRules — the client never sends a
-  // days value, same principle as totalDays itself.
-  const computedLines = data.lines.map((line) => {
-    const hours = calcHoursWorked(line.timeFrom, line.timeUntil);
-    return { ...line, days: getCreditDaysForHours(lt.creditHourRules, hours) };
-  });
-  const totalDays = computedLines.reduce((sum, l) => sum + l.days, 0);
-  if (lt.maxDaysPerApplication && totalDays > lt.maxDaysPerApplication) {
-    throw new Error(`Maximum ${lt.maxDaysPerApplication} days allowed per credit request for ${lt.name}`);
-  }
+    // Each date's day-credit is computed here, server-side, from the hours
+    // worked against the type's creditHourRules — the client never sends a
+    // days value, same principle as totalDays itself.
+    const computedLines = data.lines.map((line) => {
+      const hours = calcHoursWorked(line.timeFrom, line.timeUntil);
+      return { ...line, days: getCreditDaysForHours(lt.creditHourRules, hours) };
+    });
+    const totalDays = computedLines.reduce((sum, l) => sum + l.days, 0);
+    if (lt.maxDaysPerApplication && totalDays > lt.maxDaysPerApplication) {
+      throw new UserError(`Maximum ${lt.maxDaysPerApplication} days allowed per credit request for ${lt.name}`);
+    }
 
-  // No individual date already backing another non-cancelled/rejected claim.
-  const existing = await db
-    .select({ workLines: leaveCreditRequest.workLines })
-    .from(leaveCreditRequest)
-    .where(
-      and(
-        eq(leaveCreditRequest.userId, userId),
-        eq(leaveCreditRequest.organizationId, orgId),
-        eq(leaveCreditRequest.leaveTypeId, data.leaveTypeId),
-        ne(leaveCreditRequest.status, "CANCELLED"),
-        ne(leaveCreditRequest.status, "REJECTED"),
-      ),
-    );
-  const claimedDates = new Set(existing.flatMap((r) => r.workLines.map((l) => l.date)));
-  const conflicts = expectedDates.filter((d) => claimedDates.has(d));
-  if (conflicts.length > 0) {
-    throw new Error(`You've already claimed replacement credit for: ${conflicts.join(", ")}`);
-  }
+    // No individual date already backing another non-cancelled/rejected claim.
+    const existing = await db
+      .select({ workLines: leaveCreditRequest.workLines })
+      .from(leaveCreditRequest)
+      .where(
+        and(
+          eq(leaveCreditRequest.userId, userId),
+          eq(leaveCreditRequest.organizationId, orgId),
+          eq(leaveCreditRequest.leaveTypeId, data.leaveTypeId),
+          ne(leaveCreditRequest.status, "CANCELLED"),
+          ne(leaveCreditRequest.status, "REJECTED"),
+        ),
+      );
+    const claimedDates = new Set(existing.flatMap((r) => r.workLines.map((l) => l.date)));
+    const conflicts = expectedDates.filter((d) => claimedDates.has(d));
+    if (conflicts.length > 0) {
+      throw new UserError(`You've already claimed replacement credit for: ${conflicts.join(", ")}`);
+    }
 
-  const requestNo = await generateCreditRequestNo(orgId);
-  const id = nanoid();
-  const sortedLines = [...computedLines].sort((a, b) => a.date.localeCompare(b.date));
-  await db.insert(leaveCreditRequest).values({
-    id,
-    organizationId: orgId,
-    requestNo,
-    userId,
-    leaveTypeId: lt.id,
-    leaveTypeName: lt.name,
-    leaveTypeCode: lt.code,
-    dateFrom: data.dateFrom,
-    dateUntil: data.dateUntil,
-    totalDays: totalDays.toFixed(2),
-    workLines: sortedLines.map((l) => ({
-      date: l.date,
-      timeFrom: l.timeFrom,
-      timeUntil: l.timeUntil,
-      reason: l.reason.trim(),
-      days: l.days,
-    })),
-    status: "PENDING",
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
-
-  const period = data.dateFrom === data.dateUntil ? data.dateFrom : `${data.dateFrom} to ${data.dateUntil}`;
-  await notifyUsersWithPermission(orgId, "leave:approve", {
-    type: "leave:credit:submitted",
-    title: `Replacement Credit Request: ${lt.name}`,
-    body: `${userName} claimed ${totalDays} day(s) of ${lt.name} for working ${period}`,
-    link: `/dashboard/human-resources/leave/approvals`,
-  });
-
-  return id;
-}
-
-export async function approveReplacementCredit(id: string, comment?: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("leave:approve");
-  const [req] = await db
-    .select()
-    .from(leaveCreditRequest)
-    .where(and(eq(leaveCreditRequest.id, id), eq(leaveCreditRequest.organizationId, orgId)))
-    .limit(1);
-  if (!req) throw new Error("Request not found");
-  if (req.status !== "PENDING") throw new Error("Only pending requests can be approved");
-  await assertSelfActionAllowed(orgId, "leave:approve", req.userId, userId, "approve");
-
-  const [lt] = await db.select().from(leaveType).where(eq(leaveType.id, req.leaveTypeId)).limit(1);
-  if (!lt) throw new Error("Leave type not found");
-
-  // Snapshotted at approval time, not recomputed later — editing the
-  // type's creditExpiryDays afterward shouldn't retroactively change
-  // already-approved requests. Earned balance is derived live from these
-  // per-request expiries (getEarnedAvailableByType), not a pooled counter.
-  let expiresOn: string | null = null;
-  if (lt.creditExpiryDays != null) {
-    const d = new Date();
-    d.setDate(d.getDate() + lt.creditExpiryDays);
-    expiresOn = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }
-
-  await db
-    .update(leaveCreditRequest)
-    .set({
-      status: "APPROVED",
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      reviewComment: comment?.trim() ?? null,
-      expiresOn,
+    const requestNo = await generateCreditRequestNo(orgId);
+    const id = nanoid();
+    const sortedLines = [...computedLines].sort((a, b) => a.date.localeCompare(b.date));
+    await db.insert(leaveCreditRequest).values({
+      id,
+      organizationId: orgId,
+      requestNo,
+      userId,
+      leaveTypeId: lt.id,
+      leaveTypeName: lt.name,
+      leaveTypeCode: lt.code,
+      dateFrom: data.dateFrom,
+      dateUntil: data.dateUntil,
+      totalDays: totalDays.toFixed(2),
+      workLines: sortedLines.map((l) => ({
+        date: l.date,
+        timeFrom: l.timeFrom,
+        timeUntil: l.timeUntil,
+        reason: l.reason.trim(),
+        days: l.days,
+      })),
+      status: "PENDING",
+      createdAt: new Date(),
       updatedAt: new Date(),
-    })
-    .where(eq(leaveCreditRequest.id, id));
+    });
 
-  const period = req.dateFrom === req.dateUntil ? req.dateFrom : `${req.dateFrom} to ${req.dateUntil}`;
-  await notifyUser(orgId, req.userId, {
-    type: "leave:credit:approved",
-    title: `Replacement Credit Approved: ${req.leaveTypeName}`,
-    body: `Your claim for ${req.totalDays} day(s) worked ${period} has been approved — your ${req.leaveTypeName} balance has increased.`,
-    link: `/dashboard/human-resources/leave`,
+    const period = data.dateFrom === data.dateUntil ? data.dateFrom : `${data.dateFrom} to ${data.dateUntil}`;
+    await notifyUsersWithPermission(orgId, "leave:approve", {
+      type: "leave:credit:submitted",
+      title: `Replacement Credit Request: ${lt.name}`,
+      body: `${userName} claimed ${totalDays} day(s) of ${lt.name} for working ${period}`,
+      link: `/dashboard/human-resources/leave/approvals`,
+    });
   });
 }
 
-export async function rejectReplacementCredit(id: string, reason: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("leave:approve");
-  if (!reason.trim()) throw new Error("Rejection reason is required");
-  const [req] = await db
-    .select()
-    .from(leaveCreditRequest)
-    .where(and(eq(leaveCreditRequest.id, id), eq(leaveCreditRequest.organizationId, orgId)))
-    .limit(1);
-  if (!req) throw new Error("Request not found");
-  if (req.status !== "PENDING") throw new Error("Only pending requests can be rejected");
-  await assertSelfActionAllowed(orgId, "leave:approve", req.userId, userId, "reject");
+export async function approveReplacementCredit(id: string, comment?: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:approve");
+    const [req] = await db
+      .select()
+      .from(leaveCreditRequest)
+      .where(and(eq(leaveCreditRequest.id, id), eq(leaveCreditRequest.organizationId, orgId)))
+      .limit(1);
+    if (!req) throw new UserError("Request not found");
+    if (req.status !== "PENDING") throw new UserError("Only pending requests can be approved");
+    await assertSelfActionAllowed(orgId, "leave:approve", req.userId, userId, "approve");
 
-  await db
-    .update(leaveCreditRequest)
-    .set({
-      status: "REJECTED",
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      reviewComment: reason.trim(),
-      updatedAt: new Date(),
-    })
-    .where(eq(leaveCreditRequest.id, id));
+    const [lt] = await db.select().from(leaveType).where(eq(leaveType.id, req.leaveTypeId)).limit(1);
+    if (!lt) throw new UserError("Leave type not found");
 
-  await notifyUser(orgId, req.userId, {
-    type: "leave:credit:rejected",
-    title: `Replacement Credit Rejected: ${req.leaveTypeName}`,
-    body: `Your claim for ${req.totalDays} day(s) worked ${req.dateFrom === req.dateUntil ? req.dateFrom : `${req.dateFrom} to ${req.dateUntil}`} was rejected. Reason: ${reason.trim()}`,
-    link: `/dashboard/human-resources/leave`,
+    // Snapshotted at approval time, not recomputed later — editing the
+    // type's creditExpiryDays afterward shouldn't retroactively change
+    // already-approved requests. Earned balance is derived live from these
+    // per-request expiries (getEarnedAvailableByType), not a pooled counter.
+    let expiresOn: string | null = null;
+    if (lt.creditExpiryDays != null) {
+      const d = new Date();
+      d.setDate(d.getDate() + lt.creditExpiryDays);
+      expiresOn = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    await db
+      .update(leaveCreditRequest)
+      .set({
+        status: "APPROVED",
+        reviewedBy: userId,
+        reviewedAt: new Date(),
+        reviewComment: comment?.trim() ?? null,
+        expiresOn,
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveCreditRequest.id, id));
+
+    const period = req.dateFrom === req.dateUntil ? req.dateFrom : `${req.dateFrom} to ${req.dateUntil}`;
+    await notifyUser(orgId, req.userId, {
+      type: "leave:credit:approved",
+      title: `Replacement Credit Approved: ${req.leaveTypeName}`,
+      body: `Your claim for ${req.totalDays} day(s) worked ${period} has been approved — your ${req.leaveTypeName} balance has increased.`,
+      link: `/dashboard/human-resources/leave`,
+    });
+  });
+}
+
+export async function rejectReplacementCredit(id: string, reason: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:approve");
+    if (!reason.trim()) throw new UserError("Rejection reason is required");
+    const [req] = await db
+      .select()
+      .from(leaveCreditRequest)
+      .where(and(eq(leaveCreditRequest.id, id), eq(leaveCreditRequest.organizationId, orgId)))
+      .limit(1);
+    if (!req) throw new UserError("Request not found");
+    if (req.status !== "PENDING") throw new UserError("Only pending requests can be rejected");
+    await assertSelfActionAllowed(orgId, "leave:approve", req.userId, userId, "reject");
+
+    await db
+      .update(leaveCreditRequest)
+      .set({
+        status: "REJECTED",
+        reviewedBy: userId,
+        reviewedAt: new Date(),
+        reviewComment: reason.trim(),
+        updatedAt: new Date(),
+      })
+      .where(eq(leaveCreditRequest.id, id));
+
+    await notifyUser(orgId, req.userId, {
+      type: "leave:credit:rejected",
+      title: `Replacement Credit Rejected: ${req.leaveTypeName}`,
+      body: `Your claim for ${req.totalDays} day(s) worked ${req.dateFrom === req.dateUntil ? req.dateFrom : `${req.dateFrom} to ${req.dateUntil}`} was rejected. Reason: ${reason.trim()}`,
+      link: `/dashboard/human-resources/leave`,
+    });
   });
 }
 
@@ -2145,23 +2179,25 @@ export async function rejectReplacementCredit(id: string, reason: string): Promi
 // leaveEntitlement effect to undo (unlike cancelLeave, which can reverse an
 // APPROVED application). Withdrawing an already-approved credit is a manual
 // HR adjustment via Leave Balances, out of scope here.
-export async function cancelReplacementCredit(id: string): Promise<void> {
-  const { orgId, userId } = await requireAccess("leave:apply");
-  const [req] = await db
-    .select()
-    .from(leaveCreditRequest)
-    .where(and(eq(leaveCreditRequest.id, id), eq(leaveCreditRequest.organizationId, orgId)))
-    .limit(1);
-  if (!req) throw new Error("Request not found");
-  const perms = await getUserPermissions(userId, orgId);
-  if (req.userId !== userId && !hasAccess(perms, "leave:approve"))
-    throw new Error("You can only cancel your own requests");
-  if (req.status !== "PENDING") throw new Error("Only pending requests can be cancelled");
+export async function cancelReplacementCredit(id: string): Promise<LeaveActionResult> {
+  return actionResult(async () => {
+    const { orgId, userId } = await requireAccess("leave:apply");
+    const [req] = await db
+      .select()
+      .from(leaveCreditRequest)
+      .where(and(eq(leaveCreditRequest.id, id), eq(leaveCreditRequest.organizationId, orgId)))
+      .limit(1);
+    if (!req) throw new UserError("Request not found");
+    const perms = await getUserPermissions(userId, orgId);
+    if (req.userId !== userId && !hasAccess(perms, "leave:approve"))
+      throw new UserError("You can only cancel your own requests");
+    if (req.status !== "PENDING") throw new UserError("Only pending requests can be cancelled");
 
-  await db
-    .update(leaveCreditRequest)
-    .set({ status: "CANCELLED", updatedAt: new Date() })
-    .where(eq(leaveCreditRequest.id, id));
+    await db
+      .update(leaveCreditRequest)
+      .set({ status: "CANCELLED", updatedAt: new Date() })
+      .where(eq(leaveCreditRequest.id, id));
+  });
 }
 
 export async function getMyReplacementCredits(): Promise<LeaveCreditRequestWithDetails[]> {
@@ -2203,7 +2239,7 @@ export async function createLeaveDocumentRecord(data: {
   const { orgId, userId } = await getSession();
   const perms = await getUserPermissions(userId, orgId);
   // the member's own documents, or HR attaching one (e.g. the MC for leave they recorded)
-  if (!hasAccess(perms, "leave:apply") && !hasAccess(perms, "leave:approve") && !hasAccess(perms, "leave:record")) throw new Error("You don't have permission to do this");
+  if (!hasAccess(perms, "leave:apply") && !hasAccess(perms, "leave:approve") && !hasAccess(perms, "leave:record")) throw new UserError("You don't have permission to do this");
   const app = await db
     .select()
     .from(leaveApplication)
@@ -2211,7 +2247,7 @@ export async function createLeaveDocumentRecord(data: {
       and(eq(leaveApplication.id, data.applicationId), eq(leaveApplication.organizationId, orgId)),
     )
     .limit(1);
-  if (!app[0]) throw new Error("Application not found");
+  if (!app[0]) throw new UserError("Application not found");
   const row = {
     id: nanoid(),
     applicationId: data.applicationId,
@@ -2234,10 +2270,10 @@ export async function deleteLeaveDocument(id: string): Promise<string> {
     .from(leaveDocument)
     .where(and(eq(leaveDocument.id, id), eq(leaveDocument.organizationId, orgId)))
     .limit(1);
-  if (!doc[0]) throw new Error("Document not found");
+  if (!doc[0]) throw new UserError("Document not found");
   const perms = await getUserPermissions(userId, orgId);
   if (doc[0].uploadedBy !== userId && !hasAccess(perms, "leave:approve"))
-    throw new Error("You don't have permission to do this");
+    throw new UserError("You don't have permission to do this");
   await db.delete(leaveDocument).where(eq(leaveDocument.id, id));
   return doc[0].fileKey;
 }

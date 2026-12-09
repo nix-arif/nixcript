@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { calculateLeaveDays, createLeaveDocumentRecord, getRecordLeaveOptions, recordLeaveForMember } from "@/server/leave";
+import { errorText, uploadRefusal } from "../../action-error";
 import { useAvailableOn } from "../../use-available-on";
 
 type Member = { id: string; name: string };
@@ -70,10 +71,10 @@ export function RecordLeaveClient({ members, types }: { members: Member[]; types
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ appId, fileName: f.name, mimeType: f.type || "application/octet-stream", fileSize: f.size }),
         });
-        if (!res.ok) { toast.error(`Couldn't upload ${f.name}`); continue; }
+        if (!res.ok) { toast.error(`${f.name} was not attached: ${await uploadRefusal(res)}`, { duration: 15000 }); continue; }
         const { uploadUrl, key } = await res.json();
         const up = await fetch(uploadUrl, { method: "PUT", body: f, headers: { "Content-Type": f.type || "application/octet-stream" } });
-        if (!up.ok) { toast.error(`Couldn't upload ${f.name}`); continue; }
+        if (!up.ok) { toast.error(`${f.name} was not attached: the upload failed`, { duration: 15000 }); continue; }
         await createLeaveDocumentRecord({ applicationId: appId, fileName: f.name, fileKey: key, fileSize: f.size, mimeType: f.type || "application/octet-stream" });
       }
       } catch {
@@ -84,7 +85,7 @@ export function RecordLeaveClient({ members, types }: { members: Member[]; types
       toast.success(`Leave recorded for ${members.find((m) => m.id === userId)?.name ?? "the member"} — they've been notified`);
       router.push("/dashboard/human-resources/leave/approvals");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't record the leave", { duration: 10000 });
+      toast.error(errorText(e, "Couldn't record the leave"), { duration: 10000 });
     } finally {
       setSaving(false);
     }

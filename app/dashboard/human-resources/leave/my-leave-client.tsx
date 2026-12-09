@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { MyLeaveBalance, LeaveApplicationWithDetails, LeaveTypeRow, LeaveCreditRequestWithDetails } from "@/server/leave";
+import { errorText, must, uploadRefusal } from "./action-error";
 import { useAvailableOn } from "./use-available-on";
 import {
   cancelLeave, applyForLeave, createLeaveDocumentRecord,
@@ -414,17 +415,16 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
     setCancelling(true);
     try {
       if (cancelTarget.status === "APPROVED") {
-        const res = await requestLeaveCancellation(cancelTarget.id, cancelReason);
-        if (!res.ok) throw new Error(res.title);
+        await must(requestLeaveCancellation(cancelTarget.id, cancelReason));
         toast.success("Cancellation sent for approval");
       } else {
-        await cancelLeave(cancelTarget.id);
+        await must(cancelLeave(cancelTarget.id));
         toast.success("Leave application cancelled");
       }
       setCancelTarget(null);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to cancel");
+      toast.error(errorText(err, "Couldn't cancel"));
     } finally {
       setCancelling(false);
     }
@@ -459,14 +459,14 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
             fileSize: qf.file.size,
           }),
         });
-        if (!res.ok) { toast.error(`Failed to get upload URL for ${qf.file.name}`); continue; }
+        if (!res.ok) { toast.error(`${qf.file.name} was not attached: ${await uploadRefusal(res)}`, { duration: 15000 }); continue; }
         const { uploadUrl, key } = await res.json();
         const uploadRes = await fetch(uploadUrl, {
           method: "PUT",
           body: qf.file,
           headers: { "Content-Type": qf.file.type || "application/octet-stream" },
         });
-        if (!uploadRes.ok) { toast.error(`Failed to upload ${qf.file.name}`); continue; }
+        if (!uploadRes.ok) { toast.error(`${qf.file.name} was not attached: the upload failed`, { duration: 15000 }); continue; }
         await createLeaveDocumentRecord({
           applicationId: appId,
           fileName: qf.file.name,
@@ -488,7 +488,7 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
       resetApplyForm();
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to submit application");
+      toast.error(errorText(err, "Couldn't submit application"));
     } finally {
       setSubmitting(false);
     }
@@ -499,18 +499,18 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
     if (!creditFormValid || creditSubmitting) return;
     setCreditSubmitting(true);
     try {
-      await applyForReplacementCredit({
+      await must(applyForReplacementCredit({
         leaveTypeId: creditTypeId,
         dateFrom: creditDateFrom,
         dateUntil: creditDateUntil,
         lines: creditDates.map((d) => ({ date: d, ...(creditLines[d] ?? { timeFrom: "", timeUntil: "", reason: "" }) })),
-      });
+      }));
       toast.success("Replacement credit request submitted");
       setCreditOpen(false);
       resetCreditForm();
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to submit request");
+      toast.error(errorText(err, "Couldn't submit request"));
     } finally {
       setCreditSubmitting(false);
     }
@@ -520,12 +520,12 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
     if (!creditCancelTarget) return;
     setCreditCancelling(true);
     try {
-      await cancelReplacementCredit(creditCancelTarget.id);
+      await must(cancelReplacementCredit(creditCancelTarget.id));
       toast.success("Replacement credit request cancelled");
       setCreditCancelTarget(null);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to cancel");
+      toast.error(errorText(err, "Couldn't cancel"));
     } finally {
       setCreditCancelling(false);
     }

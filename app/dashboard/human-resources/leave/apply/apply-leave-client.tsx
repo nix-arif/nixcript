@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { LeaveTypeRow, MyLeaveBalance } from "@/server/leave";
+import { errorText, uploadRefusal } from "../action-error";
 import { useAvailableOn } from "../use-available-on";
 import { applyForLeave, createLeaveDocumentRecord } from "@/server/leave";
 import {
@@ -159,14 +160,14 @@ export function ApplyLeaveClient({ leaveTypes, balances }: Props) {
             fileSize: qf.file.size,
           }),
         });
-        if (!res.ok) { toast.error(`Failed to get upload URL for ${qf.file.name}`); continue; }
+        if (!res.ok) { toast.error(`${qf.file.name} was not attached: ${await uploadRefusal(res)}`, { duration: 15000 }); continue; }
         const { uploadUrl, key } = await res.json();
         const uploadRes = await fetch(uploadUrl, {
           method: "PUT",
           body: qf.file,
           headers: { "Content-Type": qf.file.type || "application/octet-stream" },
         });
-        if (!uploadRes.ok) { toast.error(`Failed to upload ${qf.file.name}`); continue; }
+        if (!uploadRes.ok) { toast.error(`${qf.file.name} was not attached: the upload failed`, { duration: 15000 }); continue; }
         await createLeaveDocumentRecord({
           applicationId: appId,
           fileName: qf.file.name,
@@ -184,7 +185,7 @@ export function ApplyLeaveClient({ leaveTypes, balances }: Props) {
       toast.success("Leave application submitted successfully");
       startTransition(() => router.push("/dashboard/human-resources/leave"));
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to submit application");
+      toast.error(errorText(err, "Couldn't submit application"));
     } finally {
       setSubmitting(false);
     }

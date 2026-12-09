@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CancellationRequests } from "./cancellation-requests";
 import type { LeaveApplicationWithDetails, LeaveCancellationRequest, LeaveCreditRequestWithDetails } from "@/server/leave";
+import { errorText, must } from "../action-error";
 import {
   approveLeave, rejectLeave,
   approveReplacementCredit, rejectReplacementCredit,
@@ -87,13 +88,13 @@ export function ApprovalsClient({ applications, creditRequests, cancellations, p
     if (!approveCreditTarget) return;
     setApprovingCredit(true);
     try {
-      await approveReplacementCredit(approveCreditTarget.id, approveCreditComment.trim() || undefined);
+      await must(approveReplacementCredit(approveCreditTarget.id, approveCreditComment.trim() || undefined));
       toast.success(`Replacement credit approved for ${approveCreditTarget.applicantName ?? "applicant"}`);
       setApproveCreditTarget(null);
       setApproveCreditComment("");
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to approve");
+      toast.error(errorText(err, "Couldn't approve"));
     } finally {
       setApprovingCredit(false);
     }
@@ -104,13 +105,13 @@ export function ApprovalsClient({ applications, creditRequests, cancellations, p
     if (!rejectCreditReason.trim()) { toast.error("Please provide a rejection reason"); return; }
     setRejectingCredit(true);
     try {
-      await rejectReplacementCredit(rejectCreditTarget.id, rejectCreditReason.trim());
+      await must(rejectReplacementCredit(rejectCreditTarget.id, rejectCreditReason.trim()));
       toast.success(`Replacement credit rejected for ${rejectCreditTarget.applicantName ?? "applicant"}`);
       setRejectCreditTarget(null);
       setRejectCreditReason("");
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to reject");
+      toast.error(errorText(err, "Couldn't reject"));
     } finally {
       setRejectingCredit(false);
     }
@@ -120,13 +121,13 @@ export function ApprovalsClient({ applications, creditRequests, cancellations, p
     if (!approveTarget) return;
     setApproving(true);
     try {
-      await approveLeave(approveTarget.id, approveComment.trim() || undefined);
+      await must(approveLeave(approveTarget.id, approveComment.trim() || undefined));
       toast.success(`Leave approved for ${approveTarget.applicantName ?? "applicant"}`);
       setApproveTarget(null);
       setApproveComment("");
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to approve");
+      toast.error(errorText(err, "Couldn't approve"));
     } finally {
       setApproving(false);
     }
@@ -137,13 +138,13 @@ export function ApprovalsClient({ applications, creditRequests, cancellations, p
     if (!rejectReason.trim()) { toast.error("Please provide a rejection reason"); return; }
     setRejecting(true);
     try {
-      await rejectLeave(rejectTarget.id, rejectReason.trim());
+      await must(rejectLeave(rejectTarget.id, rejectReason.trim()));
       toast.success(`Leave rejected for ${rejectTarget.applicantName ?? "applicant"}`);
       setRejectTarget(null);
       setRejectReason("");
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to reject");
+      toast.error(errorText(err, "Couldn't reject"));
     } finally {
       setRejecting(false);
     }

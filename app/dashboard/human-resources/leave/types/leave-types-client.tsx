@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { LeaveTypeRow } from "@/server/leave";
+import { errorText, must } from "../action-error";
 import {
   createLeaveType,
   updateLeaveType,
@@ -393,16 +394,16 @@ export function LeaveTypesClient({ types, permissions: _permissions }: Props) {
         description: form.description.trim() || undefined,
       };
       if (editTarget) {
-        await updateLeaveType(editTarget.id, payload);
+        await must(updateLeaveType(editTarget.id, payload));
         toast.success("Leave type updated");
       } else {
-        await createLeaveType(payload);
+        await must(createLeaveType(payload));
         toast.success("Leave type created");
       }
       setDialogOpen(false);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to save");
+      toast.error(errorText(err, "Couldn't save"));
     } finally {
       setSaving(false);
     }
@@ -411,11 +412,11 @@ export function LeaveTypesClient({ types, permissions: _permissions }: Props) {
   async function handleToggle(lt: LeaveTypeRow) {
     setTogglingId(lt.id);
     try {
-      await updateLeaveType(lt.id, { isActive: !lt.isActive });
+      await must(updateLeaveType(lt.id, { isActive: !lt.isActive }));
       toast.success(`Leave type ${lt.isActive ? "deactivated" : "activated"}`);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to update");
+      toast.error(errorText(err, "Couldn't update"));
     } finally {
       setTogglingId(null);
     }
@@ -425,12 +426,12 @@ export function LeaveTypesClient({ types, permissions: _permissions }: Props) {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await deleteLeaveType(deleteTarget.id);
+      await must(deleteLeaveType(deleteTarget.id));
       toast.success("Leave type deleted");
       setDeleteTarget(null);
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to delete");
+      toast.error(errorText(err, "Couldn't delete"));
     } finally {
       setDeleting(false);
     }
@@ -439,11 +440,11 @@ export function LeaveTypesClient({ types, permissions: _permissions }: Props) {
   async function handleSeed() {
     setSeeding(true);
     try {
-      await seedDefaultLeaveTypes();
+      await must(seedDefaultLeaveTypes());
       toast.success("Malaysia default leave types seeded successfully");
       startTransition(() => router.refresh());
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to seed");
+      toast.error(errorText(err, "Couldn't add the default leave types"));
     } finally {
       setSeeding(false);
     }

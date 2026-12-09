@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { getLeaveReport, type LeaveReportColumn, type LeaveReportRow } from "@/server/leave";
+import { errorText } from "../action-error";
 import { FileSpreadsheetIcon, FileTextIcon, ClipboardListIcon } from "lucide-react";
 
 interface Report {
@@ -54,7 +55,7 @@ export function LeaveReportClient({ initialReport }: { initialReport: Report }) 
       const fresh = await getLeaveReport(parseInt(value, 10));
       startTransition(() => setReport(fresh));
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to load report");
+      toast.error(errorText(err, "Couldn't load report"));
     } finally {
       setLoading(false);
     }
@@ -82,7 +83,7 @@ export function LeaveReportClient({ initialReport }: { initialReport: Report }) 
     setExportingPdf(true);
     try {
       const res = await fetch(`/api/leave/report-pdf?year=${year}`);
-      if (!res.ok) throw new Error((await res.text()) || `Server error ${res.status}`);
+      if (!res.ok) { toast.error(`Couldn't generate the PDF: ${(await res.text()) || `server error ${res.status}`}`); return; }
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
       a.href = url; a.download = `leave-report-${year}.pdf`;
@@ -90,7 +91,7 @@ export function LeaveReportClient({ initialReport }: { initialReport: Report }) 
       URL.revokeObjectURL(url);
       toast.success("PDF report downloaded");
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to generate PDF");
+      toast.error(errorText(err, "Couldn't generate PDF"));
     } finally {
       setExportingPdf(false);
     }

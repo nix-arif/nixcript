@@ -1,4 +1,5 @@
 import { isSelfActionAllowed } from "@/server/approval-settings";
+import { UserError } from "@/lib/user-error";
 
 // The one shared self-action check for every checker/approver-gated
 // mutation — replaces the ad-hoc inline `if (x.userId === userId) throw ...`
@@ -15,5 +16,5 @@ export async function assertSelfActionAllowed(
 ): Promise<void> {
   if (recordOwnerUserId !== actingUserId) return;
   if (await isSelfActionAllowed(orgId, permissionKey)) return;
-  throw new Error(`You cannot ${actionLabel} your own submission`);
+  throw new UserError(`You cannot ${actionLabel} your own submission`);
 }

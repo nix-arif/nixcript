@@ -9,6 +9,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { setNoticePeriodPolicy, updateLeaveType } from "@/server/leave";
+import { errorText, must } from "../action-error";
 import type { NoticePeriodPolicyRow, LeaveTypeRow } from "@/server/leave";
 import { CalendarClockIcon } from "lucide-react";
 
@@ -51,11 +52,11 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
     }
     setSavingKey(key);
     try {
-      await setNoticePeriodPolicy(status, role, days);
+      await must(setNoticePeriodPolicy(status, role, days));
       toast.success("Notice period saved");
       router.refresh();
     } catch (e: any) {
-      toast.error(e.message);
+      toast.error(errorText(e, "Couldn't save"));
     } finally {
       setSavingKey(null);
     }
@@ -72,11 +73,11 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
     const key = `${lt.id}:${field}`;
     setTogglingKey(key);
     try {
-      await updateLeaveType(lt.id, { [field]: value });
+      await must(updateLeaveType(lt.id, { [field]: value }));
       toast.success(`${lt.name} updated`);
       router.refresh();
     } catch (e: any) {
-      toast.error(e.message);
+      toast.error(errorText(e, "Couldn't save"));
     } finally {
       setTogglingKey(null);
     }

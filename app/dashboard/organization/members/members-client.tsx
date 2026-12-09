@@ -30,6 +30,7 @@ import {
 import type { OrgMember, DeletedMember } from "@/server/members";
 import type { Department } from "@/server/departments";
 import { setMemberHireDate, setMemberNoticeDate, getAnnualLeaveBalanceForNoticeCalc } from "@/server/leave";
+import { errorText, must } from "@/app/dashboard/human-resources/leave/action-error";
 import type { NoticePeriodPolicyRow, LeaveTypeRow } from "@/server/leave";
 import { setMemberEmploymentStatus } from "@/server/profile";
 import { hasAccess } from "@/lib/permissions/has-access";
@@ -131,19 +132,19 @@ function EmploymentDialog({
   async function handleSaveAll() {
     setSaving(true);
     try {
-      await setMemberHireDate(m.userId, hireDateDraft || null);
+      await must(setMemberHireDate(m.userId, hireDateDraft || null));
       if (employmentStatusDraft) {
         await setMemberEmploymentStatus(
           m.userId,
           employmentStatusDraft as "probation" | "permanent" | "resigned" | "terminated",
         );
       }
-      await setMemberNoticeDate(m.userId, noticeDateDraft || null, leaveBlockedOnNoticeDraft);
+      await must(setMemberNoticeDate(m.userId, noticeDateDraft || null, leaveBlockedOnNoticeDraft));
       toast.success("Employment record saved");
       onSaved();
       onClose();
     } catch (e: any) {
-      toast.error(e.message);
+      toast.error(errorText(e, "Couldn't save"));
     } finally {
       setSaving(false);
     }

@@ -8,6 +8,7 @@ import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { getLeaveReport } from "@/server/leave";
+import { userMessage } from "@/lib/user-error";
 
 export const maxDuration = 60;
 
@@ -137,7 +138,6 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (err: unknown) {
-    console.error("[leave/report-pdf]", err);
-    return new Response(err instanceof Error ? err.message : "Unknown error", { status: 500 });
+    return new Response(userMessage(err), { status: 500 });
   }
 }
