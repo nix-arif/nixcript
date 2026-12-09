@@ -223,7 +223,7 @@ kbd{font-family:var(--mono);font-size:.85em;background:var(--surface-2);border:1
       <a href="#uc-27" class="sub">UC-27 Dashboard tasks &amp; team leave</a>
       <a href="#uc-28" class="sub">UC-28 Record leave for a member</a>
       <a href="#uc-29" class="sub">UC-29 Leave Summary &amp; Report</a>
-      <a href="#uc-30" class="sub">UC-30 Access control bundles</a>
+      <a href="#uc-30" class="sub">UC-30 Access control presets</a>
     </nav>
   </aside>
 
@@ -698,15 +698,15 @@ kbd{font-family:var(--mono);font-size:.85em;background:var(--surface-2);border:1
         </div>
       </div>
       <div class="uc" id="uc-30">
-        <div class="uc-hd"><span class="uc-id">UC-30</span><h3>Access control — quick setup bundles</h3><span class="who">Owner / admin</span></div>
+        <div class="uc-hd"><span class="uc-id">UC-30</span><h3>Access control — presets</h3><span class="who">Owner / admin</span></div>
         <ol class="st">
-          <li>Admin → Access Control → a test member → Quick setup. Look at the bundles.</li>
+          <li>Admin → Access Control → a test member. Open the areas (Fulfillment &amp; Finance, Inventory, HR &amp; People, Organization &amp; Admin) and look at the presets.</li>
           <li>Apply <b>Application Specialist</b> to a test member; sign in as them and create / record a Case DO.</li>
           <li>Apply <b>Inventory Manager</b>; check Lots &amp; Serial Numbers and Stock Rules can be changed.</li>
           <li>As a sales-order approver: open a pending SO → <b>Reject</b> / <b>Recall</b>.</li>
         </ol>
         <div class="exp"><span class="exp-lbl">Expected — tick when it works</span>
-          <label class="chk"><input type="checkbox" data-k="UC-30-110"><span>Bundles include Delivery Order Manager, Application Specialist, Inventory Manager, Consignment Officer, Consignment Settlement, Leave Administrator, Document Settings Admin</span></label>
+          <label class="chk"><input type="checkbox" data-k="UC-30-110"><span>Presets include Delivery Order Manager, Application Specialist (Case DO), Inventory Manager, Consignment Officer, Consignment Settlement (Finance), Leave Administrator, Document &amp; Organization Settings</span></label>
           <label class="chk"><input type="checkbox" data-k="UC-30-111"><span>Application Specialist can do Case DOs but not cancel, override stock or see the internal copy unless granted</span></label>
           <label class="chk"><input type="checkbox" data-k="UC-30-112"><span>Inventory Manager can edit lots / serials / Stock Rules and resolve shortfalls</span></label>
           <label class="chk"><input type="checkbox" data-k="UC-30-113"><span>SO Reject / Recall work for the SO approver</span></label>
