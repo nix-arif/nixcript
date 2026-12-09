@@ -730,6 +730,7 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                     <TableHead>Leave Type</TableHead>
                     <TableHead className="w-50">Period</TableHead>
                     <TableHead className="w-20 text-right">Days</TableHead>
+                    <TableHead>Reason</TableHead>
                     <TableHead className="w-27.5">Status</TableHead>
                     <TableHead className="w-20 text-right">Actions</TableHead>
                   </TableRow>
@@ -747,6 +748,12 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                       </TableCell>
                       <TableCell className="text-right text-sm font-medium">
                         {formatDays(req.totalDays)}
+                      </TableCell>
+                      {/* one reason per worked date: repeats shown once, date by date on hover */}
+                      <TableCell className="min-w-48 max-w-80 whitespace-normal text-sm text-muted-foreground">
+                        <span className="line-clamp-2 break-words" title={req.workLines.map((l) => `${l.date}: ${l.reason}`).join("\n")}>
+                          {[...new Set(req.workLines.map((l) => l.reason).filter(Boolean))].join("; ") || "—"}
+                        </span>
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={req.status} />
