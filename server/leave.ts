@@ -217,15 +217,16 @@ function roundToHalfDay(n: number): number {
 // s.60E(1A): an employee who hasn't completed twelve months of continuous
 // service in that year is entitled to leave "in direct proportion to the
 // number of completed months of service", so proration is by whole
-// completed calendar months, not exact days. A month only counts as
-// completed if they were employed for the whole month (i.e. joined on the
-// 1st) — joining any later means that first partial month doesn't count.
+// completed calendar months, not exact days. By default a month only counts
+// if they joined on the 1st. HR can be more generous per leave type
+// (cutoffDay = latest day of the joining month that still counts it), e.g.
+// someone starting on the 2nd because the 1st was a Sunday.
 // Every later year gets the full amount.
-function prorateForJoinYear(fullDays: number, joinDate: Date, year: number): number {
+function prorateForJoinYear(fullDays: number, joinDate: Date, year: number, cutoffDay: number): number {
   if (joinDate.getFullYear() < year) return fullDays;
   if (joinDate.getFullYear() > year) return 0; // hasn't joined as of this year
   const joinMonth = joinDate.getMonth(); // 0-indexed
-  const firstCompleteMonth = joinDate.getDate() === 1 ? joinMonth : joinMonth + 1;
+  const firstCompleteMonth = joinDate.getDate() <= cutoffDay ? joinMonth : joinMonth + 1;
   const completedMonths = Math.max(0, 11 - firstCompleteMonth + 1);
   return roundToHalfDay(fullDays * completedMonths / 12);
 }
@@ -403,7 +404,7 @@ async function ensureEntitlement(
     : (memberRow[0]?.createdAt ?? new Date());
   const serviceYears = calcServiceYears(joinDate);
   const fullEntitledDays = getEntitledDays(type.entitlementRules, serviceYears);
-  const entitledDays = prorateForJoinYear(fullEntitledDays, joinDate, year);
+  const entitledDays = prorateForJoinYear(fullEntitledDays, joinDate, year, type.joinMonthCutoffDay);
 
   // Worked out again every time: the year before can still change after this year's
   // row exists (leave for January applied for in December, a cancellation, a late record).
@@ -549,10 +550,14 @@ export async function updateLeaveType(
     description: string;
     isActive: boolean;
     sortOrder: number;
+    joinMonthCutoffDay: number;
   }>,
 ): Promise<LeaveActionResult> {
   return actionResult(async () => {
     const { orgId } = await requireAccess("leave:manage");
+    const cutoff = data.joinMonthCutoffDay;
+    if (cutoff !== undefined && !(Number.isInteger(cutoff) && cutoff >= 1 && cutoff <= 31))
+      throw new UserError("Enter a day of the month from 1 to 31");
     await db
       .update(leaveType)
       .set({ ...data, updatedAt: new Date() })

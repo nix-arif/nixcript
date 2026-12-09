@@ -4511,6 +4511,9 @@ export const leaveType = pgTable(
     // it's a short-application subset of whichever type this is set on
     // (normally Annual Leave). Null disables the behavior for this type.
     emergencyThresholdDays: integer("emergency_threshold_days"),
+    // Latest day of the month a member can start and still have that month count in
+    // their joining year (prorateForJoinYear). 1 = the month counts only from the 1st.
+    joinMonthCutoffDay: integer("join_month_cutoff_day").notNull().default(1),
     // Org-wide policy toggles — checked against profile.employmentStatus /
     // member.leaveBlockedOnNotice in applyForLeave(). Defaults preserve
     // today's behavior (no restriction) for any existing/custom leave type;

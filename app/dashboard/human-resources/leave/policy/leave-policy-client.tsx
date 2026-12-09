@@ -83,6 +83,24 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
     }
   }
 
+  // ── New joiners: which joining month still counts ─────────────────────
+  const [cutoffDrafts, setCutoffDrafts] = useState<Record<string, string>>({});
+
+  async function handleSaveCutoff(lt: LeaveTypeRow) {
+    const day = Number(cutoffDrafts[lt.id]);
+    const key = `${lt.id}:cutoff`;
+    setTogglingKey(key);
+    try {
+      await must(updateLeaveType(lt.id, { joinMonthCutoffDay: day }));
+      toast.success(`${lt.name} updated`);
+      router.refresh();
+    } catch (e: unknown) {
+      toast.error(errorText(e, "Couldn't save"));
+    } finally {
+      setTogglingKey(null);
+    }
+  }
+
   return (
     <div className="p-6 flex flex-col gap-8">
       <div className="flex flex-col gap-1">
@@ -92,7 +110,8 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
         </h1>
         <p className="text-sm text-muted-foreground">
           Org-wide rules that apply automatically during leave applications — how much notice a resigning
-          member owes, and which leave types are restricted during probation or a notice period.
+          member owes, which leave types are restricted during probation or a notice period, and how a
+          new joiner&apos;s first year is counted.
         </p>
       </div>
 
@@ -159,6 +178,63 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
           A combination left &quot;Not set&quot; won&apos;t auto-calculate a last working day for members in
           that bucket — their notice date will still show, just without the computed date.
         </p>
+      </div>
+
+      {/* New joiners */}
+      <div className="flex flex-col gap-2">
+        <h2 className="text-sm font-semibold">New Joiners</h2>
+        <p className="text-xs text-muted-foreground max-w-2xl">
+          In the year someone joins, their leave is scaled by the months they work. Set the latest day they can
+          start and still have that month count. <b>1</b> counts it only when they start on the 1st; <b>7</b> also
+          counts it for someone starting up to the 7th; <b>31</b> always counts it. For example, with 14 days a
+          year, starting on 2 November gives 1 day at <b>1</b>, and 2.5 days at <b>2</b> or more.
+        </p>
+        <p className="text-xs text-amber-700 dark:text-amber-400 max-w-2xl">
+          A change applies at once to everyone who joined this year, using their hire date (or the date they were
+          added here if none is entered). Lowering it can leave a balance below zero.
+        </p>
+        <div className="rounded-lg border border-border overflow-hidden max-w-2xl">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/40">
+                <TableHead>Leave type</TableHead>
+                <TableHead className="w-52">Count the month if they start by day</TableHead>
+                <TableHead className="w-24" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {leaveTypes.filter((lt) => !lt.isCreditBased).map((lt) => {
+                const draft = cutoffDrafts[lt.id] ?? String(lt.joinMonthCutoffDay);
+                const dirty = draft !== String(lt.joinMonthCutoffDay);
+                const saving = togglingKey === `${lt.id}:cutoff`;
+                return (
+                  <TableRow key={lt.id}>
+                    <TableCell className="text-sm">
+                      {lt.name}
+                      {!lt.isActive && <span className="text-muted-foreground italic ml-1">(inactive)</span>}
+                    </TableCell>
+                    <TableCell>
+                      <input
+                        type="number"
+                        min={1}
+                        max={31}
+                        aria-label={`${lt.name}: latest start day`}
+                        value={draft}
+                        onChange={(e) => setCutoffDrafts((d) => ({ ...d, [lt.id]: e.target.value }))}
+                        className="h-8 w-24 border border-input rounded px-2 text-sm bg-background outline-none focus:ring-1 focus:ring-ring"
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Button size="sm" variant={dirty ? "default" : "outline"} className="h-7 text-xs px-2" disabled={!dirty || saving} onClick={() => handleSaveCutoff(lt)}>
+                        {saving ? "…" : "Save"}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
       </div>
 
       {/* Per-leave-type restrictions */}
