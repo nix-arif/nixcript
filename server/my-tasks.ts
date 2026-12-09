@@ -19,8 +19,21 @@ import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 // many are waiting and since when. A workflow that doesn't let people act on
 // their own submissions (Org Approvals → self-action) leaves those out.
 
+export type TaskCategory = "People (HR)" | "Sales" | "Purchasing" | "Inventory" | "Other";
+
+// Which group of "Waiting for you" each kind of task sits in (by its key below)
+const CATEGORY_KEYS: Record<Exclude<TaskCategory, "Other">, string[]> = {
+  "People (HR)": ["leave", "leave-cancel", "leave-credit", "claim-check", "claim-rejection", "claim-approve", "travel", "travel-cancel", "payroll-approve", "payroll-publish", "invitation", "department"],
+  Sales: ["so", "case-actuals"],
+  Purchasing: ["pr", "po", "packing", "packing-amend", "packing-revision", "packing-central", "packing-amend-central", "packing-revision-central"],
+  Inventory: ["stock-movement", "stock-request", "shortfall", "expiring", "no-serial"],
+};
+const categoryOf = (key: string): TaskCategory =>
+  (Object.entries(CATEGORY_KEYS).find(([, keys]) => keys.includes(key))?.[0] as TaskCategory | undefined) ?? "Other";
+
 export interface MyTask {
   key: string;
+  category: TaskCategory;
   title: string;          // e.g. "Leave applications to approve"
   role: "Checker" | "Approver" | "Owner" | "Inventory" | "Specialist";
   count: number;
@@ -46,7 +59,7 @@ export async function getMyApprovalTasks(): Promise<MyTask[]> {
   const notMine = async (key: string, col: AnyPgColumn) =>
     (await isSelfActionAllowed(orgId, key)) ? undefined : or(isNull(col), ne(col, userId));
 
-  type Spec = Omit<MyTask, "count" | "oldest" | "waitingDays" | "detail"> & { run: () => Promise<{ count: number; oldest: Date | null; detail?: string }> };
+  type Spec = Omit<MyTask, "category" | "count" | "oldest" | "waitingDays" | "detail"> & { run: () => Promise<{ count: number; oldest: Date | null; detail?: string }> };
   const specs: Spec[] = [];
   const add = (perm: string | null, spec: Spec) => { if (perm === null || can(perm)) specs.push(spec); };
 
@@ -151,7 +164,7 @@ export async function getMyApprovalTasks(): Promise<MyTask[]> {
   const now = Date.now();
   const results = await Promise.all(specs.map(async ({ run, ...s }) => {
     const r = await run();
-    return { ...s, ...r, waitingDays: r.oldest ? Math.floor((now - r.oldest.getTime()) / 86_400_000) : null };
+    return { ...s, ...r, category: categoryOf(s.key), waitingDays: r.oldest ? Math.floor((now - r.oldest.getTime()) / 86_400_000) : null };
   }));
   return results.filter((t) => t.count > 0).sort((a, b) => (a.oldest?.getTime() ?? 0) - (b.oldest?.getTime() ?? 0));
 }

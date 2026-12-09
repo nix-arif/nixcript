@@ -27,6 +27,7 @@ import {
   AlertTriangleIcon,
   InboxIcon,
   PalmtreeIcon,
+  ChevronDownIcon,
 } from "lucide-react";
 
 const fmtDate = (d: Date | string) =>
@@ -542,9 +543,82 @@ function TeamLeavePanel({ data }: { data: TeamLeave }) {
   );
 }
 
+// A list this short is shown as it is; a longer one is grouped by category
+const FLAT_TASKS_MAX = 5;
+// waiting this many days is flagged
+const LATE_DAYS = 3;
+
+const waitedText = (days: number) => (days === 0 ? "since today" : `${days} day${days !== 1 ? "s" : ""}`);
+
+function TaskRow({ task: t, indented }: { task: MyTask; indented?: boolean }) {
+  const router = useRouter();
+  return (
+    <button type="button" onClick={() => router.push(t.href)}
+      className={cn("w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/40 transition-colors", indented && "sm:pl-10")}>
+      <span className="min-w-8 text-center text-sm font-semibold tabular-nums rounded-md px-1.5 py-0.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">{t.count}</span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-medium truncate">{t.title}</span>
+        <span className="block text-[11px] text-muted-foreground">
+          {t.role === "Inventory" ? "inventory" : `as ${t.role.toLowerCase()}`}
+          {t.detail ? <> · {t.detail}</> : t.waitingDays !== null && <> · oldest waiting {waitedText(t.waitingDays)}</>}
+        </span>
+      </span>
+      {t.waitingDays !== null && t.waitingDays >= LATE_DAYS && <AlertCircleIcon className="h-4 w-4 text-amber-500 shrink-0" />}
+      <span className="text-xs text-muted-foreground flex items-center gap-1 shrink-0">Open <ArrowRightIcon className="h-3 w-3" /></span>
+    </button>
+  );
+}
+
+// Collapsible categories, the one with the longest wait first and open; the headers keep
+// each closed category's count and wait in view
+function TaskGroups({ tasks }: { tasks: MyTask[] }) {
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const groups = [...new Set(tasks.map((t) => t.category))]
+    .map((category) => {
+      const mine = tasks.filter((t) => t.category === category);
+      return {
+        category,
+        tasks: mine,
+        count: mine.reduce((s, t) => s + t.count, 0),
+        // -1: nothing in it has a waiting time (e.g. expiring lots)
+        days: Math.max(-1, ...mine.map((t) => t.waitingDays ?? -1)),
+      };
+    })
+    .sort((a, b) => b.days - a.days);
+
+  return (
+    <div className="divide-y divide-border/60 border-t border-border/60">
+      {groups.map((g, i) => {
+        const open = toggled[g.category] ?? i === 0;
+        const late = g.days >= LATE_DAYS;
+        return (
+          <div key={g.category}>
+            <button type="button" aria-expanded={open} onClick={() => setToggled((m) => ({ ...m, [g.category]: !open }))}
+              className="w-full flex items-center gap-2 px-4 py-2.5 text-left bg-muted/20 hover:bg-muted/40 transition-colors">
+              <ChevronDownIcon className={cn("h-4 w-4 text-muted-foreground shrink-0 transition-transform", !open && "-rotate-90")} />
+              <span className="flex-1 min-w-0 text-sm font-semibold truncate">{g.category}</span>
+              {g.days >= 0 && (
+                <span className={cn("flex items-center gap-1 text-[11px] shrink-0", late ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
+                  {late && <AlertCircleIcon className="h-3.5 w-3.5" />}
+                  {g.days === 0 ? "today" : waitedText(g.days)}
+                </span>
+              )}
+              <span className="min-w-8 text-center text-xs font-semibold tabular-nums rounded-md px-1.5 py-0.5 bg-muted">{g.count}</span>
+            </button>
+            {open && (
+              <div className="divide-y divide-border/60 border-t border-border/60">
+                {g.tasks.map((t) => <TaskRow key={t.key} task={t} indented />)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // What this user must check or approve — longest-waiting first
 function MyTasksPanel({ tasks }: { tasks: MyTask[] }) {
-  const router = useRouter();
   const total = tasks.reduce((s, t) => s + t.count, 0);
   return (
     <div className="border rounded-xl overflow-hidden bg-card">
@@ -554,24 +628,12 @@ function MyTasksPanel({ tasks }: { tasks: MyTask[] }) {
       </div>
       {tasks.length === 0 ? (
         <EmptyState message="Nothing waiting for you." />
-      ) : (
+      ) : tasks.length <= FLAT_TASKS_MAX ? (
         <div className="divide-y divide-border/60 border-t border-border/60">
-          {tasks.map((t) => (
-            <button key={t.key} type="button" onClick={() => router.push(t.href)}
-              className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/40 transition-colors">
-              <span className="min-w-8 text-center text-sm font-semibold tabular-nums rounded-md px-1.5 py-0.5 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">{t.count}</span>
-              <span className="flex-1 min-w-0">
-                <span className="block text-sm font-medium truncate">{t.title}</span>
-                <span className="block text-[11px] text-muted-foreground">
-                  {t.role === "Inventory" ? "inventory" : `as ${t.role.toLowerCase()}`}
-                  {t.detail ? <> · {t.detail}</> : t.waitingDays !== null && <> · oldest waiting {t.waitingDays === 0 ? "since today" : `${t.waitingDays} day${t.waitingDays !== 1 ? "s" : ""}`}</>}
-                </span>
-              </span>
-              {t.waitingDays !== null && t.waitingDays >= 3 && <AlertCircleIcon className="h-4 w-4 text-amber-500 shrink-0" />}
-              <span className="text-xs text-muted-foreground flex items-center gap-1 shrink-0">Open <ArrowRightIcon className="h-3 w-3" /></span>
-            </button>
-          ))}
+          {tasks.map((t) => <TaskRow key={t.key} task={t} />)}
         </div>
+      ) : (
+        <TaskGroups tasks={tasks} />
       )}
     </div>
   );
