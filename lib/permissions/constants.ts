@@ -64,7 +64,7 @@ export const ALL_PERMISSIONS = [
   { key: "purchase-order:read:centralized",   label: "View All Supplier POs Across Owner's Organizations" },
   { key: "purchase-order:update:centralized", label: "Edit Supplier POs Across Owner's Organizations" },
   // the price paid to suppliers, where a page would otherwise show only quantities (Pending from Supplier)
-  { key: "purchase-order:view-cost", label: "View Supplier Cost Prices (already included when someone creates, edits or approves requisitions or supplier POs)" },
+  { key: "purchase-order:view-cost", label: "View Supplier Cost Prices (for people who only view)" },
 
   // Goods Receipt
   { key: "goods-receipt:create", label: "Record Goods Receipt" },
