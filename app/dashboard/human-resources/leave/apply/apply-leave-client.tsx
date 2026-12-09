@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { LeaveTypeRow, MyLeaveBalance } from "@/server/leave";
+import { useAvailableOn } from "../use-available-on";
 import { applyForLeave, createLeaveDocumentRecord } from "@/server/leave";
 import {
   ArrowLeftIcon,
@@ -104,7 +105,8 @@ export function ApplyLeaveClient({ leaveTypes, balances }: Props) {
   const effectiveStart = startDate;
   const effectiveEnd = isHalfDay ? startDate : endDate;
   const workingDays = calcWorkingDays(effectiveStart, effectiveEnd, isHalfDay);
-  const remaining = selectedBalance ? parseFloat(selectedBalance.remainingDays) : 0;
+  const availableOnDate = useAvailableOn(selectedTypeId, startDate);
+  const remaining = availableOnDate ?? (selectedBalance ? parseFloat(selectedBalance.remainingDays) : 0);
   const insufficientBalance = selectedType !== null && workingDays > 0 && workingDays > remaining;
   const noticeDays = calcNoticeDays(effectiveStart);
   const willBeEmergency =
@@ -398,6 +400,9 @@ export function ApplyLeaveClient({ leaveTypes, balances }: Props) {
                           <span className="ml-2 font-normal opacity-90">
                             (only {formatDays(remaining)} available)
                           </span>
+                        )}
+                        {!insufficientBalance && availableOnDate !== null && selectedBalance && availableOnDate !== parseFloat(selectedBalance.remainingDays) && (
+                          <span className="ml-2 font-normal opacity-90">({formatDays(availableOnDate)} available for that date)</span>
                         )}
                       </>
                     ) : (

@@ -18,6 +18,7 @@ import { getCachedSession } from "@/lib/auth/cached-session";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { assertSelfActionAllowed } from "@/lib/approvals/guard";
+import { lapsedDays, unusedGrants, type Taking } from "@/lib/leave/balance";
 import { notifyUsersWithPermission } from "@/server/notifications";
 import { nanoid } from "nanoid";
 import { eq, and, desc, asc, inArray, sql, ne, isNull, isNotNull, gte, lte } from "drizzle-orm";
@@ -69,10 +70,10 @@ export type MyLeaveBalance = LeaveEntitlementRow & {
   remainingDays: string;
   openingBalanceSetByName: string | null;
   openingUsedDaysSetByName: string | null;
-  // True once today is past the leave type's carryForwardExpiryMonths
-  // cutoff for this row's year — carryForwardDays itself is left untouched
-  // (historical record) but is excluded from remainingDays once expired.
+  // Carried-forward days that expired unused (carryForwardExpiryMonths) —
+  // carryForwardDays itself is left as it was; only these come off remainingDays.
   carryForwardExpired: boolean;
+  carryForwardLapsed: string;
   carryForwardExpiresOn: string | null;
   // Same idea as carryForwardExpired/Expiresn but for earned (credit-based)
   // leave — computed live from leaveCreditRequest rows, each with its own
@@ -116,6 +117,10 @@ async function requireAccess(permission: string) {
   const perms = await getUserPermissions(userId, orgId);
   if (!hasAccess(perms, permission)) throw new Error("You don't have permission to do this");
   return { session, orgId, userId, userName };
+}
+
+function ymdLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 // Working days = Monday–Friday that are not on the organisation's public
@@ -264,13 +269,66 @@ function carryForwardCutoff(expiryMonths: number, year: number): Date {
   return new Date(year, expiryMonths, 0, 23, 59, 59);
 }
 
-// null expiryMonths = never expires (today's behavior for every existing
-// leave type, unless HR opts in). `year` is the entitlement row's year —
-// carryForwardDays on that row was carried IN from the prior year, and
-// expires N months into THIS year.
-function isCarryForwardExpired(expiryMonths: number | null, year: number): boolean {
-  if (!expiryMonths) return false;
-  return new Date() > carryForwardCutoff(expiryMonths, year);
+// Carried-forward days that were not used by the leave type's cutoff, counted at `asOf`.
+// null expiryMonths = never expires. Leave taken before the system has no date, so it
+// is taken to have used the carried days first.
+function lapsedCarry(
+  type: LeaveTypeRow,
+  ent: LeaveEntitlementRow,
+  takings: Taking[],
+  asOf: string,
+): number {
+  if (!type.carryForwardExpiryMonths) return 0;
+  const carry = { days: parseFloat(ent.carryForwardDays), expiresOn: ymdLocal(carryForwardCutoff(type.carryForwardExpiryMonths, ent.year)) };
+  const beforeSystem = { days: parseFloat(ent.openingUsedDays), date: `${ent.year}-01-01` };
+  return lapsedDays([carry], [beforeSystem, ...takings], asOf);
+}
+
+// What can still be taken from an entitlement row. The balance screens and the check
+// when applying both use this, so they can't disagree.
+function remainingDaysOf(ent: LeaveEntitlementRow, carryLapsed: number, earned: number): number {
+  return parseFloat(ent.entitledDays) + parseFloat(ent.carryForwardDays) - carryLapsed
+    + parseFloat(ent.openingBalance) + earned
+    - parseFloat(ent.openingUsedDays) - parseFloat(ent.usedDays) - parseFloat(ent.pendingDays);
+}
+
+// Approved and pending leave of one type in a year
+async function takingsOfYear(orgId: string, userId: string, leaveTypeId: string, year: number): Promise<Taking[]> {
+  const rows = await db
+    .select({ date: leaveApplication.startDate, days: leaveApplication.totalDays })
+    .from(leaveApplication)
+    .where(
+      and(
+        eq(leaveApplication.organizationId, orgId),
+        eq(leaveApplication.userId, userId),
+        eq(leaveApplication.leaveTypeId, leaveTypeId),
+        inArray(leaveApplication.status, ["APPROVED", "PENDING"]),
+        gte(leaveApplication.startDate, `${year}-01-01`),
+        lte(leaveApplication.startDate, `${year}-12-31`),
+      ),
+    );
+  return rows.map((r) => ({ date: r.date, days: parseFloat(r.days) }));
+}
+
+// Days brought into `year` from the year before; null when there is nothing to work it out from.
+async function carryFromPreviousYear(orgId: string, userId: string, type: LeaveTypeRow, year: number): Promise<number | null> {
+  if (!type.carryForwardEnabled) return null;
+  const [prev] = await db
+    .select()
+    .from(leaveEntitlement)
+    .where(
+      and(
+        eq(leaveEntitlement.organizationId, orgId),
+        eq(leaveEntitlement.userId, userId),
+        eq(leaveEntitlement.leaveTypeId, type.id),
+        eq(leaveEntitlement.year, year - 1),
+      ),
+    )
+    .limit(1);
+  if (!prev) return null;
+  const takings = type.carryForwardExpiryMonths ? await takingsOfYear(orgId, userId, type.id, year - 1) : [];
+  const left = Math.max(0, remainingDaysOf(prev, lapsedCarry(type, prev, takings, `${year}-01-01`), 0));
+  return type.maxCarryForward !== null ? Math.min(left, type.maxCarryForward) : left;
 }
 
 async function generateApplicationNo(orgId: string): Promise<string> {
@@ -346,47 +404,28 @@ async function ensureEntitlement(
   const fullEntitledDays = getEntitledDays(type.entitlementRules, serviceYears);
   const entitledDays = prorateForJoinYear(fullEntitledDays, joinDate, year);
 
+  // Worked out again every time: the year before can still change after this year's
+  // row exists (leave for January applied for in December, a cancellation, a late record).
+  const carried = await carryFromPreviousYear(orgId, userId, type, year);
+
   if (existing[0]) {
-    // Keep entitledDays in sync with the leave type's current rules — usedDays/
-    // pendingDays/carryForwardDays/openingBalance are persisted state and stay untouched.
-    const fresh = entitledDays.toString();
-    if (fresh !== existing[0].entitledDays) {
+    // Keep entitledDays in sync with the leave type's current rules, and carry-forward
+    // with the year before. usedDays/pendingDays/openingBalance stay untouched.
+    const fresh = {
+      entitledDays: entitledDays.toString(),
+      carryForwardDays: carried === null ? existing[0].carryForwardDays : carried.toString(),
+    };
+    if (fresh.entitledDays !== existing[0].entitledDays || parseFloat(fresh.carryForwardDays) !== parseFloat(existing[0].carryForwardDays)) {
       await db
         .update(leaveEntitlement)
-        .set({ entitledDays: fresh, updatedAt: new Date() })
+        .set({ ...fresh, updatedAt: new Date() })
         .where(eq(leaveEntitlement.id, existing[0].id));
-      return { ...existing[0], entitledDays: fresh };
+      return { ...existing[0], ...fresh };
     }
     return existing[0];
   }
 
-  let carryForwardDays = 0;
-  if (type.carryForwardEnabled) {
-    const prevYear = await db
-      .select()
-      .from(leaveEntitlement)
-      .where(
-        and(
-          eq(leaveEntitlement.organizationId, orgId),
-          eq(leaveEntitlement.userId, userId),
-          eq(leaveEntitlement.leaveTypeId, type.id),
-          eq(leaveEntitlement.year, year - 1),
-        ),
-      )
-      .limit(1);
-    if (prevYear[0]) {
-      const prevEntitled = parseFloat(prevYear[0].entitledDays);
-      const prevUsed = parseFloat(prevYear[0].usedDays);
-      const prevCarry = parseFloat(prevYear[0].carryForwardDays);
-      const prevRemaining = prevEntitled + prevCarry - prevUsed;
-      carryForwardDays =
-        prevRemaining > 0
-          ? type.maxCarryForward !== null
-            ? Math.min(prevRemaining, type.maxCarryForward)
-            : prevRemaining
-          : 0;
-    }
-  }
+  const carryForwardDays = carried ?? 0;
 
   const row = {
     id: nanoid(),
@@ -712,15 +751,14 @@ function todayLocalDate(): string {
 
 // Earned-credit balance is computed live from approved leaveCreditRequest
 // rows rather than a stored running total — each approval has its own
-// expiresOn (set at approval time from the type's creditExpiryDays), so
-// "available" has to exclude expired ones individually, not as one shared
-// cutoff the way carryForwardExpiryMonths works. One batched query covers
-// every credit-based type the user has (or pass leaveTypeId to scope it to
-// one, e.g. from applyForLeave's balance check).
+// expiresOn (set at approval time from the type's creditExpiryDays). Leave
+// taken from a credit before it expired stays taken from it; only what was
+// left unused lapses. Credits are not tied to a year, so leave of other years
+// than `year` (which that year's row doesn't count) comes off `total` here.
 async function getEarnedAvailableByType(
   orgId: string,
   userId: string,
-  leaveTypeId?: string,
+  { leaveTypeId, year, asOf }: { leaveTypeId?: string; year: number; asOf: string },
 ): Promise<Record<string, { total: number; available: number; nextExpiryOn: string | null }>> {
   const rows = await db
     .select({
@@ -737,21 +775,32 @@ async function getEarnedAvailableByType(
         leaveTypeId ? eq(leaveCreditRequest.leaveTypeId, leaveTypeId) : undefined,
       ),
     );
+  if (rows.length === 0) return {};
+
+  const apps = await db
+    .select({ leaveTypeId: leaveApplication.leaveTypeId, date: leaveApplication.startDate, days: leaveApplication.totalDays })
+    .from(leaveApplication)
+    .where(
+      and(
+        eq(leaveApplication.organizationId, orgId),
+        eq(leaveApplication.userId, userId),
+        inArray(leaveApplication.status, ["APPROVED", "PENDING"]),
+        inArray(leaveApplication.leaveTypeId, [...new Set(rows.map((r) => r.leaveTypeId))]),
+      ),
+    );
 
   const today = todayLocalDate();
   const result: Record<string, { total: number; available: number; nextExpiryOn: string | null }> = {};
-  for (const r of rows) {
-    const bucket = result[r.leaveTypeId] ?? { total: 0, available: 0, nextExpiryOn: null };
-    const days = parseFloat(r.totalDays);
-    bucket.total += days;
-    const expired = r.expiresOn !== null && r.expiresOn < today;
-    if (!expired) {
-      bucket.available += days;
-      if (r.expiresOn && (!bucket.nextExpiryOn || r.expiresOn < bucket.nextExpiryOn)) {
-        bucket.nextExpiryOn = r.expiresOn;
-      }
-    }
-    result[r.leaveTypeId] = bucket;
+  for (const typeId of new Set(rows.map((r) => r.leaveTypeId))) {
+    const grants = rows.filter((r) => r.leaveTypeId === typeId).map((r) => ({ days: parseFloat(r.totalDays), expiresOn: r.expiresOn }));
+    const takings = apps.filter((a) => a.leaveTypeId === typeId).map((a) => ({ date: a.date, days: parseFloat(a.days) }));
+    const otherYears = takings.filter((t) => !t.date.startsWith(`${year}-`)).reduce((sum, t) => sum + t.days, 0);
+    const total = grants.reduce((sum, g) => sum + g.days, 0) - otherYears;
+    result[typeId] = {
+      total,
+      available: total - lapsedDays(grants, takings, asOf),
+      nextExpiryOn: unusedGrants(grants, takings).find((g) => g.days > 0 && g.expiresOn >= today)?.expiresOn ?? null,
+    };
   }
   return result;
 }
@@ -799,6 +848,7 @@ async function computeBalances(orgId: string, userId: string): Promise<MyLeaveBa
       code: leaveApplication.leaveTypeCode,
       name: leaveApplication.leaveTypeName,
       status: leaveApplication.status,
+      startDate: leaveApplication.startDate,
       totalDays: leaveApplication.totalDays,
     })
     .from(leaveApplication)
@@ -814,7 +864,7 @@ async function computeBalances(orgId: string, userId: string): Promise<MyLeaveBa
 
   const [ents, earnedByType, apps] = await Promise.all([
     Promise.all(types.map((type) => ensureEntitlement(orgId, userId, type, year, memberRows[0] ?? null))),
-    getEarnedAvailableByType(orgId, userId),
+    getEarnedAvailableByType(orgId, userId, { year, asOf: todayLocalDate() }),
     appsQuery,
   ]);
 
@@ -838,18 +888,13 @@ async function computeBalances(orgId: string, userId: string): Promise<MyLeaveBa
     else item.pendingDays = (parseFloat(item.pendingDays) + parseFloat(a.totalDays)).toFixed(2);
   }
 
+  const today = todayLocalDate();
   return types.map((type, i) => {
     const ent = ents[i];
-    const entitled = parseFloat(ent.entitledDays);
-    const carryExpired = isCarryForwardExpired(type.carryForwardExpiryMonths, ent.year);
-    const carry = carryExpired ? 0 : parseFloat(ent.carryForwardDays);
-    const opening = parseFloat(ent.openingBalance);
+    const takings = apps.filter((a) => a.leaveTypeId === type.id).map((a) => ({ date: a.startDate, days: parseFloat(a.totalDays) }));
+    const carryLapsed = lapsedCarry(type, ent, takings, today);
     const earnedInfo = earnedByType[type.id];
-    const earned = earnedInfo?.available ?? 0;
-    const openingUsed = parseFloat(ent.openingUsedDays);
-    const used = parseFloat(ent.usedDays);
-    const pending = parseFloat(ent.pendingDays);
-    const remaining = entitled + carry + opening + earned - openingUsed - used - pending;
+    const remaining = remainingDaysOf(ent, carryLapsed, earnedInfo?.available ?? 0);
     const byLabel = breakdownByType.get(type.id);
     const breakdown = byLabel && byLabel.size > 0
       ? [...byLabel.values()].sort((a, b) => (a.code === type.code ? -1 : b.code === type.code ? 1 : 0))
@@ -866,10 +911,9 @@ async function computeBalances(orgId: string, userId: string): Promise<MyLeaveBa
       earnedDays: (earnedInfo?.total ?? 0).toFixed(2),
       openingBalanceSetByName: ent.openingBalanceSetBy ? nameMap[ent.openingBalanceSetBy] ?? null : null,
       openingUsedDaysSetByName: ent.openingUsedDaysSetBy ? nameMap[ent.openingUsedDaysSetBy] ?? null : null,
-      carryForwardExpired: carryExpired,
-      carryForwardExpiresOn: cutoff
-        ? `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}-${String(cutoff.getDate()).padStart(2, "0")}`
-        : null,
+      carryForwardExpired: carryLapsed > 0,
+      carryForwardLapsed: carryLapsed.toFixed(2),
+      carryForwardExpiresOn: cutoff && ymdLocal(cutoff) >= today ? ymdLocal(cutoff) : null,
       earnedExpired: (earnedInfo?.total ?? 0) > (earnedInfo?.available ?? 0),
       earnedNextExpiryOn: earnedInfo?.nextExpiryOn ?? null,
       breakdown,
@@ -1332,11 +1376,44 @@ export type LeaveSubmitResult = { ok: true; id: string } | { ok: false; title: s
 export async function applyForLeave(data: ApplyLeaveInput): Promise<LeaveSubmitResult> {
   try {
     const { orgId, userId, userName } = await requireAccess("leave:apply");
-    const id = await createLeaveApplication({ orgId, applicantId: userId, applicantName: userName, data, year: new Date().getFullYear() });
+    const id = await createLeaveApplication({ orgId, applicantId: userId, applicantName: userName, data });
     return { ok: true, id };
   } catch (e) {
     return { ok: false, title: e instanceof Error ? e.message : "Couldn't submit the leave application" };
   }
+}
+
+// What leave starting on `startDate` can draw on: that year's balance, without
+// carried or earned days that will have expired unused by then.
+async function availableFor(orgId: string, userId: string, type: LeaveTypeRow, startDate: string) {
+  const year = parseInt(startDate.slice(0, 4), 10);
+  const today = todayLocalDate();
+  const asOf = startDate > today ? startDate : today;
+  const ent = await ensureEntitlement(orgId, userId, type, year);
+  const [takings, earned] = await Promise.all([
+    takingsOfYear(orgId, userId, type.id, year),
+    getEarnedAvailableByType(orgId, userId, { leaveTypeId: type.id, year, asOf }),
+  ]);
+  const available = remainingDaysOf(ent, lapsedCarry(type, ent, takings, asOf), earned[type.id]?.available ?? 0);
+  return { ent, available };
+}
+
+/** Days available for leave starting on a date — for the apply and record forms. null = can't tell. */
+export async function getLeaveAvailableOn(leaveTypeId: string, startDate: string, forUserId?: string): Promise<number | null> {
+  const session = await getSession();
+  const { orgId } = session;
+  const userId = forUserId ?? session.userId;
+  await requireAccess(userId === session.userId ? "leave:apply" : "leave:record");
+  // a half-typed year must not create a balance row
+  const year = parseInt(startDate.slice(0, 4), 10);
+  const thisYear = new Date().getFullYear();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || year < thisYear - 1 || year > thisYear + 1) return null;
+  const [[type], [m]] = await Promise.all([
+    db.select().from(leaveType).where(and(eq(leaveType.id, leaveTypeId), eq(leaveType.organizationId, orgId))).limit(1),
+    db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, orgId), eq(member.userId, userId), isNull(member.deletedAt))).limit(1),
+  ]);
+  if (!type || !m) return null;
+  return (await availableFor(orgId, userId, type, startDate)).available;
 }
 
 /**
@@ -1347,10 +1424,13 @@ export async function applyForLeave(data: ApplyLeaveInput): Promise<LeaveSubmitR
  * enough balance (leave beyond it is recorded as Unpaid Leave instead).
  */
 async function createLeaveApplication(p: {
-  orgId: string; applicantId: string; applicantName: string; data: ApplyLeaveInput; year: number;
+  orgId: string; applicantId: string; applicantName: string; data: ApplyLeaveInput;
   recordedBy?: { userId: string; name: string };
 }): Promise<string> {
-  const { orgId, data, year } = p;
+  const { orgId, data } = p;
+  // The year the leave falls in, not the year it is applied for: approving,
+  // rejecting and cancelling find the balance by the same date.
+  const year = parseInt(data.startDate.slice(0, 4), 10);
   const userId = p.applicantId;
   const own = !p.recordedBy;
   const who = own ? "you" : p.applicantName;
@@ -1415,17 +1495,9 @@ async function createLeaveApplication(p: {
   if (overlapping.length > 0)
     throw new Error(own ? "You have an existing leave application overlapping these dates" : `${who} already has leave overlapping these dates`);
 
-  const ent = await ensureEntitlement(orgId, userId, lt, year);
-  const entitled = parseFloat(ent.entitledDays);
-  // Expired carry-forward can't fund this application — enforced here
-  // (not just hidden in the UI), same as computeBalances excludes it from
-  // the displayed remaining total.
-  const carry = isCarryForwardExpired(lt.carryForwardExpiryMonths, year) ? 0 : parseFloat(ent.carryForwardDays);
-  const opening = parseFloat(ent.openingBalance);
-  const earned = (await getEarnedAvailableByType(orgId, userId, lt.id))[lt.id]?.available ?? 0;
+  const { ent, available } = await availableFor(orgId, userId, lt, data.startDate);
   const used = parseFloat(ent.usedDays);
   const pending = parseFloat(ent.pendingDays);
-  const available = entitled + carry + opening + earned - used - pending;
 
   if (totalDays > available) {
     throw new Error(
@@ -1520,7 +1592,6 @@ async function recordLeaveForMemberOrThrow(input: ApplyLeaveInput & { userId: st
   if (!m) throw new Error("That person isn't a member of this company");
   return createLeaveApplication({
     orgId, applicantId: input.userId, applicantName: m.name ?? "The member", data: input,
-    year: parseInt(input.startDate.slice(0, 4), 10),
     recordedBy: { userId: actorId, name: userName ?? "HR" },
   });
 }
@@ -2259,7 +2330,7 @@ export async function getLeaveSummary(): Promise<{ year: number; types: { code: 
       name: m.name ?? m.userId,
       balances: bal.map((b) => ({
         leaveTypeId: b.leaveTypeId, code: b.leaveTypeCode, name: b.leaveTypeName,
-        entitled: parseFloat(b.entitledDays), carryForward: b.carryForwardExpired ? 0 : parseFloat(b.carryForwardDays),
+        entitled: parseFloat(b.entitledDays), carryForward: parseFloat(b.carryForwardDays) - parseFloat(b.carryForwardLapsed),
         earned: parseFloat((b as { earnedDays?: string }).earnedDays ?? "0"), opening: parseFloat(b.openingBalance) - parseFloat(b.openingUsedDays),
         used: parseFloat(b.usedDays), pending: parseFloat(b.pendingDays), remaining: parseFloat(b.remainingDays),
       })),

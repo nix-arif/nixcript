@@ -287,19 +287,17 @@ export function LeaveBalancesClient({ members, leaveTypes, noticePolicies }: Pro
                           </TableCell>
                           <TableCell className="text-right text-sm text-muted-foreground">{fmtDays(b.entitledDays)}</TableCell>
                           <TableCell className="text-right text-sm text-muted-foreground">
+                            {fmtDays(b.carryForwardDays)}
                             {b.carryForwardExpired ? (
-                              <span className="line-through" title={`Expired ${b.carryForwardExpiresOn}`}>
-                                {fmtDays(b.carryForwardDays)}
+                              <span className="block text-[10px] text-destructive">
+                                {fmtDays(b.carryForwardLapsed)} expired
                               </span>
                             ) : (
-                              <>
-                                {fmtDays(b.carryForwardDays)}
-                                {b.carryForwardExpiresOn && (
-                                  <span className="block text-[10px] text-amber-600 dark:text-amber-400">
-                                    exp. {b.carryForwardExpiresOn}
-                                  </span>
-                                )}
-                              </>
+                              b.carryForwardExpiresOn && (
+                                <span className="block text-[10px] text-amber-600 dark:text-amber-400">
+                                  exp. {b.carryForwardExpiresOn}
+                                </span>
+                              )
                             )}
                           </TableCell>
                           <TableCell className="text-right text-sm text-muted-foreground">

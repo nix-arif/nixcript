@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { MyLeaveBalance, LeaveApplicationWithDetails, LeaveTypeRow, LeaveCreditRequestWithDetails } from "@/server/leave";
+import { useAvailableOn } from "./use-available-on";
 import {
   cancelLeave, applyForLeave, createLeaveDocumentRecord,
   requestLeaveCancellation, withdrawLeaveCancellation,
@@ -162,11 +163,11 @@ function StatusBadge({ status }: { status: string }) {
 function BalanceCard({ balance }: { balance: MyLeaveBalance }) {
   const entitled = parseFloat(balance.entitledDays);
   const carry = parseFloat(balance.carryForwardDays);
-  // remainingDays (server-computed) already excludes expired carry-forward
-  // from the balance — mirror that here so the progress bar/color threshold
-  // agree with the big number above them, while still showing the raw
-  // carried-in amount (with an "expired" note) in the breakdown below.
-  const carryEffective = balance.carryForwardExpired ? 0 : carry;
+  // remainingDays (server-computed) already leaves out carried days that expired
+  // unused — mirror that here so the progress bar/color threshold agree with the
+  // big number, while the breakdown below still shows what was carried in.
+  const carryLapsed = parseFloat(balance.carryForwardLapsed);
+  const carryEffective = carry - carryLapsed;
   const earned = parseFloat(balance.earnedDays);
   const used = parseFloat(balance.usedDays);
   const pending = parseFloat(balance.pendingDays);
@@ -217,7 +218,7 @@ function BalanceCard({ balance }: { balance: MyLeaveBalance }) {
             <span>
               Carried fwd
               {balance.carryForwardExpired ? (
-                <span className="text-destructive"> (expired)</span>
+                <span className="text-destructive"> ({formatDays(carryLapsed)}d expired)</span>
               ) : (
                 balance.carryForwardExpiresOn && (
                   <span className="text-amber-600 dark:text-amber-400"> (expires {balance.carryForwardExpiresOn})</span>
@@ -226,7 +227,7 @@ function BalanceCard({ balance }: { balance: MyLeaveBalance }) {
             </span>
             <span
               className={
-                balance.carryForwardExpired
+                carryEffective <= 0
                   ? "font-medium text-muted-foreground line-through"
                   : "font-medium text-blue-600 dark:text-blue-400"
               }
@@ -356,7 +357,8 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
   const selectedBalance = balances.find((b) => b.leaveTypeId === selectedTypeId) ?? null;
   const effectiveEnd = isHalfDay ? startDate : endDate;
   const workingDays = calcWorkingDays(startDate, effectiveEnd, isHalfDay, new Set(holidays));
-  const remaining = selectedBalance ? parseFloat(selectedBalance.remainingDays) : 0;
+  const availableOnDate = useAvailableOn(selectedTypeId, startDate);
+  const remaining = availableOnDate ?? (selectedBalance ? parseFloat(selectedBalance.remainingDays) : 0);
   const insufficientBalance = selectedType !== null && workingDays > 0 && workingDays > remaining;
   const isFormValid =
     selectedTypeId !== "" &&
@@ -608,6 +610,7 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                   <TableHead>Leave Type</TableHead>
                   <TableHead className="w-50">Period</TableHead>
                   <TableHead className="w-15 text-right">Days</TableHead>
+                  <TableHead>Reason</TableHead>
                   <TableHead className="w-27.5">Status</TableHead>
                   <TableHead className="w-32 text-right">Actions</TableHead>
                 </TableRow>
@@ -634,6 +637,9 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                     </TableCell>
                     <TableCell className="text-right text-sm font-medium">
                       {formatDays(app.totalDays)}
+                    </TableCell>
+                    <TableCell className="min-w-48 max-w-80 whitespace-normal text-sm text-muted-foreground">
+                      <span className="line-clamp-2 break-words" title={app.reason ?? undefined}>{app.reason || "—"}</span>
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={app.status} />
@@ -1047,6 +1053,9 @@ export function MyLeaveClient({ balances, applications, leaveTypes, creditReques
                               <span className="ml-2 font-normal opacity-90">
                                 (only {formatDays(remaining)} available)
                               </span>
+                            )}
+                            {!insufficientBalance && availableOnDate !== null && selectedBalance && availableOnDate !== parseFloat(selectedBalance.remainingDays) && (
+                              <span className="ml-2 font-normal opacity-90">({formatDays(availableOnDate)} available for that date)</span>
                             )}
                           </>
                         ) : (

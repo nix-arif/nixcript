@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { calculateLeaveDays, createLeaveDocumentRecord, getRecordLeaveOptions, recordLeaveForMember } from "@/server/leave";
+import { useAvailableOn } from "../../use-available-on";
 
 type Member = { id: string; name: string };
 type LType = { id: string; name: string; allowHalfDay: boolean; requiresDocument: boolean };
@@ -33,7 +34,8 @@ export function RecordLeaveClient({ members, types }: { members: Member[]; types
 
   const type = types.find((t) => t.id === typeId);
   const endDate = half ? start : end;
-  const left = balances.find((b) => b.leaveTypeId === typeId)?.remaining;
+  const availableOnDate = useAvailableOn(userId ? typeId : "", start, userId);
+  const left = availableOnDate ?? balances.find((b) => b.leaveTypeId === typeId)?.remaining;
 
   useEffect(() => {
     if (!userId) return;
