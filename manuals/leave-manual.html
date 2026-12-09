@@ -169,6 +169,8 @@ tbody tr:hover{background:var(--surface-2)}
       <a href="#overview">Overview</a>
       <a href="#types">Leave Types</a>
       <a href="#balance">Leave Balance</a>
+      <a href="#joiners" class="sub">Your First Year</a>
+      <a href="#expiry" class="sub">Expiring Days &amp; Next Year</a>
       <a href="#apply">How to Apply</a>
       <a href="#halfday" class="sub">Half-Day Leave</a>
       <a href="#docs" class="sub">Document Upload</a>
@@ -288,7 +290,7 @@ tbody tr:hover{background:var(--surface-2)}
           </tbody>
         </table>
       </div>
-      <div class="info">Entitlement days are based on your <strong>length of service</strong> (join date). The system calculates this automatically. Carry forward days from the previous year are added to your current balance.</div>
+      <div class="info">Entitlement days are based on your <strong>length of service</strong> (join date). The system calculates this automatically, and scales it down for the year you join (see <a href="#joiners">Your First Year</a>). Carry forward days from the previous year are added to your current balance.</div>
     </section>
 
     <section class="sec" id="balance">
@@ -326,7 +328,19 @@ tbody tr:hover{background:var(--surface-2)}
           <li><strong>Opening used days</strong> <em>subtracts</em> days — leave already taken before the system went live (e.g. 6 days taken January–June when the system started in July). It applies to that year only and does not carry forward.</li>
         </ul>
       </div>
-    </section>
+      <p style="font-size:13px;color:var(--muted)">Your applications are listed under <strong>Leave History</strong> on My Leave, and replacement leave claims under <strong>Replacement Credit Requests</strong>. Both show the reason you gave.</p>
+  <h3 id="joiners" style="margin-top:18px">Your First Year</h3>
+  <p>In the year you join, your leave is scaled by the months you work up to 31 December, rounded to the nearest half day: <strong>days a year × months ÷ 12</strong>. From the next year you get the full amount.</p>
+  <p>The month you start counts if you start on or before the day HR has set for that leave type. Unless HR changes it, that day is the <strong>1st</strong>.</p>
+  <p style="font-size:13px;color:var(--muted)">Example: 14 days a year, starting on <strong>2 November</strong>. With the day set to <strong>1</strong>, only December counts: 14 × 1 ÷ 12 = <strong>1 day</strong>. With the day set to <strong>2</strong> or later, November counts too: 14 × 2 ÷ 12 = <strong>2.5 days</strong>. These days can be used any time once you are added.</p>
+  <div class="info"><strong>For HR:</strong> set it under <strong>Human Resources → Leave Policy → New Joiners</strong>, per leave type and per company (<strong>1</strong> to <strong>31</strong>; 31 means the joining month always counts). A change applies at once to everyone who joined this year, based on the hire date in <strong>Organization → Members</strong> (or the date they were added if none is entered), so enter hire dates first. Lowering it can leave a balance below zero.</div>
+  <h3 id="expiry" style="margin-top:18px">Expiring Days &amp; Next Year</h3>
+  <ul style="margin:8px 0 0 18px;display:flex;flex-direction:column;gap:6px">
+    <li><strong>Carried-forward days and replacement credits</strong> may have a last day. Leave that <em>starts</em> on or before that day can use them. Only what is left unused expires.</li>
+    <li><strong>Leave for next year</strong> comes out of next year's balance, even if you apply this year. When you pick the dates, the form shows how many days are available for them.</li>
+    <li><strong>Carry forward</strong> is what is really left at the end of the year, up to the limit. It updates if last year's leave changes afterwards.</li>
+  </ul>
+</section>
 
     <section class="sec" id="apply">
       <div class="sec-hd"><span class="sec-n">04</span><h2>How to Apply for Leave</h2></div>
@@ -642,7 +656,8 @@ tbody tr:hover{background:var(--surface-2)}
           <tr><td style="font-weight:600;padding:10px 14px">Unauthorised absence</td><td style="color:var(--muted);padding:10px 14px">Record as Unpaid Leave.</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Approver's view</td><td style="color:var(--muted);padding:10px 14px">The applicant's balance for that leave type is shown on the approval screen (current year only).</td></tr>
           <tr><td style="font-weight:600;padding:10px 14px">Carry forward</td><td style="color:var(--muted);padding:10px 14px">Annual Leave only — unused days roll over (max 8 days).</td></tr>
-          <tr><td style="font-weight:600;padding:10px 14px">Balance year</td><td style="color:var(--muted);padding:10px 14px">Balances reset every January 1st.</td></tr>
+          <tr><td style="font-weight:600;padding:10px 14px">Balance year</td><td style="color:var(--muted);padding:10px 14px">Balances reset every January 1st. Leave counts in the year it starts.</td></tr>
+          <tr><td style="font-weight:600;padding:10px 14px">New joiners</td><td style="color:var(--muted);padding:10px 14px">First-year leave is scaled by months worked; HR sets which joining month counts (Leave Policy → New Joiners).</td></tr>
         </tbody>
       </table>
       <h3 style="margin-top:28px;margin-bottom:10px">All Statuses</h3>
