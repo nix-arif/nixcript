@@ -35,7 +35,8 @@ async function isReviewer(userId: string): Promise<boolean> {
   return !!row;
 }
 
-async function basePermissions(userId: string, organizationId: string): Promise<string[]> {
+// What the member's saved rows or department give them, without access that follows the work (use this when saving rows)
+export async function basePermissions(userId: string, organizationId: string): Promise<string[]> {
   // 1. Direct membership check
   const [memberData] = await db
     .select()

@@ -8,7 +8,8 @@ import { ALL_PERMISSIONS, PERMISSION_BUNDLES, bundleRevokeKeys, COST_IMPLIED_BY,
 import { KEY_GROUP, GROUP_DEFS } from "@/lib/permissions/groups";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
-import { SearchIcon, ChevronDownIcon, CheckIcon, ShieldIcon, LockIcon, PlusIcon } from "lucide-react";
+import { ArrowRightIcon, SearchIcon, ChevronDownIcon, CheckIcon, ShieldIcon, LockIcon, PlusIcon } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 // ── All managed permissions ────────────────────────────────────────────────────
@@ -18,6 +19,8 @@ import { cn } from "@/lib/utils";
 type PermEntry = { key: string; label: string };
 
 const ALL_MANAGED: PermEntry[] = [...ALL_PERMISSIONS];
+// counts only what this screen shows (approvals are counted on the Approvals page)
+const MANAGED_KEYS = new Set<string>(ALL_MANAGED.map((p) => p.key));
 
 // ── Permission groups ─────────────────────────────────────────────────────────
 
@@ -102,7 +105,7 @@ function MemberList({
         {filtered.map((m, i) => {
           const av = avatarColor(members.indexOf(m));
           const isSelected = selected?.userId === m.userId;
-          const activeCount = m.permissions.filter((p) => p.allowed).length;
+          const activeCount = m.permissions.filter((p) => p.allowed && MANAGED_KEYS.has(p.key)).length;
           return (
             <button
               key={m.userId}
@@ -493,7 +496,7 @@ export function AccessControlClient({
   }
 
   const activeCount = useMemo(
-    () => [...overrides.values()].filter(Boolean).length,
+    () => [...overrides].filter(([key, allowed]) => allowed && MANAGED_KEYS.has(key)).length,
     [overrides],
   );
 
@@ -504,7 +507,12 @@ export function AccessControlClient({
     <div className="p-6">
       <PageHeader
         title="Access control"
-        description="Choose a member, then give a ready-made preset or switch single permissions on and off."
+        description="Choose a member, then give a ready-made preset or switch single permissions on and off. Who checks or approves is set on the Approvals page."
+        action={
+          <Link href="/dashboard/admin/approvals" className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+            Approvals <ArrowRightIcon className="size-3.5" />
+          </Link>
+        }
       />
 
       <div className="grid grid-cols-1 md:grid-cols-[256px_1fr] rounded-xl border border-border overflow-hidden md:min-h-[560px]">

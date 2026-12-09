@@ -3,7 +3,7 @@
 import { db } from "@/db";
 import { member, user, userPermission, organization } from "@/db/schema";
 import { getCachedSession } from "@/lib/auth/cached-session";
-import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
+import { basePermissions, getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
@@ -104,6 +104,24 @@ async function assertCanGrant(actorId: string, orgId: string, key: string) {
   }
 }
 
+// A member with nothing saved gets access from their department, and the first saved row replaces all of it.
+// So save what they have today before adding or removing an approval.
+async function keepCurrentAccess(userId: string, orgId: string) {
+  const [saved] = await db
+    .select({ id: userPermission.id })
+    .from(userPermission)
+    .where(and(eq(userPermission.userId, userId), eq(userPermission.organizationId, orgId)))
+    .limit(1);
+  if (saved) return;
+
+  const current = (await basePermissions(userId, orgId)).filter((k) => k !== "*");
+  if (current.length === 0) return;
+  await db
+    .insert(userPermission)
+    .values(current.map((k) => ({ id: nanoid(), userId, organizationId: orgId, permissionKey: k, allowed: true })))
+    .onConflictDoNothing();
+}
+
 /* =========================
    ACTIONS
 ========================= */
@@ -123,19 +141,23 @@ export async function getApprovalMembers(): Promise<ApprovalMember[]> {
   const perms = await db
     .select()
     .from(userPermission)
-    .where(
-      and(
-        eq(userPermission.organizationId, orgId),
-        inArray(userPermission.userId, userIds),
-        inArray(userPermission.permissionKey, ALL_APPROVAL_KEYS as unknown as string[]),
-      ),
-    );
+    .where(and(eq(userPermission.organizationId, orgId), inArray(userPermission.userId, userIds)));
 
   const permMap: Record<string, Record<string, boolean>> = {};
   for (const p of perms) {
     if (!permMap[p.userId]) permMap[p.userId] = {};
     permMap[p.userId][p.permissionKey] = p.allowed;
   }
+
+  // nothing saved: they can still approve through their department, so show that too
+  await Promise.all(
+    members
+      .filter(m => m.role !== "owner" && !permMap[m.userId])
+      .map(async m => {
+        const current = await basePermissions(m.userId, orgId);
+        permMap[m.userId] = Object.fromEntries(current.map(k => [k, true]));
+      }),
+  );
 
   // Owners never hold explicit userPermission rows for approval keys — the
   // "*" wildcard in getUserPermissions()/hasAccess() bypasses this whole
@@ -246,6 +268,7 @@ export async function setCrossOrgApprovalPermission(
   }
 
   if (allowed) await assertCanGrant(actorId, orgId, permissionKey);
+  await keepCurrentAccess(targetUserId, targetOrgId);
 
   await db
     .insert(userPermission)
@@ -267,6 +290,7 @@ export async function setApprovalPermission(
 
   if (!ALL_APPROVAL_KEYS.includes(permissionKey as never)) throw new Error("Invalid permission key");
   if (allowed) await assertCanGrant(actorId, orgId, permissionKey);
+  await keepCurrentAccess(targetUserId, orgId);
 
   await db
     .insert(userPermission)

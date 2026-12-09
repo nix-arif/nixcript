@@ -178,8 +178,6 @@ export const ALL_PERMISSIONS = [
 
   // Sponsorship (the company sponsors an external party)
   { key: "sponsorship:read:own", label: "Request & View Own Sponsorships" },
-  { key: "sponsorship:check",    label: "Check Sponsorship Requests (1st level)" },
-  { key: "sponsorship:approve",  label: "Approve / Reject Sponsorship Requests (final)" },
   { key: "sponsorship:manage",   label: "Manage Sponsorships (view all, record spend and payment, close)" },
 
   // Performance review (HR templates and periods, self-assessment, manager review, sign-off)
@@ -228,6 +226,8 @@ export const APPROVAL_ONLY_KEYS = [
   "claim:check",
   "claim:approve",
   "travel:approve",
+  "sponsorship:check",
+  "sponsorship:approve",
   "payslip:approve",
   "payslip:publish",
   "payslip:recall",
@@ -640,10 +640,10 @@ export const BASIC_PERMISSIONS: PermissionKey[] = [
 
 export const PERMISSION_BUNDLES: PermissionBundle[] = [
   {
-    id: "sponsorship-approver",
-    label: "Sponsorship: Checker & Approver",
-    description: "Check and approve sponsorship requests, and see all of them.",
-    permissions: ["sponsorship:read:own", "sponsorship:check", "sponsorship:approve", "sponsorship:manage"],
+    id: "sponsorship-manager",
+    label: "Sponsorship Manager",
+    description: "See all sponsorship requests, record spend and payment, and close them. Who checks or approves them is set in Admin → Approvals.",
+    permissions: ["sponsorship:read:own", "sponsorship:manage"],
   },
   {
     id: "customer-issue-handler",
