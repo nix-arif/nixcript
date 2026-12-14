@@ -13,6 +13,8 @@ type Summary = { year: number; types: { code: string; name: string }[]; members:
 
 const n = (v: number) => (v % 1 === 0 ? String(v) : v.toFixed(1));
 const dShort = (ymd: string) => new Date(`${ymd}T00:00:00`).toLocaleDateString("en-MY", { day: "numeric", month: "short" });
+const dFull = (ymd: string) => new Date(`${ymd}T00:00:00`).toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" });
+const reasonsOf = (c: LeaveSummaryMember["credits"][number]) => [...new Set(c.reasons.map((r) => r.reason).filter(Boolean))].join("; ");
 const range = (a: string, b: string) => (a === b ? dShort(a) : `${dShort(a)} – ${dShort(b)}`);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const myToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(new Date());
@@ -103,6 +105,11 @@ export function LeaveSummaryClient({ summary }: { summary: Summary }) {
       Days: parseFloat(a.totalDays), Status: a.status, "Applied on": a.appliedOn, "Notice (days)": a.noticeDays,
     })));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(apps), "Applications");
+    const claims = summary.members.flatMap((m) => m.credits.map((c) => ({
+      Member: m.name, "Request no.": c.requestNo, "Worked from": c.dateFrom, "Worked to": c.dateUntil, Days: parseFloat(c.totalDays),
+      Reason: reasonsOf(c), Status: c.status, "Applied on": c.appliedOn, "Decided by": c.reviewedByName ?? "", "Decided on": c.reviewedOn ?? "", "Use by": c.expiresOn ?? "",
+    })));
+    if (claims.length > 0) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(claims), "Replacement credits");
     XLSX.writeFile(wb, `leave-summary-${summary.year}.xlsx`);
     toast.success("Excel downloaded");
   }
@@ -321,6 +328,29 @@ function MemberDetail({ m }: { m: LeaveSummaryMember }) {
             </table>
           )}
         </div>
+        {m.credits.length > 0 && (
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">Replacement credits ({m.credits.length})</div>
+            <table className="w-full text-xs">
+              <thead><tr className="text-muted-foreground border-b"><th className="text-left font-medium py-1 pr-2">No.</th><th className="text-left font-medium py-1 pr-2">Worked</th><th className="text-right font-medium py-1 pr-2">Days</th><th className="text-left font-medium py-1 pr-2">Reason</th><th className="text-left font-medium py-1 pr-2">Status</th><th className="text-left font-medium py-1">Use by</th></tr></thead>
+              <tbody>
+                {m.credits.map((c) => (
+                  <tr key={c.id} className="border-b border-border/40 align-top">
+                    <td className="py-1 pr-2 font-mono whitespace-nowrap">{c.requestNo}</td>
+                    <td className="py-1 pr-2 whitespace-nowrap">{range(c.dateFrom, c.dateUntil)}<span className="block text-[10px] text-muted-foreground">applied {dShort(c.appliedOn)}</span></td>
+                    <td className="py-1 pr-2 text-right tabular-nums">{n(parseFloat(c.totalDays))}</td>
+                    <td className="py-1 pr-2 min-w-48 max-w-80"><span className="line-clamp-2 break-words" title={c.reasons.map((r) => `${r.date}: ${r.reason}`).join("\n")}>{reasonsOf(c) || "—"}</span></td>
+                    <td className="py-1 pr-2">
+                      <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium capitalize", STATUS[c.status])}>{c.status.toLowerCase()}</span>
+                      {c.reviewedByName && c.reviewedOn && <span className="block mt-0.5 text-[10px] text-muted-foreground" title={c.reviewComment ?? undefined}>by {c.reviewedByName}, {dShort(c.reviewedOn)}</span>}
+                    </td>
+                    <td className="py-1 whitespace-nowrap">{c.status !== "APPROVED" ? "—" : c.expiresOn ? dFull(c.expiresOn) : "No limit"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
       <div className="min-w-56">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">Approved days by month</div>

@@ -86,6 +86,20 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
   // ── New joiners: which joining month still counts ─────────────────────
   const [cutoffDrafts, setCutoffDrafts] = useState<Record<string, string>>({});
 
+  async function handleToggleProrate(lt: LeaveTypeRow, value: boolean) {
+    const key = `${lt.id}:prorate`;
+    setTogglingKey(key);
+    try {
+      await must(updateLeaveType(lt.id, { prorateForNewJoiners: value }));
+      toast.success(`${lt.name} updated`);
+      router.refresh();
+    } catch (e: unknown) {
+      toast.error(errorText(e, "Couldn't save"));
+    } finally {
+      setTogglingKey(null);
+    }
+  }
+
   async function handleSaveCutoff(lt: LeaveTypeRow) {
     const day = Number(cutoffDrafts[lt.id]);
     const key = `${lt.id}:cutoff`;
@@ -153,7 +167,7 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
                           value={draft}
                           onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
                           placeholder="Not set"
-                          className="h-8 w-24 border border-input rounded px-2 text-sm bg-background outline-none focus:ring-1 focus:ring-ring"
+                          className="h-8 w-24 border border-input rounded px-2 text-sm bg-background outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
                         />
                       </TableCell>
                       <TableCell>
@@ -184,7 +198,9 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
       <div className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold">New Joiners</h2>
         <p className="text-xs text-muted-foreground max-w-2xl">
-          In the year someone joins, their leave is scaled by the months they work. Set the latest day they can
+          Under the Employment Act 1955 only annual leave is scaled by months worked in the year someone
+          joins. Sick, hospitalisation, maternity and other types give the full amount from the first day, so
+          switch scaling on only for a type your company policy scales. When it is on, set the latest day they can
           start and still have that month count. <b>1</b> counts it only when they start on the 1st; <b>7</b> also
           counts it for someone starting up to the 7th; <b>31</b> always counts it. For example, with 14 days a
           year, starting on 2 November gives 1 day at <b>1</b>, and 2.5 days at <b>2</b> or more.
@@ -198,6 +214,7 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
             <TableHeader>
               <TableRow className="bg-muted/40">
                 <TableHead>Leave type</TableHead>
+                <TableHead className="w-40">Scale by months worked</TableHead>
                 <TableHead className="w-52">Count the month if they start by day</TableHead>
                 <TableHead className="w-24" />
               </TableRow>
@@ -214,8 +231,17 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
                       {!lt.isActive && <span className="text-muted-foreground italic ml-1">(inactive)</span>}
                     </TableCell>
                     <TableCell>
+                      <Switch
+                        checked={lt.prorateForNewJoiners}
+                        disabled={togglingKey === `${lt.id}:prorate`}
+                        onCheckedChange={(v) => handleToggleProrate(lt, v)}
+                        aria-label={`${lt.name}: scale by months worked`}
+                      />
+                    </TableCell>
+                    <TableCell>
                       <input
                         type="number"
+                        disabled={!lt.prorateForNewJoiners}
                         min={1}
                         max={31}
                         aria-label={`${lt.name}: latest start day`}
@@ -225,7 +251,7 @@ export function LeavePolicyClient({ noticePolicies, leaveTypes }: Props) {
                       />
                     </TableCell>
                     <TableCell>
-                      <Button size="sm" variant={dirty ? "default" : "outline"} className="h-7 text-xs px-2" disabled={!dirty || saving} onClick={() => handleSaveCutoff(lt)}>
+                      <Button size="sm" variant={dirty ? "default" : "outline"} className="h-7 text-xs px-2" disabled={!dirty || saving || !lt.prorateForNewJoiners} onClick={() => handleSaveCutoff(lt)}>
                         {saving ? "…" : "Save"}
                       </Button>
                     </TableCell>

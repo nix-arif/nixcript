@@ -404,7 +404,11 @@ async function ensureEntitlement(
     : (memberRow[0]?.createdAt ?? new Date());
   const serviceYears = calcServiceYears(joinDate);
   const fullEntitledDays = getEntitledDays(type.entitlementRules, serviceYears);
-  const entitledDays = prorateForJoinYear(fullEntitledDays, joinDate, year, type.joinMonthCutoffDay);
+  const entitledDays = type.prorateForNewJoiners
+    ? prorateForJoinYear(fullEntitledDays, joinDate, year, type.joinMonthCutoffDay)
+    : joinDate.getFullYear() > year
+      ? 0 // hasn't joined as of this year
+      : fullEntitledDays;
 
   // Worked out again every time: the year before can still change after this year's
   // row exists (leave for January applied for in December, a cancellation, a late record).
@@ -551,6 +555,7 @@ export async function updateLeaveType(
     isActive: boolean;
     sortOrder: number;
     joinMonthCutoffDay: number;
+    prorateForNewJoiners: boolean;
   }>,
 ): Promise<LeaveActionResult> {
   return actionResult(async () => {
@@ -615,6 +620,7 @@ export async function seedDefaultLeaveTypes(): Promise<LeaveActionResult> {
         // notice period. Other types below are left unaffected (defaults).
         allowDuringProbation: false,
         blockedDuringNotice: true,
+        prorateForNewJoiners: true,
         sortOrder: 1,
         description: "Paid annual leave per Employment Act 1955",
         entitlementRules: [
@@ -2310,6 +2316,22 @@ export type LeaveSummaryApp = {
   acknowledgedAt: string | null; // when the member acknowledged it (recorded leave only)
 };
 
+// A replacement-leave claim, as the summary lists it
+export type LeaveSummaryCredit = {
+  id: string;
+  requestNo: string;
+  dateFrom: string;
+  dateUntil: string;
+  totalDays: string;
+  reasons: { date: string; reason: string }[];
+  status: string;
+  appliedOn: string;
+  reviewedByName: string | null;
+  reviewedOn: string | null;
+  reviewComment: string | null;
+  expiresOn: string | null;
+};
+
 export type LeaveSummaryMember = {
   userId: string;
   name: string;
@@ -2317,6 +2339,7 @@ export type LeaveSummaryMember = {
   takenDays: number;
   pendingDays: number;
   applications: LeaveSummaryApp[];
+  credits: LeaveSummaryCredit[]; // worked this year, still waiting, or still usable
   nextLeave: { startDate: string; endDate: string; leaveTypeName: string } | null;
   byMonth: number[];          // approved days per month (by start date)
   nextToWeekend: number;      // approved applications starting on a Monday or ending on a Friday
@@ -2332,7 +2355,7 @@ export async function getLeaveSummary(): Promise<{ year: number; types: { code: 
   const year = new Date().getFullYear();
   const today = todayLocalDate();
 
-  const [members, types, apps] = await Promise.all([
+  const [members, types, apps, credits] = await Promise.all([
     db.select({ userId: member.userId, name: user.name }).from(member).innerJoin(user, eq(user.id, member.userId))
       .where(and(eq(member.organizationId, orgId), isNull(member.deletedAt))).orderBy(asc(user.name)),
     db.select({ code: leaveType.code, name: leaveType.name }).from(leaveType)
@@ -2341,7 +2364,13 @@ export async function getLeaveSummary(): Promise<{ year: number; types: { code: 
       eq(leaveApplication.organizationId, orgId),
       gte(leaveApplication.startDate, `${year}-01-01`), lte(leaveApplication.startDate, `${year}-12-31`),
     )).orderBy(asc(leaveApplication.startDate)),
+    db.select({ credit: leaveCreditRequest, reviewedByName: user.name }).from(leaveCreditRequest)
+      .leftJoin(user, eq(user.id, leaveCreditRequest.reviewedBy))
+      .where(eq(leaveCreditRequest.organizationId, orgId)).orderBy(asc(leaveCreditRequest.dateFrom)),
   ]);
+  // credits are not tied to a year: also keep older ones that can still be used or are waiting
+  const listed = credits.filter(({ credit: c }) =>
+    c.dateUntil >= `${year}-01-01` || c.status === "PENDING" || (c.status === "APPROVED" && (c.expiresOn === null || c.expiresOn >= today)));
 
   const dayOf = (ymd: string) => new Date(`${ymd}T00:00:00`).getDay();
   // Balances for every member, a few at a time instead of one after another
@@ -2378,6 +2407,11 @@ export async function getLeaveSummary(): Promise<{ year: number; types: { code: 
       takenDays: approved.reduce((s, a) => s + parseFloat(a.totalDays), 0),
       pendingDays: mine.filter((a) => a.status === "PENDING").reduce((s, a) => s + parseFloat(a.totalDays), 0),
       applications,
+      credits: listed.filter(({ credit }) => credit.userId === m.userId).map(({ credit: c, reviewedByName }) => ({
+        id: c.id, requestNo: c.requestNo, dateFrom: c.dateFrom, dateUntil: c.dateUntil, totalDays: c.totalDays,
+        reasons: c.workLines.map((l) => ({ date: l.date, reason: l.reason })), status: c.status, appliedOn: myDate(c.createdAt),
+        reviewedByName, reviewedOn: c.reviewedAt ? myDate(c.reviewedAt) : null, reviewComment: c.reviewComment, expiresOn: c.expiresOn,
+      })),
       nextLeave: next ? { startDate: next.startDate, endDate: next.endDate, leaveTypeName: next.leaveTypeName } : null,
       byMonth,
       nextToWeekend: approved.filter((a) => dayOf(a.startDate) === 1 || dayOf(a.endDate) === 5).length,

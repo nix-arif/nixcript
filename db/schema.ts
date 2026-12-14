@@ -4514,6 +4514,9 @@ export const leaveType = pgTable(
     // Latest day of the month a member can start and still have that month count in
     // their joining year (prorateForJoinYear). 1 = the month counts only from the 1st.
     joinMonthCutoffDay: integer("join_month_cutoff_day").notNull().default(1),
+    // Scale the entitlement by months worked in the joining year. Under the Employment Act
+    // only annual leave is pro rata, so this is on for Annual Leave and off for the rest.
+    prorateForNewJoiners: boolean("prorate_for_new_joiners").notNull().default(false),
     // Org-wide policy toggles — checked against profile.employmentStatus /
     // member.leaveBlockedOnNotice in applyForLeave(). Defaults preserve
     // today's behavior (no restriction) for any existing/custom leave type;
