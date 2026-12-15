@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { organization, organizationProfile } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getPackingListDetail, getPackingListDetailCentralized, type PackingListWithItems } from "@/server/packing-list";
-import { getProductImageUrl } from "@/helper/product-image";
+import { getProductImageCandidates } from "@/helper/product-image";
 import { generatePackingListPdf, type PlPdfImage } from "@/app/dashboard/procurement/packing-list/[id]/print/generate-pl-pdf";
 
 export const maxDuration = 60;
@@ -38,8 +38,8 @@ async function itemImages(pl: PackingListWithItems): Promise<Map<string, PlPdfIm
   await Promise.all(pl.items.map(async (item) => {
     const candidates = [
       item.imageUrl,
-      item.designBrandCode?.trim() ? getProductImageUrl(item.designBrandCode.trim()) : "",
-      item.productCode?.trim() ? getProductImageUrl(item.productCode.trim()) : "",
+      ...getProductImageCandidates(item.designBrandCode),
+      ...getProductImageCandidates(item.productCode),
     ].filter((u): u is string => !!u);
     for (const url of candidates) {
       const img = await get(url);

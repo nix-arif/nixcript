@@ -66,7 +66,7 @@ function mapRow(row: Record<string, any>): ProductRow {
     sellingUnitPrice: get("sellingunitprice", "selling unit price", "unitprice", "unit price", "price", "harga"),
     uom: get("uom", "oum", "unit", "unit of measure"),
     supplier: get("supplier", "vendor", "pembekal"),
-    brand: get("brand", "jenama", "make"),
+    brand: get("brand", "jenama", "make", "mda brand"),
     mdaRegistrationNo: get(
       "mdaregistrationno",
       "mda registration no",

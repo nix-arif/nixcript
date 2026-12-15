@@ -29,7 +29,7 @@ import { RequestAmendButton, AmendmentPanel, type AmendApproval } from "./amend-
 import { AmendmentLog } from "./amendment-log";
 import { RequestRevisionButton, RevisionPanel } from "./revision-panel";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { getProductImageUrl } from "@/helper/product-image";
+import { getProductImageCandidates } from "@/helper/product-image";
 import { InspectionMediaStrip as PhotoThumbnails } from "@/components/inspection-media";
 
 const PO_COLORS = [
@@ -57,8 +57,8 @@ function ItemImageThumb({ imageUrl, productCode, designBrandCode }: { imageUrl: 
 
   const candidates = [
     imageUrl,
-    designBrandCode?.trim() ? getProductImageUrl(designBrandCode.trim()) : "",
-    productCode?.trim() ? getProductImageUrl(productCode.trim()) : "",
+    ...getProductImageCandidates(designBrandCode),
+    ...getProductImageCandidates(productCode),
   ].filter(Boolean) as string[];
   const src = candidates[idx];
 

@@ -75,11 +75,18 @@ const STATUS = {
 } as const;
 type StatusType = (typeof STATUS)[keyof typeof STATUS];
 const NEW_COLS = [
-  "Registration No",
-  "Page No",
-  "Valid From",
-  "Expired On",
-  "PDF File",
+  "MDA Registration No",
+  "MDA Page No",
+  "MDA Valid From",
+  "MDA Expired On",
+  "MDA PDF File",
+  "MDA Match X",
+  "MDA Match Y",
+  "MDA Row Height",
+  "MDA Page Width",
+  "MDA Page Height",
+  "MDA Status",
+  "MDA Brand",
 ];
 
 // ── FileZone component ────────────────────────────────────────────────────────
@@ -285,6 +292,20 @@ export function CertificateMatcher() {
     } catch {
       setColStatus("notfound");
     }
+  };
+
+  // Only the first column is needed to match. The rest are carried into the result file
+  // and then saved to the product, so fill what you have. The MDA columns are added by the matcher.
+  const handleDownloadTemplate = () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["Product Code", "Description", "Selling Unit Price", "UOM", "Supplier", "Brand"],
+      ["BMS-001", "Example product name", "150.00", "unit", "Supplier Sdn Bhd", "BrandName"],
+      ["MAG-TRAY-01", "Instrument tray (leave Brand empty to use the PDF file name)", "35.00", "pcs", "Supplier Sdn Bhd", ""],
+    ]);
+    ws["!cols"] = [22, 40, 18, 8, 22, 16].map((wch) => ({ wch }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Products");
+    XLSX.writeFile(wb, "certificate-matcher-template.xlsx");
   };
 
   const handleColChange = (val: string) => {
@@ -551,6 +572,23 @@ export function CertificateMatcher() {
               }}
             >
               Spreadsheet
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                style={{
+                  marginLeft: 10,
+                  fontSize: 10,
+                  color: "#818cf8",
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  textDecoration: "underline",
+                  textTransform: "none",
+                  letterSpacing: 0,
+                }}
+              >
+                Download template (.xlsx)
+              </button>
             </div>
             <FileZone
               label="Upload .xlsx or .csv"
@@ -923,7 +961,7 @@ export function CertificateMatcher() {
                 Preview — first {preview.length} rows
               </div>
               <span style={{ fontSize: 10, color: "#374151" }}>
-                5 new columns highlighted
+                new MDA columns highlighted
               </span>
             </div>
             <div style={{ overflowX: "auto" }}>
@@ -981,7 +1019,7 @@ export function CertificateMatcher() {
                                 ? "#a5b4fc"
                                 : "#374151"
                               : "#9ca3af",
-                            fontFamily: ["Registration No", "Page No"].includes(
+                            fontFamily: ["MDA Registration No", "MDA Page No"].includes(
                               h,
                             )
                               ? "'DM Mono', monospace"
@@ -1066,7 +1104,7 @@ export function CertificateMatcher() {
                 [
                   "⬇",
                   "Download enriched output",
-                  "Adds: Registration No, Page No, Valid From, Expired On, PDF File.",
+                  "Adds the MDA columns and an MDA Status: Medical device, Not a medical device (MDAPC / NON-MD certificates), Needs review, or No certificate.",
                 ],
               ] as [string, string, string][]
             ).map(([icon, title, desc], i) => (

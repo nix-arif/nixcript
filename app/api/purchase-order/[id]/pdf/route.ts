@@ -5,7 +5,7 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { getProductImageUrl } from "@/helper/product-image";
+import { getProductImageCandidates } from "@/helper/product-image";
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -81,15 +81,21 @@ export async function GET(req: Request, { params }: Props) {
           } catch { /* fall through to catalog */ }
         }
 
-        // Fallback to public catalog image (an OEM item's: the product of its design brand code)
-        const catalogCode = (item.sourcingType === "oem" && item.designBrandCode?.trim()) || item.productCode;
-        if (!imgUrl && catalogCode) {
-          imgUrl = getProductImageUrl(catalogCode);
-        }
-
         if (imgUrl) {
           const result = await fetchImageBytes(imgUrl);
-          if (result) itemImages.set(item.rowNo, result);
+          if (result) { itemImages.set(item.rowNo, result); return; }
+        }
+
+        // Fallback to public catalog image (an OEM item's: the product of its design brand code),
+        // whichever of .jpg/.jpeg/.png/.webp it was saved as. pdf-lib embeds only JPEG and PNG, so
+        // a file of another type is skipped.
+        const catalogCode = (item.sourcingType === "oem" && item.designBrandCode?.trim()) || item.productCode;
+        for (const url of getProductImageCandidates(catalogCode)) {
+          const result = await fetchImageBytes(url);
+          if (result && ((result.bytes[0] === 0xff && result.bytes[1] === 0xd8) || (result.bytes[0] === 0x89 && result.bytes[1] === 0x50))) {
+            itemImages.set(item.rowNo, result);
+            return;
+          }
         }
       }),
     );

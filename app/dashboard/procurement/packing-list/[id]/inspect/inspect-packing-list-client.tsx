@@ -33,7 +33,7 @@ import { LineIssueChips } from "@/components/line-issue-chips";
 import { ReplacementChips } from "@/components/replacement-chips";
 import { ReceiptHistoryChips, PoLineLedger } from "@/components/receipt-history-chips";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { getProductImageUrl } from "@/helper/product-image";
+import { getProductImageCandidates } from "@/helper/product-image";
 import { INSPECTION_MEDIA_ACCEPT, inspectionMediaProblem, mediaKindOf } from "@/lib/inspection-media";
 import { DownloadMediaButton, InspectionMediaThumb, InspectionMediaView } from "@/components/inspection-media";
 
@@ -97,8 +97,8 @@ function ItemImageThumb({ imageUrl, productCode, designBrandCode }: { imageUrl: 
 
   const candidates = [
     imageUrl,
-    designBrandCode?.trim() ? getProductImageUrl(designBrandCode.trim()) : "",
-    productCode?.trim() ? getProductImageUrl(productCode.trim()) : "",
+    ...getProductImageCandidates(designBrandCode),
+    ...getProductImageCandidates(productCode),
   ].filter(Boolean) as string[];
   const src = candidates[idx];
 

@@ -12,3 +12,15 @@ export function getProductImageUrl(code: string, ext: string = "jpg"): string {
   if (!base || !code) return "";
   return `${base}/${encodeURIComponent(code.replace(/\//g, ":"))}.${ext}`;
 }
+
+// Catalogue pictures can be saved as any of these (product search tries them in this order),
+// so a screen that only asks for .jpg misses a .jpeg/.png/.webp that search finds.
+export const PRODUCT_IMAGE_EXTS = ["jpg", "jpeg", "png", "webp"] as const;
+
+// Every address a product's picture might be at, in the order to try them. Empty when the
+// code is blank or the images address isn't set.
+export function getProductImageCandidates(code: string | null | undefined): string[] {
+  const c = code?.trim();
+  if (!c) return [];
+  return PRODUCT_IMAGE_EXTS.map((ext) => getProductImageUrl(c, ext)).filter(Boolean);
+}

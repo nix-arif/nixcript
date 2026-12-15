@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import { PoBadge } from "@/components/po-badge";
 import { comparePoNo } from "@/lib/po-sort";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { getProductImageUrl } from "@/helper/product-image";
+import { getProductImageCandidates } from "@/helper/product-image";
 
 const PO_COLORS = [
   { bg: "bg-blue-50/50 dark:bg-blue-950/15", header: "bg-blue-100/70 dark:bg-blue-900/30", border: "border-blue-200 dark:border-blue-800/50", stripe: "bg-blue-100/60 dark:bg-blue-900/25" },
@@ -48,8 +48,8 @@ function ItemImageThumb({ imageUrl, productCode, designBrandCode }: { imageUrl: 
 
   const candidates = [
     imageUrl,
-    designBrandCode?.trim() ? getProductImageUrl(designBrandCode.trim()) : "",
-    productCode?.trim() ? getProductImageUrl(productCode.trim()) : "",
+    ...getProductImageCandidates(designBrandCode),
+    ...getProductImageCandidates(productCode),
   ].filter(Boolean) as string[];
   const src = candidates[idx];
 

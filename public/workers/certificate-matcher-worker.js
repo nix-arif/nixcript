@@ -133,6 +133,25 @@ function findRegistrationNo(text) {
   return "";
 }
 
+// Product classification certificates (MDAPC...) say the product is NOT a medical device.
+// Their number has no hyphen, so findRegistrationNo above misses it. Look in the first page
+// text, then in the file name (e.g. MAGNATE_MDAPC2021307_NON-MD_GALLIPOT.pdf).
+function findMdapcNo(text, fileName) {
+  const m = (text || "").match(/MDAPC\s?\d{5,}/i) || (fileName || "").match(/MDAPC\d{5,}/i);
+  return m ? m[0].replace(/\s+/g, "").toUpperCase() : "";
+}
+
+// The first word of the certificate's file name is the brand (MAGNATE_MDAPC2021307_...pdf).
+function brandFromFile(fileName) {
+  const base = (fileName || "").replace(/\.pdf$/i, "").trim();
+  const m = base.match(/^[^_\s]+/);
+  return m ? m[0] : "";
+}
+
+function isNonMdFile(fileName) {
+  return /non[-_ ]?md/i.test(fileName || "");
+}
+
 self.onmessage = async (e) => {
   const { xlsxData, allPages, productCodeColumn, pdfIdentifierColumn } = e.data;
 
@@ -220,7 +239,9 @@ self.onmessage = async (e) => {
         matchY = "",
         rowHeight = "",
         pageWidth = "",
-        pageHeight = "";
+        pageHeight = "",
+        status = "No certificate",
+        brand = "";
 
       if (code) {
         // Match only within the identifier column band (or all items if no
@@ -248,6 +269,15 @@ self.onmessage = async (e) => {
 
           const fp = firstPageMap[best.fileName] || "";
           regNo = findRegistrationNo(fp);
+          const mdapcNo = findMdapcNo(fp, best.fileName);
+          if (!regNo && mdapcNo) regNo = mdapcNo;
+          brand = brandFromFile(best.fileName);
+          status =
+            regNo.startsWith("MDAPC") || isNonMdFile(best.fileName)
+              ? "Not a medical device"
+              : regNo
+                ? "Medical device"
+                : "Needs review";
           const { validFrom: vf, expiredOn: eo } = parseValidityRange(fp);
           validFrom = vf;
           expiredOn = eo;
@@ -268,6 +298,8 @@ self.onmessage = async (e) => {
         "MDA Row Height": rowHeight,
         "MDA Page Width": pageWidth,
         "MDA Page Height": pageHeight,
+        "MDA Status": status,
+        "MDA Brand": brand,
       });
 
       if (ri % 20 === 0) {
@@ -298,6 +330,8 @@ self.onmessage = async (e) => {
       "MDA Row Height",
       "MDA Page Width",
       "MDA Page Height",
+      "MDA Status",
+      "MDA Brand",
     ];
     const outWb = XLSX.utils.book_new();
     const outWs = XLSX.utils.json_to_sheet(enriched);
