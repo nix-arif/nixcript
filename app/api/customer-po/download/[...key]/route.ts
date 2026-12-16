@@ -20,19 +20,24 @@ const s3 = new S3Client({
 
 const BUCKET = process.env.R2_CUSTOMER_PURCHASE_ORDER_BUCKET!;
 
+// The address ends in the file's own name (".pdf"), which Cloudflare treats as a static file and
+// caches. These answers depend on who is asking, so none of them may be kept: a stored "Not found"
+// would outlive a permission change, and a stored redirect would hand the file to the next caller.
+const NO_STORE = { "Cache-Control": "private, no-store" };
+
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ key: string[] }> },
 ) {
   const session = await getCachedSession();
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   const orgId = session.session.activeOrganizationId;
-  if (!orgId) return NextResponse.json({ error: "No active org" }, { status: 400 });
+  if (!orgId) return NextResponse.json({ error: "No active org" }, { status: 400, headers: NO_STORE });
   const perms = await getUserPermissions(session.user.id, orgId);
   // View Customer POs: this company's files. View All Customer POs: every company of the same owner.
   const allOrgs = hasAccess(perms, "customer-po:read:centralized");
   if (!allOrgs && !hasAccess(perms, "customer-po:read"))
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    return NextResponse.json({ error: "Forbidden" }, { status: 403, headers: NO_STORE });
   const orgIds = allOrgs ? await getOwnerOrgIds(orgId) : [orgId];
 
   const { key: keyParts } = await params;
@@ -65,12 +70,12 @@ export async function GET(
         )
         .limit(1);
 
-  if (!earlier) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!earlier) return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
 
   const url = await getSignedUrl(
     s3,
     new GetObjectCommand({ Bucket: BUCKET, Key: fileKey }),
     { expiresIn: 900 },
   );
-  return NextResponse.redirect(url);
+  return NextResponse.redirect(url, { headers: NO_STORE });
 }

@@ -7,16 +7,20 @@ import { db } from "@/db";
 import { ledgerDocument } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
+// The address ends in the file's own name, which Cloudflare treats as a static file and caches.
+// These answers depend on who is asking, so none of them may be kept.
+const NO_STORE = { "Cache-Control": "private, no-store" };
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ key: string[] }> }
 ) {
   const session = await getCachedSession();
-  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   const orgId = session.session.activeOrganizationId;
-  if (!orgId) return NextResponse.json({ error: "No active org" }, { status: 400 });
+  if (!orgId) return NextResponse.json({ error: "No active org" }, { status: 400, headers: NO_STORE });
   const perms = await getUserPermissions(session.user.id, orgId);
-  if (!hasAccess(perms, "account:read")) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!hasAccess(perms, "account:read")) return NextResponse.json({ error: "Forbidden" }, { status: 403, headers: NO_STORE });
 
   const { key: keyParts } = await params;
   const fileKey = keyParts.join("/");
@@ -26,9 +30,9 @@ export async function GET(
     .where(eq(ledgerDocument.fileKey, fileKey))
     .limit(1);
   if (!doc[0] || doc[0].organizationId !== orgId) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
   }
 
   const url = await getPresignedDownloadUrl(fileKey, doc[0].fileName);
-  return NextResponse.redirect(url);
+  return NextResponse.redirect(url, { headers: NO_STORE });
 }
