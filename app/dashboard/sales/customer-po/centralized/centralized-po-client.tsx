@@ -5,6 +5,7 @@ import { OrderProgressBadge } from "@/components/so-stock-chip";
 import { RevBadge, useRevisions } from "@/components/amendment-history";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { toast } from "sonner";
 import { getCustomerPosCentralized, type CentralizedCustomerPo } from "@/server/customer-purchase-order";
 import { Button } from "@/components/ui/button";
@@ -60,15 +61,17 @@ export function CentralizedCustomerPoClient({ initialPos, kind = "external", cat
   // Server data re-sent (live refresh / router.refresh): show it
   const [seenInitialPos, setSeenInitialPos] = useState(initialPos);
   if (initialPos !== seenInitialPos) { setSeenInitialPos(initialPos); setPos(initialPos); }
-  const [search, setSearch] = useState("");
-  const [orgFilter, setOrgFilter] = useState<string | null>(null);
+  // search and filters are kept for this tab, so they're still there after opening a CPO and coming back
+  const keep = `cpo-central:${kind}`;
+  const [search, setSearch] = usePersistedState(`${keep}:search`, "");
+  const [orgFilter, setOrgFilter] = usePersistedState<string | null>(`${keep}:org`, null);
   const [refreshing, setRefreshing] = useState(false);
 
   const orgs = [...new Set(pos.map((p) => p.organizationName))].sort();
 
   // the stat cards count the company chosen (and the categories chosen)
   const inOrg = orgFilter ? pos.filter((p) => p.organizationName === orgFilter) : pos;
-  const f = useListFilters(inOrg, categories, CPO_STATS, true);
+  const f = useListFilters(inOrg, categories, CPO_STATS, true, keep);
 
   const revs = useRevisions("cpo", pos.map((x) => x.id)); // amended: Rev N by the number
   const filtered = f.inScope.filter((p) => {
