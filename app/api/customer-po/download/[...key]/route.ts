@@ -6,7 +6,8 @@ import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { db } from "@/db";
 import { customerPurchaseOrder, documentAmendment } from "@/db/schema";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 
 const s3 = new S3Client({
   region: "auto",
@@ -28,8 +29,11 @@ export async function GET(
   const orgId = session.session.activeOrganizationId;
   if (!orgId) return NextResponse.json({ error: "No active org" }, { status: 400 });
   const perms = await getUserPermissions(session.user.id, orgId);
-  if (!hasAccess(perms, "customer-po:read"))
+  // View Customer POs: this company's files. View All Customer POs: every company of the same owner.
+  const allOrgs = hasAccess(perms, "customer-po:read:centralized");
+  if (!allOrgs && !hasAccess(perms, "customer-po:read"))
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const orgIds = allOrgs ? await getOwnerOrgIds(orgId) : [orgId];
 
   const { key: keyParts } = await params;
   const fileKey = keyParts.join("/");
@@ -39,13 +43,13 @@ export async function GET(
     .from(customerPurchaseOrder)
     .where(
       and(
-        eq(customerPurchaseOrder.organizationId, orgId),
+        inArray(customerPurchaseOrder.organizationId, orgIds),
         eq(customerPurchaseOrder.documentKey, fileKey),
       ),
     )
     .limit(1);
 
-  // or the file an earlier revision of one of this company's customer POs had
+  // or the file an earlier revision of one of those customer POs had
   const [earlier] = row
     ? [row]
     : await db
@@ -55,7 +59,7 @@ export async function GET(
         .where(
           and(
             eq(documentAmendment.docType, "cpo"),
-            eq(customerPurchaseOrder.organizationId, orgId),
+            inArray(customerPurchaseOrder.organizationId, orgIds),
             sql`${documentAmendment.changes}->'before'->'doc'->>'documentKey' = ${fileKey}`,
           ),
         )
