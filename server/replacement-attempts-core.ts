@@ -186,7 +186,12 @@ export async function autoLinkReplacementsForPackingList(packingListId: string, 
     .orderBy(asc(goodsReceiptItem.inspectedAt));
   if (returns.length === 0) return 0;
 
-  const existing = await db.select().from(returnReplacementAttempt).where(inArray(returnReplacementAttempt.goodsReceiptItemId, returns.map((r) => r.id)));
+  // Links already on these returns, and on these lines: most were made when the packing list was created
+  const existing = await db.select().from(returnReplacementAttempt).where(or(
+    inArray(returnReplacementAttempt.goodsReceiptItemId, returns.map((r) => r.id)),
+    inArray(returnReplacementAttempt.packingListItemId, lines.map((l) => l.id)),
+  ));
+  const linked = new Set(existing.map((a) => `${a.goodsReceiptItemId}|${a.packingListItemId}`));
   const uncovered = new Map<string, number>();
   const attemptCount = new Map<string, number>();
   for (const r of returns) {
@@ -198,10 +203,12 @@ export async function autoLinkReplacementsForPackingList(packingListId: string, 
 
   const rows: (typeof returnReplacementAttempt.$inferInsert)[] = [];
   for (const line of lines) {
-    let lineLeft = num(line.qtyExpected);
+    // only the part of the line that isn't standing in for some return already
+    let lineLeft = num(line.qtyExpected) - existing.filter((a) => a.packingListItemId === line.id).reduce((sum, a) => sum + num(a.qtyAllocated), 0);
     for (const r of returns) {
       if (lineLeft <= 1e-9) break;
       if (r.purchaseOrderItemId !== line.purchaseOrderItemId) continue;
+      if (linked.has(`${r.id}|${line.id}`)) continue; // one link per return and line
       const take = Math.min(lineLeft, uncovered.get(r.id) ?? 0);
       if (take <= 1e-9) continue;
       lineLeft -= take;
@@ -211,6 +218,7 @@ export async function autoLinkReplacementsForPackingList(packingListId: string, 
       rows.push({ id: nanoid(), organizationId: orgId, goodsReceiptItemId: r.id, packingListItemId: line.id, attemptNo: n, qtyAllocated: String(take), createdBy: userId });
     }
   }
-  if (rows.length > 0) await db.insert(returnReplacementAttempt).values(rows);
+  // another run of this at the same moment may have linked a pair first
+  if (rows.length > 0) await db.insert(returnReplacementAttempt).values(rows).onConflictDoNothing();
   return rows.length;
 }
