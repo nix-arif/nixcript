@@ -6,6 +6,7 @@ import { cascadeCategories, mapCategoriesToOrg, quotationCategories, resolveCate
 import { db } from "@/db";
 import {
   customerPurchaseOrder,
+  documentAmendment,
   customer,
   salesOrder,
   deliveryOrder,
@@ -63,11 +64,6 @@ export async function getCustomerPoDocumentUploadUrl(
     ...(mimeType ? { ContentType: mimeType } : {}),
   });
   return { key, uploadUrl: await getSignedUrl(s3, cmd, { expiresIn: 3600 }) };
-}
-
-export async function getCustomerPoDocumentDownloadUrl(key: string): Promise<string> {
-  const cmd = new GetObjectCommand({ Bucket: BUCKET, Key: key });
-  return getSignedUrl(s3, cmd, { expiresIn: 3600 });
 }
 
 async function deleteDocument(key: string | null | undefined) {
@@ -730,8 +726,8 @@ async function applyCustomerPoUpdate(existing: CustomerPo, input: UpdateCustomer
     })
     .where(eq(customerPurchaseOrder.id, input.id))
     .returning();
-  // an amendment keeps the customer's earlier document: the earlier revision still shows it
-  if (oldDocument && !opts.amending) await deleteDocumentAfterSave(oldDocument);
+  // an earlier revision still shows its document: keep the file when this one replaced it
+  if (oldDocument && !opts.amending && !(await shownByEarlierRevision(input.id, oldDocument))) await deleteDocumentAfterSave(oldDocument);
   if (renamed) await renameCustomerPoNoOnDocuments(existing, oldNo, newNo);
   // recalled and its lines changed: the draft sales order follows, and the recall's new version is closed
   if (!opts.amending) await followRecalledCpo(existing, row, input, userId);
@@ -741,6 +737,20 @@ async function applyCustomerPoUpdate(existing: CustomerPo, input: UpdateCustomer
   if (wasDraft && !staysDraft && nextStatus !== "cancelled") await notifyNewCpo(existing.organizationId, userId, existing.id, newNo, row.customerSnapshot);
   revalidateCpoLists();
   return row;
+}
+
+// Whether a kept revision of this customer PO (the document as it was before an amendment) has this file.
+async function shownByEarlierRevision(cpoId: string, key: string): Promise<boolean> {
+  try {
+    const [row] = await db.select({ id: documentAmendment.id }).from(documentAmendment)
+      .where(and(eq(documentAmendment.docType, "cpo"), eq(documentAmendment.docId, cpoId),
+        sql`${documentAmendment.changes}->'before'->'doc'->>'documentKey' = ${key}`))
+      .limit(1);
+    return !!row;
+  } catch (e) {
+    console.error("customer PO: could not check earlier revisions, keeping the old document", key, e);
+    return true;
+  }
 }
 
 // A recalled customer PO whose lines changed: the sales order made from it (a draft again) is rebuilt from them, and the

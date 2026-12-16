@@ -5,8 +5,8 @@ import { getCachedSession } from "@/lib/auth/cached-session";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { db } from "@/db";
-import { customerPurchaseOrder } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { customerPurchaseOrder, documentAmendment } from "@/db/schema";
+import { and, eq, sql } from "drizzle-orm";
 
 const s3 = new S3Client({
   region: "auto",
@@ -45,7 +45,23 @@ export async function GET(
     )
     .limit(1);
 
-  if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // or the file an earlier revision of one of this company's customer POs had
+  const [earlier] = row
+    ? [row]
+    : await db
+        .select({ id: documentAmendment.id })
+        .from(documentAmendment)
+        .innerJoin(customerPurchaseOrder, eq(customerPurchaseOrder.id, documentAmendment.docId))
+        .where(
+          and(
+            eq(documentAmendment.docType, "cpo"),
+            eq(customerPurchaseOrder.organizationId, orgId),
+            sql`${documentAmendment.changes}->'before'->'doc'->>'documentKey' = ${fileKey}`,
+          ),
+        )
+        .limit(1);
+
+  if (!earlier) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   const url = await getSignedUrl(
     s3,
