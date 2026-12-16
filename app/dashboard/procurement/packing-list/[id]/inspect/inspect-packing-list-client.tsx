@@ -649,6 +649,7 @@ export function InspectPackingListClient({
     setRows((prev) => ({ ...prev, [itemId]: { ...prev[itemId], approving: true } }));
     try {
       const result = await approveInspectionLine(itemId, decision, notes);
+      if (result.error !== undefined) throw new Error(result.error);
       touch(touchedAt.current, itemId);
       setRows((prev) => ({
         ...prev,
@@ -722,7 +723,7 @@ export function InspectPackingListClient({
   // last look before anything is written.
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!receivedDate) { toast.error("Received date is required"); return; }
+    if (completeBlocker) { toast.error(completeBlocker); return; }
 
     setCompleting(true);
     // Flush any edits still pending debounce so completion reflects the
@@ -741,14 +742,21 @@ export function InspectPackingListClient({
   async function confirmComplete() {
     setCompleting(true);
     try {
-      await submitFn(pl.id, {
+      const result = await submitFn(pl.id, {
         receivedDate: new Date(receivedDate),
         notes: notes || undefined,
       });
+      if (result.error !== undefined) {
+        toast.error(result.error, { duration: 10000 });
+        setCompleting(false);
+        return;
+      }
       toast.success("Inspection recorded");
       router.push(backUrl);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong");
+      // The call itself failed: no connection, a timeout, or a page left open across an update
+      console.error(e);
+      toast.error("Couldn't reach the server. Reload the page and check whether the inspection was completed before trying again.", { duration: 10000 });
       setCompleting(false);
     }
   }
@@ -781,7 +789,11 @@ export function InspectPackingListClient({
   const allApproved = approvedItems >= totalItems;
   // An add/remove-lines request waiting for approval blocks completion (the server refuses too)
   const pendingRevision = (plAll.revisions ?? []).find((r) => r.status === "pending");
-  const canComplete = allApproved && !!receivedDate && !pendingRevision;
+  const completeBlocker = !allApproved
+    ? `${totalItems - approvedItems} of ${totalItems} item${totalItems !== 1 ? "s" : ""} still need approval before the inspection can be completed`
+    : pendingRevision
+      ? "A change to this packing list's lines is waiting for approval. Approve or reject it first"
+      : !receivedDate ? "Received date is required" : null;
 
   // Lines worth a second look before completing, in on-screen order
   const reviewLines = Object.entries(byPo)
@@ -1346,7 +1358,7 @@ export function InspectPackingListClient({
         )}
 
         <div className="flex gap-3">
-          <Button type="submit" disabled={completing || !canComplete} className="gap-1.5" title={pendingRevision ? "A line change is waiting for approval" : !canComplete ? "Every item must be approved before inspection can be completed" : undefined}>
+          <Button type="submit" disabled={completing} className={cn("gap-1.5", completeBlocker && "opacity-50")} title={completeBlocker ?? undefined}>
             <ClipboardCheckIcon className="w-3.5 h-3.5" />
             {completing ? "Saving…" : "Complete Inspection"}
           </Button>
@@ -1439,9 +1451,12 @@ export function InspectPackingListClient({
             <Button
               type="button"
               size="sm"
-              className="gap-1.5"
-              disabled={completing || (reviewLines.length > 0 && !reviewChecked)}
-              onClick={confirmComplete}
+              className={cn("gap-1.5", reviewLines.length > 0 && !reviewChecked && "opacity-50")}
+              disabled={completing}
+              onClick={() => {
+                if (reviewLines.length > 0 && !reviewChecked) { toast.error("Tick \"I've checked the lines above\" first"); return; }
+                confirmComplete();
+              }}
             >
               <ClipboardCheckIcon className="w-3.5 h-3.5" />
               {completing ? "Saving…" : "Confirm & complete"}

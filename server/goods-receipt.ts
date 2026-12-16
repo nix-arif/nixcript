@@ -1,5 +1,6 @@
 "use server";
 
+import { UserError } from "@/lib/user-error";
 import { db } from "@/db";
 import {
   goodsReceipt,
@@ -879,18 +880,18 @@ export async function createGoodsReceipt(input: CreateGoodsReceiptInput): Promis
     // permission or packing-list:inspect evaluated in that specific org
     // (which itself falls back to sibling-org role resolution).
     const session = await getCachedSession();
-    if (!session) throw new Error("You must be signed in to continue");
+    if (!session) throw new UserError("You must be signed in to continue");
     const callerOrgId = session.session.activeOrganizationId;
-    if (!callerOrgId) throw new Error("No active organization");
+    if (!callerOrgId) throw new UserError("No active organization");
     userId = session.user.id;
 
     const ownerOrgIds = await getOwnerOrgIds(callerOrgId);
-    if (!ownerOrgIds.includes(input.targetOrgId)) throw new Error("You don't have permission to do this");
+    if (!ownerOrgIds.includes(input.targetOrgId)) throw new UserError("You don't have permission to do this");
 
     const callerPerms = await getUserPermissions(userId, callerOrgId);
     const targetPerms = input.targetOrgId === callerOrgId ? callerPerms : await getUserPermissions(userId, input.targetOrgId);
     if (!hasAccess(callerPerms, "packing-list:inspect:centralized") && !hasAccess(targetPerms, "packing-list:inspect")) {
-      throw new Error("You don't have permission to do this");
+      throw new UserError("You don't have permission to do this");
     }
     orgId = input.targetOrgId;
   } else {
@@ -902,13 +903,13 @@ export async function createGoodsReceipt(input: CreateGoodsReceiptInput): Promis
     .select()
     .from(purchaseOrder)
     .where(and(eq(purchaseOrder.id, input.purchaseOrderId), eq(purchaseOrder.organizationId, orgId)));
-  if (!po) throw new Error("Purchase order not found");
+  if (!po) throw new UserError("Purchase order not found");
   // A packing list can still carry units for a PO that already shows
   // "fulfilled" — a replacement for returned stock, or surplus the supplier
   // sends again — so inspection-generated receipts accept that status too.
   // The direct-receipt flow stays confirmed-only.
   const receivable = po.status === "confirmed" || (!!input.packingListId && po.status === "fulfilled");
-  if (!receivable) throw new Error("Goods receipt can only be created for confirmed purchase orders");
+  if (!receivable) throw new UserError(`${po.poNo ?? "A purchase order"} is ${po.status}: goods can only be received for confirmed purchase orders`);
 
   // The cost of a received line is the supplier PO's: the page may not send it (a receiver who can't see costs)
   const poLines = await db.select({ id: purchaseOrderItem.id, unitPrice: purchaseOrderItem.unitPrice, currency: purchaseOrderItem.currency })

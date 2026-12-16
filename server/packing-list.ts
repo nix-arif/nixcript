@@ -1,5 +1,6 @@
 "use server";
 
+import { UserError, userMessage } from "@/lib/user-error";
 import { fillPackingListItemCustomers } from "@/lib/trace/item-customer";
 import { extOf, mediaKindOf, inspectionMediaFilename, IMAGE_EXTS, VIDEO_EXTS, type InspectionMediaKind } from "@/lib/inspection-media";
 import { db } from "@/db";
@@ -1733,15 +1734,15 @@ export interface CompleteInspectionInput {
 async function assertCanInspectPackingList(plOrgId: string, callerOrgId: string, userId: string): Promise<void> {
   if (plOrgId === callerOrgId) {
     const perms = await getUserPermissions(userId, callerOrgId);
-    if (!hasAccess(perms, "packing-list:inspect")) throw new Error("You don't have permission to do this");
+    if (!hasAccess(perms, "packing-list:inspect")) throw new UserError("You don't have permission to do this");
     return;
   }
   const ownerOrgIds = await getOwnerOrgIds(callerOrgId);
-  if (!ownerOrgIds.includes(plOrgId)) throw new Error("You don't have permission to do this");
+  if (!ownerOrgIds.includes(plOrgId)) throw new UserError("You don't have permission to do this");
   const callerPerms = await getUserPermissions(userId, callerOrgId);
   const targetPerms = await getUserPermissions(userId, plOrgId);
   if (!hasAccess(callerPerms, "packing-list:inspect:centralized") && !hasAccess(targetPerms, "packing-list:inspect")) {
-    throw new Error("You don't have permission to do this");
+    throw new UserError("You don't have permission to do this");
   }
 }
 
@@ -1797,15 +1798,15 @@ export async function canAmendPackingList(plOrganizationId: string): Promise<boo
 async function assertCanApprovePackingList(plOrgId: string, callerOrgId: string, userId: string): Promise<void> {
   if (plOrgId === callerOrgId) {
     const perms = await getUserPermissions(userId, callerOrgId);
-    if (!hasAccess(perms, "packing-list:approve")) throw new Error("You don't have permission to do this");
+    if (!hasAccess(perms, "packing-list:approve")) throw new UserError("You don't have permission to do this");
     return;
   }
   const ownerOrgIds = await getOwnerOrgIds(callerOrgId);
-  if (!ownerOrgIds.includes(plOrgId)) throw new Error("You don't have permission to do this");
+  if (!ownerOrgIds.includes(plOrgId)) throw new UserError("You don't have permission to do this");
   const callerPerms = await getUserPermissions(userId, callerOrgId);
   const targetPerms = await getUserPermissions(userId, plOrgId);
   if (!hasAccess(callerPerms, "packing-list:approve:centralized") && !hasAccess(targetPerms, "packing-list:approve")) {
-    throw new Error("You don't have permission to do this");
+    throw new UserError("You don't have permission to do this");
   }
 }
 
@@ -2007,11 +2008,11 @@ export async function getInspectionPhotoUploadUrl(packingListItemId: string, fil
     .from(packingListItem)
     .innerJoin(packingList, eq(packingListItem.packingListId, packingList.id))
     .where(eq(packingListItem.id, packingListItemId));
-  if (!row) throw new Error("Item not found");
-  if (row.pl.status !== "pending") throw new Error("This packing list has already been inspected or cancelled");
+  if (!row) throw new UserError("Item not found");
+  if (row.pl.status !== "pending") throw new UserError("This packing list has already been inspected or cancelled");
   await assertCanInspectPackingList(row.pl.organizationId, orgId, userId);
   const ext = extOf(filename);
-  if (![...IMAGE_EXTS, ...VIDEO_EXTS].includes(ext)) throw new Error("Only photos (JPG, PNG, WebP, GIF) and videos (MP4, MOV, WebM, 3GP) can be attached");
+  if (![...IMAGE_EXTS, ...VIDEO_EXTS].includes(ext)) throw new UserError("Only photos (JPG, PNG, WebP, GIF) and videos (MP4, MOV, WebM, 3GP) can be attached");
 
   const safeName = filename.replace(/[^\w.-]+/g, "_").slice(-80);
   const key = `item-inspections/${packingListItemId}/${category}/${nanoid()}-${safeName}`;
@@ -2028,10 +2029,10 @@ export async function addInspectionPhoto(packingListItemId: string, imageKey: st
     .from(packingListItem)
     .innerJoin(packingList, eq(packingListItem.packingListId, packingList.id))
     .where(eq(packingListItem.id, packingListItemId));
-  if (!row) throw new Error("Item not found");
-  if (row.pl.status !== "pending") throw new Error("This packing list has already been inspected or cancelled");
+  if (!row) throw new UserError("Item not found");
+  if (row.pl.status !== "pending") throw new UserError("This packing list has already been inspected or cancelled");
   await assertCanInspectPackingList(row.pl.organizationId, orgId, userId);
-  if (!imageKey.startsWith(`item-inspections/${packingListItemId}/`)) throw new Error("That file doesn't belong to this item");
+  if (!imageKey.startsWith(`item-inspections/${packingListItemId}/`)) throw new UserError("That file doesn't belong to this item");
 
   const [photo] = await db.insert(inspectionPhoto).values({ id: nanoid(), packingListItemId, imageKey, category, uploadedBy: userId }).returning();
   const [u] = await db.select({ name: user.name }).from(user).where(eq(user.id, userId));
@@ -2054,12 +2055,12 @@ export async function getInspectionMediaDownload(photoId: string): Promise<{ url
     .innerJoin(packingListItem, eq(inspectionPhoto.packingListItemId, packingListItem.id))
     .innerJoin(packingList, eq(packingListItem.packingListId, packingList.id))
     .where(eq(inspectionPhoto.id, photoId));
-  if (!row) throw new Error("File not found");
+  if (!row) throw new UserError("File not found");
 
   const perms = await getUserPermissions(userId, orgId);
   const ownOrg = row.pl.organizationId === orgId && hasAccess(perms, "purchase-order:read");
   const centralized = !ownOrg && hasAccess(perms, "packing-list:read:centralized") && (await getOwnerOrgIds(orgId)).includes(row.pl.organizationId);
-  if (!ownOrg && !centralized) throw new Error("You don't have permission to do this");
+  if (!ownOrg && !centralized) throw new UserError("You don't have permission to do this");
 
   // n = position among this line's evidence of the same category and kind
   const sameKind = (await db
@@ -2095,8 +2096,8 @@ export async function deleteInspectionPhoto(photoId: string): Promise<void> {
     .innerJoin(packingListItem, eq(inspectionPhoto.packingListItemId, packingListItem.id))
     .innerJoin(packingList, eq(packingListItem.packingListId, packingList.id))
     .where(eq(inspectionPhoto.id, photoId));
-  if (!row) throw new Error("Photo not found");
-  if (row.pl.status !== "pending") throw new Error("This packing list has already been inspected or cancelled");
+  if (!row) throw new UserError("Photo not found");
+  if (row.pl.status !== "pending") throw new UserError("This packing list has already been inspected or cancelled");
   await assertCanInspectPackingList(row.pl.organizationId, orgId, userId);
 
   await db.delete(inspectionPhoto).where(eq(inspectionPhoto.id, photoId));
@@ -2127,17 +2128,17 @@ export async function saveInspectionLineDraft(packingListItemId: string, input: 
     .from(packingListItem)
     .innerJoin(packingList, eq(packingListItem.packingListId, packingList.id))
     .where(eq(packingListItem.id, packingListItemId));
-  if (!row) throw new Error("Item not found");
-  if (row.pl.status !== "pending") throw new Error("This packing list has already been inspected or cancelled");
-  if (row.item.removedAt) throw new Error("This line was removed from the packing list");
+  if (!row) throw new UserError("Item not found");
+  if (row.pl.status !== "pending") throw new UserError("This packing list has already been inspected or cancelled");
+  if (row.item.removedAt) throw new UserError("This line was removed from the packing list");
 
   await assertCanInspectPackingList(row.pl.organizationId, orgId, userId);
 
   const received = parseFloat(input.qtyReceived) || 0;
   const ret = parseFloat(input.qtyReturn) || 0;
   const repair = parseFloat(input.qtyRepair) || 0;
-  if (received < 0) throw new Error("Received quantity can't be negative");
-  if (ret + repair > received + 1e-9) throw new Error("Return + repair quantity can't exceed received quantity");
+  if (received < 0) throw new UserError("Received quantity can't be negative");
+  if (ret + repair > received + 1e-9) throw new UserError("Return + repair quantity can't exceed received quantity");
 
   const inspectedAt = new Date();
   await db
@@ -2173,6 +2174,18 @@ export async function approveInspectionLine(
   packingListItemId: string,
   decision: "approved" | "rejected",
   notes?: string,
+): Promise<{ approvedByName: string | null; approvedAt: Date; error?: undefined } | { error: string }> {
+  try {
+    return await decideInspectionLine(packingListItemId, decision, notes);
+  } catch (e) {
+    return { error: userMessage(e) };
+  }
+}
+
+async function decideInspectionLine(
+  packingListItemId: string,
+  decision: "approved" | "rejected",
+  notes?: string,
 ): Promise<{ approvedByName: string | null; approvedAt: Date }> {
   const { orgId, userId } = await getSession();
 
@@ -2181,9 +2194,9 @@ export async function approveInspectionLine(
     .from(packingListItem)
     .innerJoin(packingList, eq(packingListItem.packingListId, packingList.id))
     .where(eq(packingListItem.id, packingListItemId));
-  if (!row) throw new Error("Item not found");
-  if (row.pl.status !== "pending") throw new Error("This packing list has already been inspected or cancelled");
-  if (row.item.removedAt) throw new Error("This line was removed from the packing list");
+  if (!row) throw new UserError("Item not found");
+  if (row.pl.status !== "pending") throw new UserError("This packing list has already been inspected or cancelled");
+  if (row.item.removedAt) throw new UserError("This line was removed from the packing list");
 
   await assertCanApprovePackingList(row.pl.organizationId, orgId, userId);
   // Self-action-allowed is a setting of the org the packing list actually
@@ -2315,7 +2328,7 @@ async function applyPackingListInspection(
   targetOrgId?: string,
 ): Promise<{ goodsReceiptIds: string[] }> {
   const id = pl.id;
-  if (pl.status !== "pending") throw new Error("This packing list has already been inspected or cancelled");
+  if (pl.status !== "pending") throw new UserError("This packing list has already been inspected or cancelled");
 
   // An add/remove-lines request still waiting would change what's on the
   // packing list — decide it first, so the receipts match the final list
@@ -2323,11 +2336,11 @@ async function applyPackingListInspection(
     .select({ id: packingListRevision.id })
     .from(packingListRevision)
     .where(and(eq(packingListRevision.packingListId, id), eq(packingListRevision.status, "pending")));
-  if (openRevision) throw new Error("A change to this packing list's lines is waiting for approval — approve or reject it before completing the inspection");
+  if (openRevision) throw new UserError("A change to this packing list's lines is waiting for approval — approve or reject it before completing the inspection");
 
   // Lines removed by an approved amendment are never booked again
   const plItems = await db.select().from(packingListItem).where(and(eq(packingListItem.packingListId, id), isNull(packingListItem.removedAt))).orderBy(asc(packingListItem.rowNo));
-  if (plItems.length === 0) throw new Error("This packing list has no items");
+  if (plItems.length === 0) throw new UserError("This packing list has no items");
 
   // Every line needs a sign-off from packing-list:approve before the numbers
   // get locked into a Goods Receipt — an inspector's own entry isn't enough
@@ -2335,7 +2348,7 @@ async function applyPackingListInspection(
   // re-inspected (which resets them to "pending") and re-approved.
   const notApproved = plItems.filter((i) => i.draftApprovalStatus !== "approved");
   if (notApproved.length > 0) {
-    throw new Error(
+    throw new UserError(
       `${notApproved.length} of ${plItems.length} item${plItems.length !== 1 ? "s" : ""} still need${notApproved.length === 1 ? "s" : ""} approval before this packing list can be completed`,
     );
   }
@@ -2411,7 +2424,7 @@ async function applyPackingListInspection(
     goodsReceiptIds.push(gr.id);
   }
 
-  if (!anyReceived) throw new Error("At least one item must have a quantity received greater than 0");
+  if (!anyReceived) throw new UserError("At least one item must have a quantity received greater than 0");
 
   await db.update(packingList).set({ status: "completed" }).where(eq(packingList.id, id));
   // the goods are in: issue the lot numbers (a problem, e.g. no company code yet, must not undo the receipt)
@@ -2427,14 +2440,25 @@ async function applyPackingListInspection(
   return { goodsReceiptIds };
 }
 
-export async function completePackingListInspection(id: string, input: CompleteInspectionInput): Promise<{ goodsReceiptIds: string[] }> {
+// Returns the reason instead of throwing: a thrown message is hidden on the live site
+export type CompleteInspectionResult = { goodsReceiptIds: string[]; error?: undefined } | { error: string };
+
+export async function completePackingListInspection(id: string, input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
+  try {
+    return await completeOwnInspection(id, input);
+  } catch (e) {
+    return { error: userMessage(e) };
+  }
+}
+
+async function completeOwnInspection(id: string, input: CompleteInspectionInput): Promise<{ goodsReceiptIds: string[] }> {
   const { orgId, userId } = await requireAccess("packing-list:inspect");
 
   const [pl] = await db
     .select()
     .from(packingList)
     .where(and(eq(packingList.id, id), eq(packingList.organizationId, orgId)));
-  if (!pl) throw new Error("Packing list not found");
+  if (!pl) throw new UserError("Packing list not found");
 
   return applyPackingListInspection(pl, userId, input);
 }
@@ -2442,7 +2466,15 @@ export async function completePackingListInspection(id: string, input: CompleteI
 // Cross-org counterpart for members explicitly granted
 // packing-list:read:centralized who can also inspect the packing list's own
 // org — see assertCanInspectPackingList above.
-export async function completePackingListInspectionCentralized(id: string, input: CompleteInspectionInput): Promise<{ goodsReceiptIds: string[] }> {
+export async function completePackingListInspectionCentralized(id: string, input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
+  try {
+    return await completeCrossOrgInspection(id, input);
+  } catch (e) {
+    return { error: userMessage(e) };
+  }
+}
+
+async function completeCrossOrgInspection(id: string, input: CompleteInspectionInput): Promise<{ goodsReceiptIds: string[] }> {
   const { orgId, userId } = await requireAccess("packing-list:read:centralized");
   const ownerOrgIds = await getOwnerOrgIds(orgId);
 
@@ -2450,7 +2482,7 @@ export async function completePackingListInspectionCentralized(id: string, input
     .select()
     .from(packingList)
     .where(and(eq(packingList.id, id), inArray(packingList.organizationId, ownerOrgIds)));
-  if (!pl) throw new Error("Packing list not found");
+  if (!pl) throw new UserError("Packing list not found");
 
   await assertCanInspectPackingList(pl.organizationId, orgId, userId);
 
