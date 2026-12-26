@@ -22,7 +22,17 @@ export class FireworkSound {
 
   get running() { return this.ctx.state === "running"; }
   onStateChange(fn: () => void) { this.ctx.onstatechange = fn; }
-  resume() { return this.ctx.resume().catch(() => {}); }
+  // Turn sound on. Called from a tap or key press. iPhones also want a sound started inside the
+  // tap itself, so a one-sample silent clip is played along with the resume.
+  resume() {
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.ctx.createBuffer(1, 1, 22050);
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch { /* not supported: resume alone is enough elsewhere */ }
+    return this.ctx.resume().catch(() => {});
+  }
   close() { this.ctx.onstatechange = null; return this.ctx.close().catch(() => {}); }
   setMuted(m: boolean) { this.muted = m; this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.03); }
 
