@@ -500,13 +500,14 @@ export function NewYearCelebration() {
       "touchend",
       "keydown",
     ] as const;
-    let unlocking = false;
+    // No lock here on purpose: on a phone the first event (pointerdown) does not count as a real tap
+    // and the browser refuses, so every later tap, touchend or click has to be allowed to try again.
+    let announced = false;
     const unlock = () => {
-      if (!audio || audio.running || unlocking) return;
-      unlocking = true;
+      if (!audio || audio.running) return;
       audio.resume().then(() => {
-        unlocking = false;
-        if (audio.running) {
+        if (audio.running && !announced) {
+          announced = true;
           audio.boom(0.6, 0);
           audio.crack(0.3, 0);
         }
