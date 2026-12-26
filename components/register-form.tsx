@@ -167,7 +167,7 @@ export function RegisterForm({
             <Image
               src={authLogo}
               alt="Image"
-              className="absolute inset-0 h-full w-full dark:brightness-[0.2] dark:grayscale"
+              className="absolute inset-0 h-full w-full object-contain p-10 dark:brightness-[0.2] dark:grayscale"
               width={100}
               height={100}
             />

@@ -164,7 +164,7 @@ export default function ResetPasswordPage() {
                   src={authLogo}
                   alt="Image"
                   fill
-                  className="object-cover dark:brightness-[0.2] dark:grayscale"
+                  className="object-contain p-10 dark:brightness-[0.2] dark:grayscale"
                 />
               </div>
             </CardContent>

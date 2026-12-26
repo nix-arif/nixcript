@@ -18,13 +18,16 @@
     <rect x="34" y="8" width="8" height="8" rx="1" class="accent-dot" />
     
     <!-- Huruf 'x' dengan potongan minimalis -->
-    <!-- Garis \ -->
-    <line x1="56" y1="22" x2="84" y2="50" stroke="#09090b" stroke-width="8" stroke-linecap="round" />
-    <!-- Garis / yang dipotong di tengah -->
-    <line x1="84" y1="22" x2="56" y2="50" stroke="#09090b" stroke-width="8" stroke-linecap="round" />
-    <!-- Ruang kosong pemotong (Slash) -->
-    <circle cx="70" cy="36" r="7" fill="#ffffff" /> 
-    
+    <!-- Huruf 'x': two strokes with a round hole cut out of the middle (a mask, so it is truly transparent) -->
+    <mask id="x-hole" maskUnits="userSpaceOnUse" x="40" y="0" width="70" height="70">
+      <rect x="40" y="0" width="70" height="70" fill="#fff" />
+      <circle cx="70" cy="36" r="7" fill="#000" />
+    </mask>
+    <g mask="url(#x-hole)">
+      <line x1="56" y1="22" x2="84" y2="50" stroke="#09090b" stroke-width="8" stroke-linecap="round" />
+      <line x1="84" y1="22" x2="56" y2="50" stroke="#09090b" stroke-width="8" stroke-linecap="round" />
+    </g>
+
     <!-- Huruf 'crip' -->
     <text x="94" y="50" class="brand-text">crip</text>
   </g>
