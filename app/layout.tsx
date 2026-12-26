@@ -8,6 +8,7 @@ import NextTopLoader from "nextjs-toploader";
 import Script from "next/script";
 import { TESTING_MODE } from "@/lib/testing-mode";
 import { TestingBanner } from "@/components/testing-banner";
+import { NewYearCelebration } from "@/components/new-year-celebration";
 
 const GA_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
 
@@ -36,6 +37,7 @@ export default function RootLayout({
     <html lang="en" className={`${geistSans.className} ${geistMono.variable} h-full antialiased${TESTING_MODE ? " testing-mode" : ""}`}>
       <body className="font-sans min-h-full flex flex-col">
         {TESTING_MODE && <TestingBanner />}
+        <NewYearCelebration />
         {GA_ID && !TESTING_MODE && (
           <>
             <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />

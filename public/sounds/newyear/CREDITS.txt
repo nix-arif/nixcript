@@ -1,0 +1,9 @@
+Real firework recordings, cut from two public-domain files on Wikimedia Commons (no credit required;
+listed here so the origin is on record):
+
+  boom-1..4.m4a   "Fireworks piece.ogg"  (artist: stephan)  https://commons.wikimedia.org/wiki/File:Fireworks_piece.ogg
+  crack-1..3.m4a, crackle.m4a
+                  "Silvester fireworks from the street 01.ogg"  (artist: stephan)
+                  https://commons.wikimedia.org/wiki/File:Silvester_fireworks_from_the_street_01.ogg
+
+Each clip was trimmed, faded and converted to AAC (.m4a), which every current browser plays.
