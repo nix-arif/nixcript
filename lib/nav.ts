@@ -49,6 +49,7 @@ export const navConfig: NavGroup[] = [
     icon: React.createElement(LayoutDashboardIcon),
     items: [
       { title: "Home",     url: "/dashboard"           },
+      { title: "Company Calendar", url: "/dashboard/organization/org-calendar" },
       { title: "Workflow", url: "/dashboard/workflow", permission: "sales-order:read" },
     ],
   },
@@ -176,7 +177,6 @@ export const navConfig: NavGroup[] = [
       { title: "Document Settings",    url: "/dashboard/organization/document-settings",    permission: "document-settings:update" },
       { title: "Categories",           url: "/dashboard/organization/categories",           permission: "organization-profile:read" },
       { title: "Admin Invoices",       url: "/dashboard/organization/invoices",             permission: "organization-profile:update" },
-      { title: "Company Calendar",       url: "/dashboard/organization/org-calendar" },
       { title: "Payslip Settings",     url: "/dashboard/human-resources/payslip-settings",  permission: "payslip:create", section: "Human Resources" },
       { title: "Custom Commission",    url: "/dashboard/organization/custom-commission",    permission: "allowance:manage", section: "Human Resources" },
     ],
