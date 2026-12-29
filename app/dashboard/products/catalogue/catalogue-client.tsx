@@ -62,6 +62,31 @@ function mapSpreadsheetRow(row: Record<string, any>): SpreadsheetRow | null {
   };
 }
 
+// Turns a failed catalogue response into a sentence the user can act on.
+// The API sends short plain-text messages for known problems; hosting errors
+// (timeouts, size limits) arrive as HTML or empty bodies, so those go by status.
+async function catalogueErrorMessage(res: Response, rowCount: number): Promise<string> {
+  const body = (await res.text().catch(() => "")).trim();
+  const known = body && body.length < 200 && !body.startsWith("<") ? body : "";
+  switch (res.status) {
+    case 401:
+      return "Your session has expired. Please sign in again, then generate the catalogue.";
+    case 403:
+      return "You do not have permission to generate catalogues. Ask an administrator for product access.";
+    case 400:
+      return known || "The catalogue request was not valid. Check the title and the rows, then try again.";
+    case 413:
+      return `The file is too large to process in one go (${rowCount} rows). Split the spreadsheet into smaller parts and try again.`;
+    case 408:
+    case 504:
+      return `Generating the PDF took too long (${rowCount} rows). Try again with fewer rows, or split the spreadsheet into smaller parts.`;
+    default:
+      return rowCount > 300
+        ? `The catalogue could not be generated. ${rowCount} rows is a lot for one PDF, so try splitting the spreadsheet into smaller parts.`
+        : `The catalogue could not be generated (error ${res.status}). Please try again; if it keeps failing, contact support.`;
+  }
+}
+
 export function CatalogueGenerator() {
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<SpreadsheetRow[]>([]);
@@ -91,9 +116,14 @@ export function CatalogueGenerator() {
         .map(mapSpreadsheetRow)
         .filter(Boolean) as SpreadsheetRow[];
       setRows(mapped);
+      if (!mapped.length) {
+        toast.error("No usable rows found. Each row needs a product code or description; download the template to see the expected columns.");
+        setFile(null);
+        return;
+      }
       toast.success(`${mapped.length} rows loaded`);
-    } catch (e: any) {
-      toast.error("Failed to read file: " + e.message);
+    } catch {
+      toast.error("Could not read this file. Use an Excel (.xlsx/.xls) or CSV file, or download the template to see the expected columns.");
       setFile(null);
     }
   };
@@ -139,8 +169,7 @@ export function CatalogueGenerator() {
       });
 
       if (!res.ok) {
-        const msg = await res.text();
-        throw new Error(msg || `Server error ${res.status}`);
+        throw new Error(await catalogueErrorMessage(res, rows.length));
       }
 
       const blob = await res.blob();
@@ -155,7 +184,12 @@ export function CatalogueGenerator() {
 
       toast.success("PDF generated successfully");
     } catch (e: any) {
-      toast.error("Failed to generate PDF: " + e.message);
+      // fetch itself rejects (TypeError) when the network is down or the connection drops
+      toast.error(
+        e instanceof TypeError
+          ? "Could not reach the server. Check your internet connection and try again."
+          : e.message || "The catalogue could not be generated. Please try again.",
+      );
     } finally {
       setGenerating(false);
     }
