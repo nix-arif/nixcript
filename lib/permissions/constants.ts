@@ -227,6 +227,7 @@ export const APPROVAL_ONLY_KEYS = [
   "claim:check",
   "claim:approve",
   "travel:approve",
+  "calendar:approve",
   "sponsorship:check",
   "sponsorship:approve",
   "payslip:approve",

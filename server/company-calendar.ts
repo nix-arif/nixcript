@@ -2,10 +2,12 @@
 
 import { db } from "@/db";
 import {
-  calendarEvent, calendarSetting, department, leaveApplication, member, memberDepartment,
+  calendarEvent, calendarSetting, notification, department, leaveApplication, member, memberDepartment,
   organization, publicHoliday, travelForm, travelFormStop, user,
 } from "@/db/schema";
 import { getCachedSession } from "@/lib/auth/cached-session";
+import { assertSelfActionAllowed } from "@/lib/approvals/guard";
+import { notifyUsersWithPermission } from "@/server/notifications";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { getOrgGroupIds } from "@/lib/document-number-group";
@@ -13,7 +15,7 @@ import { getCalendarVisibleOrgIds } from "@/lib/org/calendar-scope";
 import { siblingOrgs } from "@/lib/org/sibling-orgs";
 import { isEventKind, type EventKind } from "@/lib/calendar-kinds";
 import { UserError, userMessage } from "@/lib/user-error";
-import { and, asc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
 // The company calendar: everyone's leave, trips and events in one place, so it is clear who is
@@ -24,6 +26,8 @@ import { nanoid } from "nanoid";
 // Companies under the same owner can share their calendars or keep them separate (calendar_setting;
 // see lib/org/calendar-scope.ts). Company-calendar admins are the holders of the public-holiday keys,
 // which every Management and HR manager already has.
+
+export type EventVisibility = "private" | "pending" | "public" | "rejected";
 
 export type CalendarItemKind = "leave" | "travel" | "event" | "holiday";
 
@@ -39,6 +43,8 @@ export interface CalendarItem {
   label: string;     // leave type, destination, event title, holiday name
   detail: string | null; // half day, location, time
   pending: boolean;  // waiting for approval
+  visibility: EventVisibility | null; // events only: who may see it
+  reviewNote: string | null;          // why a share request was turned down
   eventKind: EventKind | null;
   startTime: string | null;
   endTime: string | null;
@@ -122,7 +128,11 @@ export async function getCompanyCalendar(from: string, to: string): Promise<Comp
       db.select({ e: calendarEvent, name: user.name })
         .from(calendarEvent)
         .leftJoin(user, eq(user.id, calendarEvent.userId))
-        .where(and(inArray(calendarEvent.organizationId, visible), lte(calendarEvent.startDate, to), gte(calendarEvent.endDate, from))),
+        .where(and(
+          inArray(calendarEvent.organizationId, visible), lte(calendarEvent.startDate, to), gte(calendarEvent.endDate, from),
+          // private, waiting and turned-down entries are seen by their owner only
+          or(eq(calendarEvent.visibility, "public"), eq(calendarEvent.userId, userId), eq(calendarEvent.createdBy, userId)),
+        )),
       db.select().from(publicHoliday).where(and(inArray(publicHoliday.organizationId, visible), gte(publicHoliday.date, from), lte(publicHoliday.date, to))),
       db.select({ userId: member.userId, memberId: member.id, orgId: member.organizationId, role: member.role, name: user.name, image: user.image })
         .from(member).innerJoin(user, eq(user.id, member.userId))
@@ -150,7 +160,7 @@ export async function getCompanyCalendar(from: string, to: string): Promise<Comp
       return out.length ? (out.length > 3 ? `${out.slice(0, 3).join(" → ")} +${out.length - 3}` : out.join(" → ")) : "Travelling";
     };
 
-    const none = { eventKind: null, startTime: null, endTime: null, notes: null, canEdit: false, canDelete: false } as const;
+    const none = { visibility: null, reviewNote: null, eventKind: null, startTime: null, endTime: null, notes: null, canEdit: false, canDelete: false } as const;
     const items: CalendarItem[] = [
       ...leave.map((l): CalendarItem => ({
         ...none, id: `leave:${l.id}`, kind: "leave", userId: l.userId, userName: l.name, orgId: l.orgId, orgName: orgName.get(l.orgId) ?? "",
@@ -168,7 +178,8 @@ export async function getCompanyCalendar(from: string, to: string): Promise<Comp
           id: `event:${e.id}`, kind: "event", userId: e.userId, userName: name, orgId: e.organizationId, orgName: orgName.get(e.organizationId) ?? "",
           startDate: e.startDate, endDate: e.endDate, label: e.title,
           detail: [e.startTime ? `${e.startTime}${e.endTime ? `–${e.endTime}` : ""}` : null, e.location].filter(Boolean).join(" · ") || null,
-          pending: false, eventKind: isEventKind(e.kind) ? e.kind : "other", startTime: e.startTime, endTime: e.endTime, notes: e.notes,
+          pending: e.visibility === "pending", visibility: asVisibility(e.visibility), reviewNote: e.reviewNote,
+          eventKind: isEventKind(e.kind) ? e.kind : "other", startTime: e.startTime, endTime: e.endTime, notes: e.notes,
           canEdit: own && (mine || canEditAny), canDelete: own && (mine || canDeleteAny),
         };
       }),
@@ -215,6 +226,19 @@ export interface EventInput {
   endTime?: string | null;
   location?: string | null;
   notes?: string | null;
+  // for your own entries: keep it to yourself, or ask for everyone to see it (needs approval)
+  visibility?: "private" | "public";
+}
+
+function asVisibility(v: string): EventVisibility {
+  return v === "private" || v === "pending" || v === "rejected" ? v : "public";
+}
+
+// What an entry's visibility becomes when its owner asks for `wanted`. Company calendar admins may
+// publish at once; anyone else's request waits for an approver.
+function visibilityFor(wanted: "private" | "public" | undefined, perms: string[]): EventVisibility {
+  if (wanted !== "public") return "private";
+  return hasAccess(perms, "public-holiday:create") ? "public" : "pending";
 }
 
 function cleanEvent(input: EventInput) {
@@ -237,13 +261,15 @@ function cleanEvent(input: EventInput) {
 // who the entry is for: yourself (anyone), other people or the whole company (company-calendar admins)
 export type EventTarget = { mode: "me" } | { mode: "people"; userIds: string[] } | { mode: "company" };
 
-export async function createCalendarEvent(input: EventInput, target: EventTarget): Promise<{ added: number } | Fail> {
+export async function createCalendarEvent(input: EventInput, target: EventTarget): Promise<{ added: number; visibility: EventVisibility } | Fail> {
   try {
     const { orgId, userId, perms } = await context();
     const v = cleanEvent(input);
     let owners: (string | null)[];
+    let visibility: EventVisibility = "public"; // entries an admin adds for others are for everyone to see
     if (target.mode === "me") {
       owners = [userId];
+      visibility = visibilityFor(input.visibility, perms);
     } else {
       if (!hasAccess(perms, "public-holiday:create")) throw new UserError("Only company calendar admins can add entries for other people or the whole company");
       if (target.mode === "company") {
@@ -257,8 +283,9 @@ export async function createCalendarEvent(input: EventInput, target: EventTarget
         owners = ids;
       }
     }
-    await db.insert(calendarEvent).values(owners.map((o) => ({ id: nanoid(), organizationId: orgId, userId: o, createdBy: userId, ...v })));
-    return { added: owners.length };
+    await db.insert(calendarEvent).values(owners.map((o) => ({ id: nanoid(), organizationId: orgId, userId: o, createdBy: userId, visibility, ...v })));
+    if (visibility === "pending") await askApprovers(orgId, userId, v.title);
+    return { added: owners.length, visibility };
   } catch (e) {
     return { error: userMessage(e) };
   }
@@ -275,11 +302,32 @@ async function ownEvent(id: string, action: "edit" | "delete") {
   return row;
 }
 
-export async function updateCalendarEvent(id: string, input: EventInput): Promise<{ ok: true } | Fail> {
+async function askApprovers(orgId: string, userId: string, title: string) {
+  const [u] = await db.select({ name: user.name }).from(user).where(eq(user.id, userId));
+  await notifyUsersWithPermission(orgId, "calendar:approve", {
+    type: "calendar:requested",
+    title: `Calendar entry to approve: ${title}`,
+    body: `${u?.name ?? "A member"} asked to show "${title}" to everyone on the company calendar.`,
+    link: "/dashboard/organization/org-calendar/approvals",
+  });
+}
+
+export async function updateCalendarEvent(id: string, input: EventInput): Promise<{ ok: true; visibility: EventVisibility } | Fail> {
   try {
-    await ownEvent(id, "edit");
-    await db.update(calendarEvent).set(cleanEvent(input)).where(eq(calendarEvent.id, id));
-    return { ok: true };
+    const { userId, perms, orgId } = await context();
+    const row = await ownEvent(id, "edit");
+    const values: Partial<typeof calendarEvent.$inferInsert> = cleanEvent(input);
+    // only the owner decides who sees it; an admin fixing someone else's entry leaves that as it is
+    const owner = row.userId === userId || row.createdBy === userId;
+    let visibility = asVisibility(row.visibility);
+    if (owner && input.visibility) {
+      visibility = visibilityFor(input.visibility, perms);
+      // an entry that was already shared and is edited goes back for approval, so approved text can't be swapped
+      Object.assign(values, { visibility, reviewNote: null, reviewedBy: null, reviewedAt: null });
+    }
+    await db.update(calendarEvent).set(values).where(eq(calendarEvent.id, id));
+    if (visibility === "pending" && row.visibility !== "pending") await askApprovers(orgId, userId, String(values.title));
+    return { ok: true, visibility };
   } catch (e) {
     return { error: userMessage(e) };
   }
@@ -309,6 +357,66 @@ export async function setCalendarSharing(share: boolean, applyToAll: boolean): P
         .onConflictDoUpdate({ target: calendarSetting.organizationId, set: { shareWithGroup: share, updatedBy: userId } });
     }
     return { updated: targets.length };
+  } catch (e) {
+    return { error: userMessage(e) };
+  }
+}
+
+// ── Approving entries people want everyone to see ───────────────────────────
+
+export interface CalendarRequest {
+  id: string;
+  title: string;
+  kind: EventKind;
+  startDate: string;
+  endDate: string;
+  startTime: string | null;
+  endTime: string | null;
+  location: string | null;
+  notes: string | null;
+  requestedBy: string;
+  requestedAt: string;
+}
+
+export async function getCalendarRequests(): Promise<CalendarRequest[]> {
+  const { orgId, perms } = await context();
+  if (!hasAccess(perms, "calendar:approve")) return [];
+  const rows = await db.select({ e: calendarEvent, name: user.name })
+    .from(calendarEvent)
+    .leftJoin(user, eq(user.id, sql`coalesce(${calendarEvent.createdBy}, ${calendarEvent.userId})`))
+    .where(and(eq(calendarEvent.organizationId, orgId), eq(calendarEvent.visibility, "pending")))
+    .orderBy(asc(calendarEvent.createdAt));
+  return rows.map(({ e, name }) => ({
+    id: e.id, title: e.title, kind: isEventKind(e.kind) ? e.kind : "other", startDate: e.startDate, endDate: e.endDate,
+    startTime: e.startTime, endTime: e.endTime, location: e.location, notes: e.notes,
+    requestedBy: name ?? "—", requestedAt: e.createdAt.toISOString(),
+  }));
+}
+
+export async function decideCalendarRequest(id: string, approve: boolean, note?: string): Promise<{ ok: true } | Fail> {
+  try {
+    const { orgId, userId, perms } = await context();
+    if (!hasAccess(perms, "calendar:approve")) throw new UserError("You don't have permission to approve calendar entries");
+    const [row] = await db.select().from(calendarEvent).where(and(eq(calendarEvent.id, id), eq(calendarEvent.organizationId, orgId)));
+    if (!row) throw new UserError("That entry no longer exists");
+    if (row.visibility !== "pending") throw new UserError("This request was already dealt with");
+    const reason = note?.trim() || null;
+    if (!approve && !reason) throw new UserError("Say why it is not approved, so the member knows");
+    const owner = row.createdBy ?? row.userId;
+    if (owner) await assertSelfActionAllowed(orgId, "calendar:approve", owner, userId, approve ? "approve" : "reject");
+    await db.update(calendarEvent)
+      .set({ visibility: approve ? "public" : "rejected", reviewNote: reason, reviewedBy: userId, reviewedAt: new Date() })
+      .where(eq(calendarEvent.id, id));
+    if (owner) {
+      await db.insert(notification).values({
+        id: nanoid(), organizationId: orgId, userId: owner,
+        type: approve ? "calendar:approved" : "calendar:rejected",
+        title: approve ? `Calendar entry shared: ${row.title}` : `Calendar entry not shared: ${row.title}`,
+        body: approve ? "Everyone can now see it on the company calendar." : `It stays private to you.${reason ? ` Reason: ${reason}` : ""}`,
+        link: "/dashboard/organization/org-calendar", isRead: 0, createdAt: new Date(),
+      });
+    }
+    return { ok: true };
   } catch (e) {
     return { error: userMessage(e) };
   }

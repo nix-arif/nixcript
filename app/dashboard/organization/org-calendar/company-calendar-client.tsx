@@ -391,7 +391,7 @@ function DayDialog({ day, items, multiOrg, onClose, onAdd, onEdit, onDelete }: {
                 {rows.map((i) => (
                   <li key={i.id} className="flex items-start justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2 text-sm">
                     <div className="min-w-0">
-                      <div className="font-medium">{i.userName ?? (i.kind === "holiday" ? i.label : `${i.orgName} (everyone)`)}{i.pending && <span className="ml-2 rounded border border-dashed px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">waiting for approval</span>}</div>
+                      <div className="font-medium">{i.userName ?? (i.kind === "holiday" ? i.label : `${i.orgName} (everyone)`)}{i.pending && <span className="ml-2 rounded border border-dashed px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">{i.kind === "event" ? "private until approved" : "waiting for approval"}</span>}{i.visibility === "private" && <span className="ml-2 rounded border px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">only you</span>}{i.visibility === "rejected" && <span className="ml-2 rounded border border-destructive/50 px-1.5 py-0.5 text-[10px] font-normal text-destructive">not shared{i.reviewNote ? `: ${i.reviewNote}` : ""}</span>}</div>
                       {(i.userName || i.kind === "event") && <div className="text-xs text-muted-foreground">{i.kind === "event" ? (i.eventKind ? EVENT_KINDS[i.eventKind].label + " · " : "") : ""}{i.label}{i.detail ? ` · ${i.detail}` : ""}</div>}
                       {i.kind === "event" && i.notes && <div className="mt-0.5 text-xs text-muted-foreground">{i.notes}</div>}
                       {i.startDate !== i.endDate && <div className="text-[11px] text-muted-foreground">{fromYmd(i.startDate).toLocaleDateString("en-MY", { day: "numeric", month: "short", timeZone: "UTC" })} – {fromYmd(i.endDate).toLocaleDateString("en-MY", { day: "numeric", month: "short", timeZone: "UTC" })}</div>}
@@ -428,6 +428,9 @@ function EventDialog({ data, item, day, onClose, onSaved }: {
     startTime: item?.startTime ?? "", endTime: item?.endTime ?? "", location: "", notes: item?.notes ?? "",
   });
   const [who, setWho] = useState<"me" | "people" | "company">("me");
+  const [share, setShare] = useState<"private" | "public">(item && (item.visibility === "public" || item.visibility === "pending") ? "public" : "private");
+  // the owner chooses who sees their own entry; an admin editing someone else's leaves it alone
+  const ownEntry = edit ? item!.userId === data.viewerId : who === "me";
   const [picked, setPicked] = useState<string[]>([]);
   const [find, setFind] = useState("");
   const [saving, setSaving] = useState(false);
@@ -436,13 +439,17 @@ function EventDialog({ data, item, day, onClose, onSaved }: {
 
   async function save() {
     setSaving(true);
-    const input: EventInput = { ...f, location: f.location || (item?.detail?.split(" · ").slice(-1)[0] && !item.startTime ? item.detail : null) };
+    const input: EventInput = { ...f, visibility: ownEntry ? share : undefined, location: f.location || (item?.detail?.split(" · ").slice(-1)[0] && !item.startTime ? item.detail : null) };
     const res = edit
       ? await updateCalendarEvent(item!.id.replace("event:", ""), input)
       : await createCalendarEvent(input, who === "me" ? { mode: "me" } : who === "company" ? { mode: "company" } : { mode: "people", userIds: picked });
     setSaving(false);
     if ("error" in res) { toast.error(res.error); return; }
-    toast.success(edit ? "Entry updated" : "Entry added");
+    toast.success(
+      res.visibility === "pending"
+        ? "Sent for approval. It stays private to you until an approver agrees."
+        : edit ? "Entry updated" : "Entry added",
+    );
     onSaved();
   }
 
@@ -469,8 +476,20 @@ function EventDialog({ data, item, day, onClose, onSaved }: {
             <label className="block space-y-1"><span className="text-xs text-muted-foreground">End time (optional)</span><input type="time" className={field} value={f.endTime} onChange={(e) => set("endTime", e.target.value)} /></label>
           </div>
           <label className="block space-y-1"><span className="text-xs text-muted-foreground">Place (optional)</span><Input value={f.location} onChange={(e) => set("location", e.target.value)} placeholder="e.g. Penang" /></label>
-          <label className="block space-y-1"><span className="text-xs text-muted-foreground">Notes (optional, everyone can read this)</span><textarea className={cn(field, "h-16 py-2")} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></label>
+          <label className="block space-y-1"><span className="text-xs text-muted-foreground">Notes (optional{ownEntry && share === "private" ? "" : ", everyone can read this"})</span><textarea className={cn(field, "h-16 py-2")} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></label>
 
+          {item?.visibility === "rejected" && (
+            <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-xs">
+              Not shared with everyone{item.reviewNote ? `: ${item.reviewNote}` : "."} It is private to you.
+            </p>
+          )}
+          {ownEntry && (
+            <div className="space-y-2 rounded-lg border p-3">
+              <div className="text-xs text-muted-foreground">Who can see it</div>
+              <label className="flex items-center gap-2"><input type="radio" checked={share === "private"} onChange={() => setShare("private")} />Only me</label>
+              <label className="flex items-center gap-2"><input type="radio" checked={share === "public"} onChange={() => setShare("public")} />Everyone{data.canAddForOthers ? "" : " (an approver has to agree first)"}</label>
+            </div>
+          )}
           {!edit && (
             <div className="space-y-2 rounded-lg border p-3">
               <div className="text-xs text-muted-foreground">Who is it for</div>

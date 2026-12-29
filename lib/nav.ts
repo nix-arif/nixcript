@@ -50,6 +50,7 @@ export const navConfig: NavGroup[] = [
     items: [
       { title: "Home",     url: "/dashboard"           },
       { title: "Company Calendar", url: "/dashboard/organization/org-calendar" },
+      { title: "Calendar Approvals", url: "/dashboard/organization/org-calendar/approvals", permission: "calendar:approve" },
       { title: "Workflow", url: "/dashboard/workflow", permission: "sales-order:read" },
     ],
   },

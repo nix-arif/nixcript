@@ -5392,6 +5392,12 @@ export const calendarEvent = pgTable(
     location: text("location"),
     notes: text("notes"),
     createdBy: text("created_by").references(() => user.id),
+    // private = only its owner sees it; pending = owner asked to share it, waiting for an approver;
+    // public = everyone who can see the calendar; rejected = the approver said no (owner still sees it)
+    visibility: text("visibility").notNull().default("public"),
+    reviewNote: text("review_note"),
+    reviewedBy: text("reviewed_by").references(() => user.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
   },

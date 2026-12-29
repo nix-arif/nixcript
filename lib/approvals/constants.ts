@@ -84,6 +84,14 @@ export const APPROVAL_MODULES = [
       { key: "travel:approve", label: "Approve / Reject Travel Forms" },
     ],
   },
+  {
+    id: "calendar",
+    title: "Company Calendar",
+    description: "Who can approve a member's request to show a private calendar entry to everyone.",
+    permissions: [
+      { key: "calendar:approve", label: "Approve / Reject Calendar Entries Shared With Everyone" },
+    ],
+  },
 ] as const;
 
 export type ApprovalModule = typeof APPROVAL_MODULES[number];
@@ -106,6 +114,7 @@ export const DEFAULT_SELF_ACTION_ALLOWED: Record<string, boolean> = {
   "claim:check": false,
   "claim:approve": false,
   "travel:approve": false,
+  "calendar:approve": false,
   "payslip:approve": true,
   "payslip:publish": true,
   "payslip:recall": true,
