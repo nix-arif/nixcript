@@ -5351,6 +5351,46 @@ export const publicHoliday = pgTable(
   ],
 );
 
+// Company calendar. One row per company: whether its calendar is shared with the other companies
+// under the same owner. No row = shared. Two companies see each other only if both share.
+export const calendarSetting = pgTable("calendar_setting", {
+  organizationId: text("organization_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  shareWithGroup: boolean("share_with_group").notNull().default(true),
+  updatedBy: text("updated_by").references(() => user.id),
+  updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+});
+
+// Anything on the company calendar that isn't leave, travel or a public holiday (those come from
+// their own tables): meetings, training, exhibitions, outstation visits, work from home, other.
+// userId null = the whole company; otherwise it is one member's entry.
+export const calendarEvent = pgTable(
+  "calendar_event",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("other"), // meeting | training | exhibition | outstation | wfh | other
+    title: text("title").notNull(),
+    startDate: text("start_date").notNull(), // YYYY-MM-DD
+    endDate: text("end_date").notNull(),
+    startTime: text("start_time"), // HH:MM, null = all day
+    endTime: text("end_time"),
+    location: text("location"),
+    notes: text("notes"),
+    createdBy: text("created_by").references(() => user.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
+  },
+  (t) => [
+    index("calendar_event_org_date_idx").on(t.organizationId, t.startDate),
+    index("calendar_event_user_idx").on(t.userId),
+  ],
+);
+
 export const publicHolidayRelations = relations(publicHoliday, ({ one }) => ({
   organization: one(organization, { fields: [publicHoliday.organizationId], references: [organization.id] }),
 }));

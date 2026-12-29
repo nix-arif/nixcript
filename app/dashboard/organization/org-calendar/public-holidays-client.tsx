@@ -24,8 +24,9 @@ const byDate = (a: PublicHolidayRow, b: PublicHolidayRow) => a.date.localeCompar
 const dateInput = "h-8 px-2 border border-input rounded-md text-sm bg-background outline-none focus:ring-1 focus:ring-ring";
 
 export function PublicHolidaysClient({
-  holidays: initial, canCreate, canUpdate, canDelete, orgName, siblingOrgs,
+  holidays: initial, canCreate, canUpdate, canDelete, orgName, siblingOrgs, embedded = false,
 }: {
+  embedded?: boolean; // shown inside the company calendar's tab: no page title or outer padding
   orgName: string;
   siblingOrgs: { id: string; name: string }[];
   holidays: PublicHolidayRow[];
@@ -131,11 +132,17 @@ export function PublicHolidaysClient({
   }
 
   return (
-    <div className="p-6 space-y-5 max-w-3xl">
-      <PageHeader
-        title={orgName ? `${orgName} Calendar` : "Org Calendar"}
-        description="The organization's public holidays. A case that falls on one of these dates earns the holiday commission rate."
-      />
+    <div className={embedded ? "space-y-5 max-w-3xl" : "p-6 space-y-5 max-w-3xl"}>
+      {embedded ? (
+        <p className="text-sm text-muted-foreground">
+          {orgName ? `${orgName}'s` : "The organization's"} public holidays. A case that falls on one of these dates earns the holiday commission rate.
+        </p>
+      ) : (
+        <PageHeader
+          title={orgName ? `${orgName} Calendar` : "Org Calendar"}
+          description="The organization's public holidays. A case that falls on one of these dates earns the holiday commission rate."
+        />
+      )}
 
       {hasSiblings && (
         <div className="rounded-xl border border-border p-4 flex flex-wrap items-center gap-x-4 gap-y-2">

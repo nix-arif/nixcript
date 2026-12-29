@@ -3,12 +3,12 @@
 import { db } from "@/db";
 import { leaveApplication, member, organization, user } from "@/db/schema";
 import { getCachedSession } from "@/lib/auth/cached-session";
-import { getOrgGroupIds } from "@/lib/document-number-group";
+import { getCalendarVisibleOrgIds } from "@/lib/org/calendar-scope";
 import { and, asc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 
-// Who is away — approved leave of everyone in the companies under the same
-// owner, for today and the current week (Monday–Sunday, Malaysia time).
-// Any member of those companies sees it; the leave reason is never shown.
+// Who is away — approved leave of everyone in the companies this one shares its calendar with
+// (same owner; see lib/org/calendar-scope.ts), for today and the current week (Monday–Sunday,
+// Malaysia time). Any member of those companies sees it; the leave reason is never shown.
 
 export interface TeamLeaveRow {
   id: string;
@@ -47,7 +47,7 @@ export async function getTeamLeave(): Promise<TeamLeave | null> {
   const sunday = new Date(monday); sunday.setUTCDate(monday.getUTCDate() + 6);
   const weekStart = monday.toISOString().slice(0, 10), weekEnd = sunday.toISOString().slice(0, 10);
 
-  const groupIds = await getOrgGroupIds(orgId);
+  const groupIds = await getCalendarVisibleOrgIds(orgId); // follows the company calendar's sharing setting
   const rows = await db.select({
     id: leaveApplication.id, name: user.name, orgName: organization.name, leaveType: leaveApplication.leaveTypeName,
     startDate: leaveApplication.startDate, endDate: leaveApplication.endDate,
