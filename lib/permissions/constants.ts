@@ -106,6 +106,7 @@ export const ALL_PERMISSIONS = [
   { key: "product:update-price", label: "Update Product Selling Prices" },
   { key: "product:upload-image", label: "Upload Product Images" },
   { key: "product:discontinue",   label: "Discontinue / Reactivate Products" },
+  { key: "product:catalogue-limit", label: "Set Catalogue Generator Item Limit" },
   { key: "brand-conversion:read",   label: "Convert Brand Codes to Best Medical Codes" },
   { key: "brand-conversion:manage", label: "Manage Brand Conversion List" },
 
@@ -455,7 +456,7 @@ export const DEPT_ROLE_PERMISSIONS: Record<
 
   engineering: {
     manager: [
-      "product:read", "product:seed", "product:update-price", "product:upload-image", "product:discontinue",
+      "product:read", "product:seed", "product:update-price", "product:upload-image", "product:discontinue", "product:catalogue-limit",
       "quotation:read",
       "sales-order:read",
       "delivery-order:read",

@@ -7,6 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { PDFDocument, rgb, StandardFonts, PDFImage } from "pdf-lib";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
+import { getCatalogueMaxItems } from "@/server/catalogue-settings";
 
 export const maxDuration = 60;
 
@@ -115,6 +116,13 @@ export async function POST(req: NextRequest) {
 
     if (!items?.length) return new Response("No items provided", { status: 400 });
     if (!title?.trim()) return new Response("Title is required", { status: 400 });
+    const maxItems = await getCatalogueMaxItems(orgId);
+    if (items.length > maxItems) {
+      return new Response(
+        `This catalogue has ${items.length} items but the limit is ${maxItems}. Remove some rows or split the spreadsheet.`,
+        { status: 400 },
+      );
+    }
 
     // ── DB lookup ──────────────────────────────────────────────────────────
     const ownerOrgIds = await getAllOwnerOrgIds(session.user.id, orgId);

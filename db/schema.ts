@@ -5365,6 +5365,16 @@ export const calendarSetting = pgTable("calendar_setting", {
 // Anything on the company calendar that isn't leave, travel or a public holiday (those come from
 // their own tables): meetings, training, exhibitions, outstation visits, work from home, other.
 // userId null = the whole company; otherwise it is one member's entry.
+// Most items one catalogue PDF may contain, per company. No row = the default (lib/catalogue-limit.ts).
+export const catalogueSetting = pgTable("catalogue_setting", {
+  organizationId: text("organization_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  maxItems: integer("max_items").notNull(),
+  updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const calendarEvent = pgTable(
   "calendar_event",
   {

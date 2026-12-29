@@ -16,6 +16,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CATALOGUE_HARD_MAX_ITEMS } from "@/lib/catalogue-limit";
+import { setCatalogueMaxItems } from "@/server/catalogue-settings";
 
 type SpreadsheetRow = {
   no?: string;          // as-is from spreadsheet — may be roman numerals
@@ -87,7 +90,11 @@ async function catalogueErrorMessage(res: Response, rowCount: number): Promise<s
   }
 }
 
-export function CatalogueGenerator() {
+export function CatalogueGenerator({ maxItems: initialMax, canSetLimit }: { maxItems: number; canSetLimit: boolean }) {
+  const [maxItems, setMaxItems] = useState(initialMax);
+  const [limitOpen, setLimitOpen] = useState(false);
+  const [limitDraft, setLimitDraft] = useState(String(initialMax));
+  const [savingLimit, setSavingLimit] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<SpreadsheetRow[]>([]);
   const [title, setTitle] = useState("");
@@ -116,6 +123,13 @@ export function CatalogueGenerator() {
         .map(mapSpreadsheetRow)
         .filter(Boolean) as SpreadsheetRow[];
       setRows(mapped);
+      if (mapped.length > maxItems) {
+        toast.error(
+          `This file has ${mapped.length} items but a catalogue can hold at most ${maxItems}. Split the spreadsheet into smaller parts${canSetLimit ? ", or raise the limit" : ", or ask an administrator to raise the limit"}.`,
+        );
+        setFile(null);
+        return;
+      }
       if (!mapped.length) {
         toast.error("No usable rows found. Each row needs a product code or description; download the template to see the expected columns.");
         setFile(null);
@@ -140,6 +154,9 @@ export function CatalogueGenerator() {
   const handleGenerate = async () => {
     if (!rows.length) return toast.error("No rows to generate");
     if (!title.trim()) return toast.error("Please enter a catalogue title");
+    if (rows.length > maxItems) {
+      return toast.error(`This catalogue has ${rows.length} items but the limit is ${maxItems}. Remove some rows or split the spreadsheet.`);
+    }
 
     setGenerating(true);
     try {
@@ -221,8 +238,50 @@ export function CatalogueGenerator() {
     <div className="p-6">
       <PageHeader
         title="Catalogue generator"
-        description="Upload a product spreadsheet and export a formatted PDF catalogue"
+        description={`Upload a product spreadsheet and export a formatted PDF catalogue (up to ${maxItems} items)`}
+        action={
+          canSetLimit ? (
+            <Button variant="outline" size="sm" onClick={() => { setLimitDraft(String(maxItems)); setLimitOpen(true); }}>
+              Item limit
+            </Button>
+          ) : undefined
+        }
       />
+
+      <Dialog open={limitOpen} onOpenChange={setLimitOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Catalogue item limit</DialogTitle>
+            <DialogDescription>
+              The most items one catalogue may contain, for everyone in this company. The highest you can set is {CATALOGUE_HARD_MAX_ITEMS}; bigger catalogues take too long to build.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            type="number"
+            min={1}
+            max={CATALOGUE_HARD_MAX_ITEMS}
+            value={limitDraft}
+            onChange={(e) => setLimitDraft(e.target.value)}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLimitOpen(false)}>Cancel</Button>
+            <Button
+              disabled={savingLimit}
+              onClick={async () => {
+                setSavingLimit(true);
+                const res = await setCatalogueMaxItems(Number(limitDraft));
+                setSavingLimit(false);
+                if ("error" in res) return toast.error(res.error);
+                setMaxItems(res.maxItems);
+                setLimitOpen(false);
+                toast.success(`Catalogue limit set to ${res.maxItems} items`);
+              }}
+            >
+              {savingLimit ? "Saving…" : "Save"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Template guide ── */}
       {!file && (
