@@ -19,6 +19,7 @@ import {
   organization,
   organizationProfile,
   inspectionPhoto,
+  notification,
   product,
   returnReplacementAttempt,
   packingListAmendment,
@@ -29,7 +30,7 @@ import {
 import { nanoid } from "nanoid";
 import type { LabelItemData } from "@/lib/label-design";
 import { buildLotNo, lotProblem } from "@/lib/lot-no";
-import { eq, and, or, asc, desc, inArray, ne, isNull, sql } from "drizzle-orm";
+import { eq, and, or, asc, desc, inArray, like, ne, isNull, sql } from "drizzle-orm";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { getNumberingConfig } from "@/server/document-numbering";
@@ -40,7 +41,7 @@ import { syncPoFulfillmentStatus, retryInsufficientSalesOrders } from "@/server/
 import { createApprovedMovement } from "@/lib/inventory/create-movement";
 import { MOVEMENT_TYPE, REF_TYPE } from "@/lib/inventory/constants";
 import { createGoodsReceipt, type GoodsReceiptItemInput } from "@/server/goods-receipt";
-import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { assertSelfActionAllowed } from "@/lib/approvals/guard";
 import { isSelfActionAllowed } from "@/server/approval-settings";
@@ -2517,8 +2518,9 @@ export async function deletePackingList(id: string): Promise<{ ok: true } | { er
   } catch (e) {
     return { error: userMessage(e) };
   }
-  revalidatePath("/dashboard/procurement/packing-list");
-  revalidatePath("/dashboard/procurement/packing-list/centralized");
+  // No revalidatePath here on purpose: from a Server Action it makes Next re-render the page the user is
+  // still on, and that page's record is now gone (it would answer "not found" before the navigation to the
+  // list). Pages are not cached between visits, so the list loads fresh when the caller navigates to it.
   return { ok: true };
 }
 
@@ -2538,7 +2540,30 @@ async function removePackingList(id: string): Promise<void> {
     .limit(1);
   if (linkedGr) throw new UserError("This packing list already has goods receipts recorded against it and can't be deleted");
 
+  // Inspection photos and videos (including the evidence filed with change requests) live in storage,
+  // keyed per line. The rows go with the packing list, so take their file names first.
+  const photos = await db
+    .select({ key: inspectionPhoto.imageKey })
+    .from(inspectionPhoto)
+    .innerJoin(packingListItem, eq(inspectionPhoto.packingListItemId, packingListItem.id))
+    .where(eq(packingListItem.packingListId, id));
+
   await db.delete(packingList).where(eq(packingList.id, id));
+
+  // Anything already sent that links to this packing list would now open "not found".
+  await db.delete(notification).where(like(notification.link, `%/packing-list/%${id}%`));
+
+  // Storage clean-up comes after the database delete and is best effort: a file that can't be removed
+  // is only wasted space, and must not make a deleted packing list look as if the delete failed.
+  const keys = [...new Set(photos.map((x) => x.key).filter(Boolean))];
+  for (let i = 0; i < keys.length; i += 1000) {
+    await s3
+      .send(new DeleteObjectsCommand({
+        Bucket: ITEM_INSPECTIONS_BUCKET,
+        Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+      }))
+      .catch(() => {});
+  }
 }
 
 export interface ReturnResolutionInput {
