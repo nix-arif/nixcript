@@ -303,14 +303,14 @@ export function PackingListDetailClient({
     if (!confirm(`Permanently delete ${pl.packingListNo}? This removes the record entirely and can't be undone.`)) return;
     setDeleting(true);
     try {
-      // on success the server redirects to the list, so there is nothing to do after the call
-      const res = await deletePackingList(pl.id, backHref);
-      if (res && "error" in res) {
+      const res = await deletePackingList(pl.id);
+      if ("error" in res) {
         toast.error(res.error);
         setDeleting(false);
         return;
       }
       toast.success("Packing list deleted");
+      router.replace(backHref); // replace, so Back doesn't return to the deleted record
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Something went wrong");
       setDeleting(false);

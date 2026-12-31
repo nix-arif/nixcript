@@ -35,7 +35,6 @@ import { hasAccess } from "@/lib/permissions/has-access";
 import { getNumberingConfig } from "@/server/document-numbering";
 import { buildDocumentNo } from "@/lib/document-numbering";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { settleAttemptsForPackingList, closeReturnIfCovered, autoLinkReplacementsForPackingList, revertAttemptsForLine } from "@/server/replacement-attempts-core";
 import { syncPoFulfillmentStatus, retryInsufficientSalesOrders } from "@/server/po-fulfillment-core";
 import { createApprovedMovement } from "@/lib/inventory/create-movement";
@@ -2510,14 +2509,9 @@ export async function cancelPackingList(id: string): Promise<void> {
 // against it (goodsReceipt.packingListId has no cascade — the DB itself
 // would refuse the delete — but checking first gives a clear error instead
 // of a raw constraint violation).
-// On success this redirects to the packing-list list (or `backHref`, for the centralized view) itself.
-// Navigating from the server, after the list is revalidated, avoids the page being re-rendered for a
-// record that no longer exists (a 404 flash) before the browser gets there. Failures come back as
-// `{ error }` because production hides the text of thrown errors.
-export async function deletePackingList(id: string, backHref?: string): Promise<{ error: string } | void> {
-  const target = backHref && /^\/dashboard\/procurement\/packing-list(\/|$)/.test(backHref) && !backHref.includes("//")
-    ? backHref
-    : "/dashboard/procurement/packing-list";
+// Failures come back as `{ error }` because production hides the text of thrown errors. The caller
+// navigates away on `{ ok: true }` (no server redirect: it reached the browser as a NEXT_REDIRECT error).
+export async function deletePackingList(id: string): Promise<{ ok: true } | { error: string }> {
   try {
     await removePackingList(id);
   } catch (e) {
@@ -2525,7 +2519,7 @@ export async function deletePackingList(id: string, backHref?: string): Promise<
   }
   revalidatePath("/dashboard/procurement/packing-list");
   revalidatePath("/dashboard/procurement/packing-list/centralized");
-  redirect(target);
+  return { ok: true };
 }
 
 async function removePackingList(id: string): Promise<void> {
