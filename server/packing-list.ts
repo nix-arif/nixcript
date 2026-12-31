@@ -2550,6 +2550,21 @@ async function removePackingList(id: string): Promise<void> {
 
   await db.delete(packingList).where(eq(packingList.id, id));
 
+  // If this was the most recently numbered packing list, hand its number back so the next one reuses it
+  // instead of leaving a gap. The update only applies while the counter still stands at this number, so
+  // if someone created another packing list in the meantime the counter is left alone.
+  const issued = Number(/(\d+)$/.exec(pl.packingListNo)?.[1]);
+  if (Number.isInteger(issued) && issued > 0) {
+    await db
+      .update(packingListCounter)
+      .set({ lastNumber: issued - 1 })
+      .where(and(
+        eq(packingListCounter.organizationId, pl.organizationId),
+        eq(packingListCounter.year, pl.createdAt.getFullYear()),
+        eq(packingListCounter.lastNumber, issued),
+      ));
+  }
+
   // Anything already sent that links to this packing list would now open "not found".
   await db.delete(notification).where(like(notification.link, `%/packing-list/%${id}%`));
 
