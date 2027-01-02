@@ -92,6 +92,7 @@ export const navConfig: NavGroup[] = [
       { title: "Purchase Requisition", url: "/dashboard/procurement/requisition",   permission: "purchase-requisition:read" },
       { title: "Supplier POs",         url: "/dashboard/procurement/purchase-order", permission: "purchase-order:read" },
       { title: "Packing Lists",        url: "/dashboard/procurement/packing-list",   permission: "purchase-order:read" },
+      { title: "Packing List Summary", url: "/dashboard/procurement/packing-list/summary", permission: "purchase-order:read" },
       { title: "Goods Receipts",       url: "/dashboard/procurement/goods-receipt",  permission: "purchase-order:read" },
       { title: "Returns & Surplus",    url: "/dashboard/procurement/receiving-issues", permission: "purchase-order:read" },
       { title: "Pending from Supplier", url: "/dashboard/procurement/pending-from-supplier", permission: "purchase-order:read" },
