@@ -64,6 +64,7 @@ export const navConfig: NavGroup[] = [
       { title: "Sales Orders", url: "/dashboard/sales/order/centralized", permission: "sales-order:read:centralized" },
       { title: "Supplier POs", url: "/dashboard/procurement/purchase-order/centralized", permission: "purchase-order:read:centralized" },
       { title: "Packing Lists", url: "/dashboard/procurement/packing-list/centralized", permission: "packing-list:read:centralized" },
+      { title: "Packing List Summary", url: "/dashboard/procurement/packing-list/centralized/summary", permission: "packing-list:read:centralized" },
       { title: "Goods Receipts", url: "/dashboard/procurement/goods-receipt/centralized", permission: "goods-receipt:read:centralized" },
       { title: "Returns & Surplus", url: "/dashboard/procurement/receiving-issues/centralized", permission: "goods-receipt:read:centralized" },
       { title: "Pending from Supplier", url: "/dashboard/procurement/pending-from-supplier/centralized", permission: "purchase-order:read:centralized" },

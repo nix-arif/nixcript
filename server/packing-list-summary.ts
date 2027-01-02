@@ -1,13 +1,14 @@
 "use server";
 
 import { db } from "@/db";
-import { goodsReceipt, goodsReceiptItem, packingList, packingListItem, purchaseOrder } from "@/db/schema";
+import { goodsReceipt, goodsReceiptItem, organization, packingList, packingListItem, purchaseOrder } from "@/db/schema";
+import { getOwnerOrgIds } from "@/lib/org/owner-orgs";
 import { getCachedSession } from "@/lib/auth/cached-session";
 import { getUserPermissions } from "@/lib/permissions/get-user-permissions";
 import { hasAccess } from "@/lib/permissions/has-access";
 import { permsAllowCost } from "@/lib/permissions/view-cost";
 import { UserError, userMessage } from "@/lib/user-error";
-import { and, asc, eq, gte, lte, ne } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne } from "drizzle-orm";
 
 // What came of each inspected packing list: how much was accepted, sent back as rejected, or kept for
 // repair, read from its goods receipts (the record of the inspection). Anyone who can read purchase
@@ -35,6 +36,7 @@ export interface SummaryLine {
 
 export interface SummaryRow {
   id: string;
+  company: string;
   packingListNo: string;
   supplier: string;
   supplierId: string;
@@ -58,19 +60,24 @@ const num = (v: string | null | undefined) => parseFloat(v ?? "") || 0;
 const kl = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(d);
 const add = (m: Money, cur: string, amount: number) => { if (amount) m[cur] = (m[cur] ?? 0) + amount; };
 
-export async function getPackingListSummary(from: string, to: string): Promise<PackingListSummary | { error: string }> {
+// scope "centralized" covers every company under the same owner (needs the centralized packing-list key)
+export async function getPackingListSummary(from: string, to: string, scope: "own" | "centralized" = "own"): Promise<PackingListSummary | { error: string }> {
   try {
     if (!DATE.test(from) || !DATE.test(to) || to < from) throw new UserError("Choose a valid date range");
     const session = await getCachedSession();
     const orgId = session?.session.activeOrganizationId;
     if (!session || !orgId) throw new UserError("You must be signed in to continue");
     const perms = await getUserPermissions(session.user.id, orgId);
-    if (!hasAccess(perms, "purchase-order:read")) throw new UserError("You don't have permission to see packing list summaries");
+    if (!hasAccess(perms, scope === "centralized" ? "packing-list:read:centralized" : "purchase-order:read")) {
+      throw new UserError("You don't have permission to see packing list summaries");
+    }
+    const orgIds = scope === "centralized" ? await getOwnerOrgIds(orgId) : [orgId];
+    const names = new Map((await db.select({ id: organization.id, name: organization.name }).from(organization).where(inArray(organization.id, orgIds))).map((o) => [o.id, o.name]));
     const canViewAmounts = permsAllowCost(perms);
 
     const rows = await db
       .select({
-        gri: goodsReceiptItem, receivedDate: goodsReceipt.receivedDate,
+        gri: goodsReceiptItem, receivedDate: goodsReceipt.receivedDate, orgId: goodsReceipt.organizationId,
         plId: packingList.id, plNo: packingList.packingListNo, supplierId: packingList.supplierId, supplierSnapshot: packingList.supplierSnapshot,
         poNo: purchaseOrder.poNo, packed: packingListItem.qtyExpected,
       })
@@ -80,7 +87,7 @@ export async function getPackingListSummary(from: string, to: string): Promise<P
       .leftJoin(purchaseOrder, eq(purchaseOrder.id, goodsReceipt.purchaseOrderId))
       .leftJoin(packingListItem, eq(packingListItem.id, goodsReceiptItem.packingListItemId))
       .where(and(
-        eq(goodsReceipt.organizationId, orgId),
+        inArray(goodsReceipt.organizationId, orgIds),
         ne(goodsReceipt.status, "recalled"), // a recalled receipt was reversed
         gte(goodsReceipt.receivedDate, new Date(`${from}T00:00:00+08:00`)),
         lte(goodsReceipt.receivedDate, new Date(`${to}T23:59:59.999+08:00`)),
@@ -100,7 +107,7 @@ export async function getPackingListSummary(from: string, to: string): Promise<P
       let row = byPl.get(r.plId);
       if (!row) {
         row = {
-          id: r.plId, packingListNo: r.plNo, supplier: r.supplierSnapshot?.name ?? "—", supplierId: r.supplierId, date: kl(r.receivedDate),
+          id: r.plId, company: names.get(r.orgId) ?? "", packingListNo: r.plNo, supplier: r.supplierSnapshot?.name ?? "—", supplierId: r.supplierId, date: kl(r.receivedDate),
           packed: 0, received: 0, accepted: 0, rejected: 0, repaired: 0,
           value: canViewAmounts ? { accepted: {}, rejected: {}, repaired: {} } : null, lines: [],
         };
