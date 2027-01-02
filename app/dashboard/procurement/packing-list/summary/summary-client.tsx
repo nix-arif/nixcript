@@ -54,11 +54,13 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
   const companies = useMemo(() => [...new Set((ok?.rows ?? []).map((r) => r.company))].sort(), [ok]);
 
   const total = useMemo(() => {
-    const t = { packed: 0, received: 0, accepted: 0, rejected: 0, repaired: 0, a: {} as Money, r: {} as Money, p: {} as Money };
+    const t = { packed: 0, received: 0, accepted: 0, rejected: 0, repaired: 0, short: 0, ordered: 0, a: {} as Money, r: {} as Money, p: {} as Money, s: {} as Money };
+    const poLines = new Set<string>(); // a supplier PO line split over several packing lists counts once
     const sum = (into: Money, from?: Money) => { for (const [c, v] of Object.entries(from ?? {})) into[c] = (into[c] ?? 0) + v; };
     for (const r of rows) {
-      t.packed += r.packed; t.received += r.received; t.accepted += r.accepted; t.rejected += r.rejected; t.repaired += r.repaired;
-      sum(t.a, r.value?.accepted); sum(t.r, r.value?.rejected); sum(t.p, r.value?.repaired);
+      t.packed += r.packed; t.received += r.received; t.accepted += r.accepted; t.rejected += r.rejected; t.repaired += r.repaired; t.short += r.short;
+      for (const l of r.lines) if (l.poItemId && !poLines.has(l.poItemId)) { poLines.add(l.poItemId); t.ordered += l.ordered; }
+      sum(t.a, r.value?.accepted); sum(t.r, r.value?.rejected); sum(t.p, r.value?.repaired); sum(t.s, r.value?.short);
     }
     return t;
   }, [rows]);
@@ -83,11 +85,11 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
   if (!ok) return <div className="p-6"><PageHeader title="Packing list summary" /><p className="text-sm text-destructive">{(data as { error: string }).error}</p></div>;
   const amounts = ok.canViewAmounts;
 
-  const card = (label: string, n: number, m: Money, tone: string) => (
+  const card = (label: string, n: number, m: Money, tone: string, of = "received", base = total.received) => (
     <div className="rounded-xl border p-4">
       <div className={cn("text-xs font-semibold uppercase tracking-wide", tone)}>{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular-nums">{qty(n)}</div>
-      <div className="text-xs text-muted-foreground">{pct(n, total.received)} of received{amounts ? ` · ${money(m)}` : ""}</div>
+      <div className="text-xs text-muted-foreground">{pct(n, base)} of {of}{amounts ? ` · ${money(m)}` : ""}</div>
     </div>
   );
 
@@ -123,15 +125,16 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
         <Input className="h-9 w-56" placeholder="Search packing list, PO, item" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-xl border p-4">
           <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Packing lists</div>
           <div className="mt-1 text-2xl font-semibold tabular-nums">{rows.length}</div>
           <div className="text-xs text-muted-foreground">{qty(total.packed)} packed · {qty(total.received)} received</div>
         </div>
-        {card("Accepted", total.accepted, total.a, "text-emerald-600")}
+        {card("Accepted", total.accepted, total.a, "text-emerald-600", "SPO qty", total.ordered)}
         {card("Rejected", total.rejected, total.r, "text-destructive")}
         {card("Repaired", total.repaired, total.p, "text-amber-600")}
+        {card("Short", total.short, total.s, "text-orange-600", "packed", total.packed)}
       </div>
       {!amounts && <p className="mb-3 text-xs text-muted-foreground">Amounts are shown to people with the View Supplier Cost Prices permission.</p>}
 
@@ -146,13 +149,17 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
                 {central && <th className="px-3 py-2 text-left font-medium">Company</th>}
                 <th className="px-3 py-2 text-left font-medium">Supplier</th>
                 <th className="px-3 py-2 text-left font-medium">Received</th>
+                <th className="px-3 py-2 font-medium">SPO qty</th>
                 <th className="px-3 py-2 font-medium">Packed</th>
                 <th className="px-3 py-2 font-medium">Accepted</th>
+                <th className="px-3 py-2 font-medium">Still to come</th>
                 <th className="px-3 py-2 font-medium">Rejected</th>
                 <th className="px-3 py-2 font-medium">Repaired</th>
+                <th className="px-3 py-2 font-medium">Short</th>
                 {amounts && <th className="px-3 py-2 font-medium">Accepted value</th>}
                 {amounts && <th className="px-3 py-2 font-medium">Rejected value</th>}
                 {amounts && <th className="px-3 py-2 font-medium">Repair value</th>}
+                {amounts && <th className="px-3 py-2 font-medium">Short value</th>}
               </tr>
             </thead>
             <tbody>
@@ -170,26 +177,34 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
                       {central && <td className="px-3 py-2 text-left">{r.company}</td>}
                       <td className="px-3 py-2 text-left">{r.supplier}</td>
                       <td className="px-3 py-2 text-left tabular-nums">{r.date}</td>
+                      <td className="px-3 py-2 tabular-nums">{qty(r.ordered)}</td>
                       <td className="px-3 py-2 tabular-nums">{qty(r.packed)}</td>
-                      <td className="px-3 py-2 tabular-nums text-emerald-600">{qty(r.accepted)}</td>
+                      <td className="px-3 py-2 tabular-nums text-emerald-600">{qty(r.accepted)}<div className="text-[10px] text-muted-foreground">{pct(r.accepted, r.ordered)} of SPO</div></td>
+                      <td className={cn("px-3 py-2 tabular-nums", r.balance > 0 && "text-amber-600")}>{qty(r.balance)}</td>
                       <td className={cn("px-3 py-2 tabular-nums", r.rejected && "text-destructive")}>{qty(r.rejected)}</td>
                       <td className={cn("px-3 py-2 tabular-nums", r.repaired && "text-amber-600")}>{qty(r.repaired)}</td>
+                      <td className={cn("px-3 py-2 tabular-nums", r.short && "text-orange-600")}>{qty(r.short)}</td>
                       {amounts && <td className="px-3 py-2 tabular-nums">{money(r.value?.accepted)}</td>}
                       {amounts && <td className="px-3 py-2 tabular-nums">{money(r.value?.rejected)}</td>}
                       {amounts && <td className="px-3 py-2 tabular-nums">{money(r.value?.repaired)}</td>}
+                      {amounts && <td className="px-3 py-2 tabular-nums">{money(r.value?.short)}</td>}
                     </tr>
                     {isOpen && (
                       <tr className="border-t bg-muted/20">
-                        <td colSpan={(amounts ? 10 : 7) + (central ? 1 : 0)} className="px-3 py-2">
+                        <td colSpan={(amounts ? 14 : 10) + (central ? 1 : 0)} className="px-3 py-2">
                           <table className="w-full text-xs">
                             <thead className="text-muted-foreground">
                               <tr className="text-right">
                                 <th className="py-1 pr-2 text-left font-medium">PO</th>
                                 <th className="py-1 pr-2 text-left font-medium">Item</th>
+                                <th className="py-1 pr-2 font-medium">SPO qty</th>
                                 <th className="py-1 pr-2 font-medium">Packed</th>
                                 <th className="py-1 pr-2 font-medium">Accepted</th>
+                                <th className="py-1 pr-2 font-medium">Accepted to date</th>
+                                <th className="py-1 pr-2 font-medium">Still to come</th>
                                 <th className="py-1 pr-2 font-medium">Rejected</th>
                                 <th className="py-1 pr-2 font-medium">Repaired</th>
+                                <th className="py-1 pr-2 font-medium">Short</th>
                                 {amounts && <th className="py-1 pr-2 font-medium">Unit price</th>}
                                 <th className="py-1 text-left font-medium">Remarks</th>
                               </tr>
@@ -199,10 +214,14 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
                                 <tr key={l.id} className="border-t text-right align-top">
                                   <td className="py-1 pr-2 text-left">{l.poNo}</td>
                                   <td className="py-1 pr-2 text-left"><div className="font-medium">{l.productCode}</div><div className="text-muted-foreground">{l.description}</div></td>
-                                  <td className="py-1 pr-2 tabular-nums">{qty(l.packed)} {l.uom}</td>
-                                  <td className="py-1 pr-2 tabular-nums">{qty(l.accepted)}</td>
+                                  <td className="py-1 pr-2 tabular-nums">{qty(l.ordered)} {l.uom}</td>
+                                  <td className="py-1 pr-2 tabular-nums">{qty(l.packed)}</td>
+                                  <td className="py-1 pr-2 tabular-nums">{qty(l.accepted)}<div className="text-[10px] text-muted-foreground">{pct(l.accepted, l.ordered)} of SPO</div></td>
+                                  <td className="py-1 pr-2 tabular-nums">{qty(l.acceptedToDate)}</td>
+                                  <td className={cn("py-1 pr-2 tabular-nums", l.balance > 0 && "text-amber-600")}>{qty(l.balance)}</td>
                                   <td className={cn("py-1 pr-2 tabular-nums", l.rejected && "text-destructive")}>{qty(l.rejected)}</td>
                                   <td className={cn("py-1 pr-2 tabular-nums", l.repaired && "text-amber-600")}>{qty(l.repaired)}</td>
+                                  <td className={cn("py-1 pr-2 tabular-nums", l.short && "text-orange-600")}>{qty(l.short)}{l.short > 0 && l.shortClosed && <div className="text-[10px] text-muted-foreground">{l.shortClosed === "written_off" ? "written off" : "resolved"}</div>}</td>
                                   {amounts && <td className="py-1 pr-2 tabular-nums">{l.unitPrice === null ? "" : `${l.currency} ${l.unitPrice.toLocaleString("en-MY", { minimumFractionDigits: 2 })}`}</td>}
                                   <td className="py-1 text-left text-muted-foreground">{[l.rejectedNotes && `Rejected: ${l.rejectedNotes}`, l.repairNotes && `Repair: ${l.repairNotes}`].filter(Boolean).join(" · ")}</td>
                                 </tr>
