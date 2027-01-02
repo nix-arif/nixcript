@@ -32,6 +32,9 @@ export interface SummaryLine {
   balance: number;        // ordered less accepted to date: still to come (negative = more than ordered)
   rejected: number;
   repaired: number;
+  payable: number;        // accepted and payable: accepted, but never more than the SPO quantity in total
+  overSpo: number;        // accepted beyond the SPO quantity: not payable
+  netUnitPrice: number | null; // SPO unit price after the line discount; null when the viewer may not see prices
   short: number;          // packed but not received on this packing list
   shortClosed: "resolved" | "written_off" | null; // the PO line's shortfall was settled or given up on
   rejectedNotes: string | null;
@@ -55,7 +58,9 @@ export interface SummaryRow {
   rejected: number;
   repaired: number;
   short: number;
-  value: { accepted: Money; rejected: Money; repaired: Money; short: Money } | null; // null when the viewer may not see prices
+  payable: number;
+  overSpo: number;
+  value: { accepted: Money; rejected: Money; repaired: Money; short: Money; payable: Money; overSpo: Money } | null; // null when the viewer may not see prices
   lines: SummaryLine[];
 }
 
@@ -108,15 +113,32 @@ export async function getPackingListSummary(from: string, to: string, scope: "ow
     // shown), so the balance still to come is the real one. Rejected and repair stock is not accepted.
     const poItemIds = [...new Set(rows.map((r) => r.gri.purchaseOrderItemId).filter((v): v is string => !!v))];
     const toDate = new Map<string, number>();
+    // What may be paid: accepted goods, but never more than the supplier PO asked for on that line. Receipts
+    // are taken in the order they came in, so the packing list that pushes a line past its SPO quantity is
+    // the one whose extra is not payable.
+    const payableBy = new Map<string, number>(); // goods receipt line → payable qty
+    const netUnit = new Map<string, number>();   // PO line → unit price after the line's own discount
     for (let i = 0; i < poItemIds.length; i += 1000) {
       const chunk = await db
-        .select({ id: goodsReceiptItem.purchaseOrderItemId, received: goodsReceiptItem.qtyReceived, good: goodsReceiptItem.qtyGood, ret: goodsReceiptItem.qtyReturn, rep: goodsReceiptItem.qtyRepair })
+        .select({
+          id: goodsReceiptItem.purchaseOrderItemId, griId: goodsReceiptItem.id, at: goodsReceipt.receivedDate,
+          received: goodsReceiptItem.qtyReceived, good: goodsReceiptItem.qtyGood, ret: goodsReceiptItem.qtyReturn, rep: goodsReceiptItem.qtyRepair,
+          spoQty: purchaseOrderItem.qty, spoTotal: purchaseOrderItem.totalPrice, spoPrice: purchaseOrderItem.unitPrice,
+        })
         .from(goodsReceiptItem)
         .innerJoin(goodsReceipt, eq(goodsReceipt.id, goodsReceiptItem.goodsReceiptId))
-        .where(and(inArray(goodsReceiptItem.purchaseOrderItemId, poItemIds.slice(i, i + 1000)), ne(goodsReceipt.status, "recalled")));
+        .innerJoin(purchaseOrderItem, eq(purchaseOrderItem.id, goodsReceiptItem.purchaseOrderItemId))
+        .where(and(inArray(goodsReceiptItem.purchaseOrderItemId, poItemIds.slice(i, i + 1000)), ne(goodsReceipt.status, "recalled")))
+        .orderBy(asc(goodsReceipt.receivedDate), asc(goodsReceiptItem.id));
       for (const c of chunk) {
         const acc = c.good === null ? Math.max(0, num(c.received) - num(c.ret) - num(c.rep)) : num(c.good);
-        toDate.set(c.id!, (toDate.get(c.id!) ?? 0) + acc);
+        const before = toDate.get(c.id!) ?? 0;
+        toDate.set(c.id!, before + acc);
+        const cap = num(c.spoQty);
+        const payableSoFar = Math.min(before + acc, cap);
+        payableBy.set(c.griId, payableSoFar - Math.min(before, cap));
+        // the line total already has the line discount taken off; fall back to the list price
+        netUnit.set(c.id!, cap > 0 && num(c.spoTotal) > 0 ? num(c.spoTotal) / cap : num(c.spoPrice));
       }
     }
 
@@ -135,8 +157,8 @@ export async function getPackingListSummary(from: string, to: string, scope: "ow
       if (!row) {
         row = {
           id: r.plId, ordered: 0, balance: 0, company: names.get(r.orgId) ?? "", packingListNo: r.plNo, supplier: r.supplierSnapshot?.name ?? "—", supplierId: r.supplierId, date: kl(r.receivedDate),
-          packed: 0, received: 0, accepted: 0, rejected: 0, repaired: 0, short: 0,
-          value: canViewAmounts ? { accepted: {}, rejected: {}, repaired: {}, short: {} } : null, lines: [],
+          packed: 0, received: 0, accepted: 0, rejected: 0, repaired: 0, short: 0, payable: 0, overSpo: 0,
+          value: canViewAmounts ? { accepted: {}, rejected: {}, repaired: {}, short: {}, payable: {}, overSpo: {} } : null, lines: [],
         };
         byPl.set(r.plId, row);
       }
@@ -145,12 +167,20 @@ export async function getPackingListSummary(from: string, to: string, scope: "ow
       // short = packed but never received (same rule as the "short" flag when packing again)
       const short = Math.max(0, packed - received);
       row.short += short;
+      const poLineId = g.purchaseOrderItemId ?? null;
+      // a line with no supplier PO behind it has no cap to apply
+      const payable = poLineId ? payableBy.get(g.id) ?? 0 : accepted;
+      const overSpo = Math.max(0, accepted - payable);
+      const net = poLineId ? netUnit.get(poLineId) ?? price : price;
+      row.payable += payable; row.overSpo += overSpo;
       row.packed += packed; row.received += received; row.accepted += accepted; row.rejected += rejected; row.repaired += repaired;
       if (row.value) {
         add(row.value.accepted, cur, accepted * price);
         add(row.value.rejected, cur, rejected * price);
         add(row.value.repaired, cur, repaired * price);
         add(row.value.short, cur, short * price);
+        add(row.value.payable, cur, payable * net);
+        add(row.value.overSpo, cur, overSpo * net);
       }
       const poItemId = g.purchaseOrderItemId ?? null;
       const ordered = num(r.ordered);
@@ -164,7 +194,7 @@ export async function getPackingListSummary(from: string, to: string, scope: "ow
       }
       row.lines.push({
         id: g.id, poItemId, ordered, acceptedToDate, balance: ordered - acceptedToDate, poNo: r.poNo ?? "", productCode: g.productCode ?? "", description: g.description ?? "", uom: g.uom ?? "",
-        packed, received, accepted, rejected, repaired, short,
+        packed, received, accepted, rejected, repaired, short, payable, overSpo, netUnitPrice: canViewAmounts ? net : null,
         shortClosed: r.shortClosed === "resolved" || r.shortClosed === "written_off" ? r.shortClosed : null, rejectedNotes: g.returnNotes ?? null, repairNotes: g.repairNotes ?? null,
         unitPrice: canViewAmounts ? price : null, currency: cur,
       });

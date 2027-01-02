@@ -39,10 +39,10 @@ export async function downloadSummaryExcel(o: ExportOptions) {
   const XLSX = await import("xlsx");
   const cur = o.amounts ? currencies(o.rows) : [];
 
-  const head = [...(o.central ? ["Company"] : []), "Packing list", "Supplier", "Received", "SPO qty", "Packed", "Accepted", "Accepted % of SPO", "Still to come", "Rejected", "Repaired", "Short",
-    ...cur.flatMap((c) => [`Accepted value (${c})`, `Rejected value (${c})`, `Repair value (${c})`, `Short value (${c})`])];
-  const body = o.rows.map((r) => [...(o.central ? [r.company] : []), r.packingListNo, r.supplier, r.date, r.ordered, r.packed, r.accepted, r.ordered ? r.accepted / r.ordered : "", r.balance, r.rejected, r.repaired, r.short,
-    ...cur.flatMap((c) => [r.value?.accepted[c] ?? 0, r.value?.rejected[c] ?? 0, r.value?.repaired[c] ?? 0, r.value?.short[c] ?? 0])]);
+  const head = [...(o.central ? ["Company"] : []), "Packing list", "Supplier", "Received", "SPO qty", "Packed", "Accepted", "Accepted % of SPO", "Payable", "Over SPO (not payable)", "Still to come", "Rejected", "Repaired", "Short",
+    ...cur.flatMap((c) => [`Payable amount (${c})`, `Rejected value (${c})`, `Repair value (${c})`, `Short value (${c})`])];
+  const body = o.rows.map((r) => [...(o.central ? [r.company] : []), r.packingListNo, r.supplier, r.date, r.ordered, r.packed, r.accepted, r.ordered ? r.accepted / r.ordered : "", r.payable, r.overSpo, r.balance, r.rejected, r.repaired, r.short,
+    ...cur.flatMap((c) => [r.value?.payable[c] ?? 0, r.value?.rejected[c] ?? 0, r.value?.repaired[c] ?? 0, r.value?.short[c] ?? 0])]);
   const lead = o.central ? 3 : 2; // columns before "Received" (a date, so it has no total)
   const sum = (i: number) => body.reduce((s, row) => s + (Number(row[i]) || 0), 0);
   const pctCol = lead + 4; // "Accepted % of SPO": a share of the totals, not a sum
@@ -55,10 +55,10 @@ export async function downloadSummaryExcel(o: ExportOptions) {
   ]);
 
   const lines = XLSX.utils.aoa_to_sheet([
-    [...(o.central ? ["Company"] : []), "Packing list", "Supplier", "PO", "Product code", "Description", "UOM", "SPO qty", "Packed", "Accepted", "Accepted to date", "Still to come", "Rejected", "Repaired", "Short", "Short status",
-      ...(o.amounts ? ["Unit price", "Currency"] : []), "Rejected remark", "Repair remark"],
+    [...(o.central ? ["Company"] : []), "Packing list", "Supplier", "PO", "Product code", "Description", "UOM", "SPO qty", "Packed", "Accepted", "Payable", "Over SPO (not payable)", "Accepted to date", "Still to come", "Rejected", "Repaired", "Short", "Short status",
+      ...(o.amounts ? ["SPO unit price", "Currency", "Payable amount"] : []), "Rejected remark", "Repair remark"],
     ...o.rows.flatMap((r) => r.lines.map((l) => [...(o.central ? [r.company] : []), r.packingListNo, r.supplier, l.poNo, l.productCode, l.description, l.uom,
-      l.ordered, l.packed, l.accepted, l.acceptedToDate, l.balance, l.rejected, l.repaired, l.short, l.short > 0 ? (l.shortClosed === "written_off" ? "Written off" : l.shortClosed === "resolved" ? "Resolved" : "Open") : "", ...(o.amounts ? [l.unitPrice ?? "", l.currency] : []), l.rejectedNotes ?? "", l.repairNotes ?? ""])),
+      l.ordered, l.packed, l.accepted, l.payable, l.overSpo, l.acceptedToDate, l.balance, l.rejected, l.repaired, l.short, l.short > 0 ? (l.shortClosed === "written_off" ? "Written off" : l.shortClosed === "resolved" ? "Resolved" : "Open") : "", ...(o.amounts ? [l.netUnitPrice ?? "", l.currency, l.netUnitPrice === null ? "" : l.payable * l.netUnitPrice] : []), l.rejectedNotes ?? "", l.repairNotes ?? ""])),
   ]);
 
   const wb = XLSX.utils.book_new();
@@ -99,8 +99,8 @@ export async function downloadSummaryPdf(o: ExportOptions) {
   // with the money columns there are 14 columns, so the table is set a little smaller
   const TS = o.amounts ? 7 : 8, GAP = o.amounts ? 4 : 6;
   const cols = o.amounts
-    ? [["Packing list", 110], ["Supplier", o.central ? 60 : 80], ...(o.central ? [["Company", 60]] : []), ["Received", 46], ["SPO qty", 34, 1], ["Packed", 34, 1], ["Accepted", 38, 1], ["To come", 34, 1], ["Rejected", 36, 1], ["Repaired", 36, 1], ["Short", 28, 1], ["Accepted value", 72, 1], ["Rejected value", 72, 1], ["Repair value", 72, 1], ["Short value", 72, 1]]
-    : [["Packing list", 150], ["Supplier", 230], ...(o.central ? [["Company", 130]] : []), ["Received", 70], ["SPO qty", 55, 1], ["Packed", 55, 1], ["Accepted", 55, 1], ["To come", 55, 1], ["Rejected", 55, 1], ["Repaired", 55, 1], ["Short", 55, 1]];
+    ? [["Packing list", 110], ["Supplier", o.central ? 60 : 80], ...(o.central ? [["Company", 60]] : []), ["Received", 46], ["SPO qty", 34, 1], ["Packed", 34, 1], ["Accepted", 38, 1], ["Payable", 38, 1], ["To come", 34, 1], ["Rejected", 36, 1], ["Repaired", 36, 1], ["Short", 28, 1], ["Payable amount", 72, 1], ["Rejected value", 72, 1], ["Repair value", 72, 1], ["Short value", 72, 1]]
+    : [["Packing list", 150], ["Supplier", 230], ...(o.central ? [["Company", 130]] : []), ["Received", 70], ["SPO qty", 55, 1], ["Packed", 55, 1], ["Accepted", 50, 1], ["Payable", 50, 1], ["To come", 50, 1], ["Rejected", 55, 1], ["Repaired", 55, 1], ["Short", 55, 1]];
   const widths = (cols as [string, number, number?][]);
   // shrink every column together if the row would run off the page
   const avail = W - 2 * M - GAP * (widths.length - 1);
@@ -115,8 +115,8 @@ export async function downloadSummaryPdf(o: ExportOptions) {
   };
   header();
   const rowCells = (r: SummaryRow) => {
-    const base = [r.packingListNo, r.supplier, ...(o.central ? [r.company] : []), r.date, fmtQty(r.ordered), fmtQty(r.packed), fmtQty(r.accepted), fmtQty(r.balance), fmtQty(r.rejected), fmtQty(r.repaired), fmtQty(r.short)];
-    return o.amounts ? [...base, fmtMoney(r.value?.accepted), fmtMoney(r.value?.rejected), fmtMoney(r.value?.repaired), fmtMoney(r.value?.short)] : base;
+    const base = [r.packingListNo, r.supplier, ...(o.central ? [r.company] : []), r.date, fmtQty(r.ordered), fmtQty(r.packed), fmtQty(r.accepted), fmtQty(r.payable), fmtQty(r.balance), fmtQty(r.rejected), fmtQty(r.repaired), fmtQty(r.short)];
+    return o.amounts ? [...base, fmtMoney(r.value?.payable), fmtMoney(r.value?.rejected), fmtMoney(r.value?.repaired), fmtMoney(r.value?.short)] : base;
   };
   for (const r of o.rows) {
     if (y < M + 20) { newPage(); header(); }
