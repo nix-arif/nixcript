@@ -214,6 +214,7 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
                                 <th className="py-1 pr-2 font-medium">Repaired</th>
                                 <th className="py-1 pr-2 font-medium">Short</th>
                                 {amounts && <th className="py-1 pr-2 font-medium">SPO unit price</th>}
+                                {amounts && <th className="py-1 pr-2 font-medium">Total (payable)</th>}
                                 <th className="py-1 text-left font-medium">Remarks</th>
                               </tr>
                             </thead>
@@ -232,6 +233,7 @@ export function PackingListSummaryClient({ initial, from: f0, to: t0, scope = "o
                                   <td className={cn("py-1 pr-2 tabular-nums", l.repaired && "text-amber-600")}>{qty(l.repaired)}</td>
                                   <td className={cn("py-1 pr-2 tabular-nums", l.short && "text-orange-600")}>{qty(l.short)}{l.short > 0 && l.shortClosed && <div className="text-[10px] text-muted-foreground">{l.shortClosed === "written_off" ? "written off" : "resolved"}</div>}</td>
                                   {amounts && <td className="py-1 pr-2 tabular-nums">{l.netUnitPrice === null ? "" : `${l.currency} ${l.netUnitPrice.toLocaleString("en-MY", { minimumFractionDigits: 2 })}`}</td>}
+                                  {amounts && <td className="py-1 pr-2 tabular-nums font-medium">{l.netUnitPrice === null ? "" : `${l.currency} ${(l.payable * l.netUnitPrice).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</td>}
                                   <td className="py-1 text-left text-muted-foreground">{[l.rejectedNotes && `Rejected: ${l.rejectedNotes}`, l.repairNotes && `Repair: ${l.repairNotes}`].filter(Boolean).join(" · ")}</td>
                                 </tr>
                               ))}
